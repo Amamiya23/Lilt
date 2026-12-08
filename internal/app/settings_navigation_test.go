@@ -188,7 +188,7 @@ func TestSettingsFeedbackOpensIssues(t *testing.T) {
 			if err := tt.Click("打开问题反馈"); err != nil {
 				t.Fatal(err)
 			}
-			if urls := tt.OpenedURLs(); len(urls) != 1 || urls[0] != "https://github.com/Amamiya23/mygo-qyin/issues" {
+			if urls := tt.OpenedURLs(); len(urls) != 1 || urls[0] != "https://github.com/Amamiya23/Lilt/issues" {
 				t.Fatalf("opened URLs = %v", urls)
 			}
 		})

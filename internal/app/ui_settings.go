@@ -495,7 +495,7 @@ func (a *app) settingsContent() {
 		})
 		row("问题反馈", "", func() {
 			ui.Button("打开").Key("feedback").Label("打开问题反馈").OnClick(func() {
-				c.OpenURL("https://github.com/Amamiya23/mygo-qyin/issues")
+				c.OpenURL("https://github.com/Amamiya23/Lilt/issues")
 			})
 		})
 	})
