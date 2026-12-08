@@ -686,8 +686,9 @@ func (e *engine) track(p Point) {
 	for id := e.hovered; id != 0; id = e.n(id).parent {
 		if xe := e.ext[id]; xe != nil && xe.onMove != nil {
 			r := e.absRect(id)
+			at := e.unpose(id, p)
 			fn := xe.onMove
-			e.handle(func() { fn(p.X-r.X, p.Y-r.Y) })
+			e.handle(func() { fn(at.X-r.X, at.Y-r.Y) })
 			break
 		}
 	}
