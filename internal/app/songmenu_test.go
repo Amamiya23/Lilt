@@ -231,7 +231,7 @@ func TestSongMenuPlayNext(t *testing.T) {
 				for i, k := range order {
 					ids[i] = a.pl.Queue()[k].ID
 				}
-				if !slices.Equal(ids, []int64{1, 3, 2, 3}) || at != 0 {
+				if !slices.Equal(ids, []int64{1, 3, 2}) || at != 0 {
 					t.Fatalf("play order = %v at %d", ids, at)
 				}
 				if a.pl.Current() != current || a.pl.Playing() != playing || a.pl.Loading() || a.pl.Position() != position {

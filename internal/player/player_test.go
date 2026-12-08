@@ -891,21 +891,23 @@ func TestSessionSnapshotIsIndependent(t *testing.T) {
 	}
 }
 
-// Playing a song next inserts one occurrence after the current song without reordering the rest.
+// Playing a song next puts one occurrence after the current song without reordering the rest.
 func TestPlayNextOrder(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		order   []int
 		at      int
+		wantAt  int
 		shuffle bool
 		track   qqmusic.Track
 		want    []int64
 	}{
-		{"middle", []int{0, 1, 2, 3}, 1, false, qqmusic.Track{ID: 5}, []int64{1, 2, 5, 3, 4}},
-		{"last", []int{0, 1, 2, 3}, 3, false, qqmusic.Track{ID: 5}, []int64{1, 2, 3, 4, 5}},
-		{"shuffled", []int{2, 0, 3, 1}, 1, true, qqmusic.Track{ID: 5}, []int64{3, 1, 5, 4, 2}},
-		{"already queued", []int{0, 1, 2, 3}, 1, false, qqmusic.Track{ID: 4}, []int64{1, 2, 4, 3, 4}},
-		{"current song", []int{0, 1, 2, 3}, 1, false, qqmusic.Track{ID: 2}, []int64{1, 2, 2, 3, 4}},
+		{"middle", []int{0, 1, 2, 3}, 1, 1, false, qqmusic.Track{ID: 5}, []int64{1, 2, 5, 3, 4}},
+		{"last", []int{0, 1, 2, 3}, 3, 3, false, qqmusic.Track{ID: 5}, []int64{1, 2, 3, 4, 5}},
+		{"shuffled", []int{2, 0, 3, 1}, 1, 1, true, qqmusic.Track{ID: 5}, []int64{3, 1, 5, 4, 2}},
+		{"already queued", []int{0, 1, 2, 3}, 1, 1, false, qqmusic.Track{ID: 4}, []int64{1, 2, 4, 3}},
+		{"already queued before current", []int{2, 0, 3, 1}, 2, 1, true, qqmusic.Track{ID: 1}, []int64{3, 4, 1, 2}},
+		{"current song", []int{0, 1, 2, 3}, 1, 1, false, qqmusic.Track{ID: 2}, []int64{1, 2, 3, 4}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := New(func(func()) {})
@@ -915,7 +917,7 @@ func TestPlayNextOrder(t *testing.T) {
 			current := p.Current()
 			order, _ := p.PlayOrder()
 			p.PlayNext(tc.track)
-			if p.Current() != current || p.at != tc.at || p.Shuffle() != tc.shuffle {
+			if p.Current() != current || p.at != tc.wantAt || p.Shuffle() != tc.shuffle {
 				t.Fatalf("insertion changed current song, position or shuffle: current %v, at %d, shuffle %v", p.Current(), p.at, p.Shuffle())
 			}
 			if !slices.Equal(order, tc.order) {

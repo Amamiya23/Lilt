@@ -264,11 +264,29 @@ func (p *Player) PlayQueue(tracks []qqmusic.Track, start int) {
 // PlayNext inserts t after the current track in play order without changing
 // playback. With nothing playing, it queues t for when playback starts.
 func (p *Player) PlayNext(t qqmusic.Track) {
-	i := len(p.queue)
-	p.queue = append(p.queue, t)
-	// A menu can insert while the queue view is being built. Keep its copy
-	// of the old order intact until the next build.
-	p.order = slices.Insert(slices.Clone(p.order), p.at+1, i)
+	order := slices.Clone(p.order)
+	i := -1
+	for k, queued := range p.queue {
+		if queued.ID == t.ID {
+			i = k
+			break
+		}
+	}
+	if i < 0 {
+		i = len(p.queue)
+		p.queue = append(p.queue, t)
+		order = slices.Insert(order, p.at+1, i)
+	} else {
+		pos := slices.Index(order, i)
+		if pos >= 0 && pos != p.at {
+			order = slices.Delete(order, pos, pos+1)
+			if pos < p.at {
+				p.at--
+			}
+			order = slices.Insert(order, p.at+1, i)
+		}
+	}
+	p.order = order
 	p.sync()
 }
 
