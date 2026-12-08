@@ -292,11 +292,11 @@ func (a *app) nowPlayingView() {
 				case paneWall:
 					ui.DynamicOn(content.Get, func(parts composition) {
 						if parts.track != nil {
-							a.wallPane(parts.track, parts.art, ui.Untrack(accent), w, h, pointerIn)
+							a.wallPane(parts.track, parts.art, ui.Untrack(accent), w, h, pointerIn, background.Get, tint)
 						}
 					})
 				default:
-					a.nowPlayingBody(track, pane, accent, w, h)
+					a.nowPlayingBody(track, pane, accent, w, h, background.Get, tint)
 				}
 			})
 		})
@@ -328,7 +328,7 @@ func (a *app) paneForTrack(tr *qqmusic.Track) int {
 	return pane
 }
 
-func (a *app) nowPlayingBody(track func() *qqmusic.Track, selectedPane func() int, accent func() mygostyle.Color, w, h float32) {
+func (a *app) nowPlayingBody(track func() *qqmusic.Track, selectedPane func() int, accent func() mygostyle.Color, w, h float32, bg func() *artwork, tint func() mygostyle.Color) {
 	pl := a.pl
 
 	coverSize := max(48, npCoverSize(w, h))
@@ -426,7 +426,7 @@ func (a *app) nowPlayingBody(track func() *qqmusic.Track, selectedPane func() in
 					a.queuePane()
 				case paneLyrics:
 					if parts.track != nil {
-						a.lyricsPaneIn(parts.track, w, h, coverCenter.Get, spriteTop.Get)
+						a.lyricsPaneIn(parts.track, w, h, coverCenter.Get, spriteTop.Get, bg, tint)
 					}
 				case paneComments:
 					a.commentsPane(parts.track)
@@ -756,10 +756,10 @@ func (a *app) paneTab(i int, label string) {
 }
 
 func (a *app) lyricsPane(tr *qqmusic.Track, h float32) {
-	a.lyricsPaneIn(tr, 0, h, nil, nil)
+	a.lyricsPaneIn(tr, 0, h, nil, nil, nil, nil)
 }
 
-func (a *app) lyricsPaneIn(tr *qqmusic.Track, w, h float32, anchorY, coverTop func() float32) {
+func (a *app) lyricsPaneIn(tr *qqmusic.Track, w, h float32, anchorY, coverTop func() float32, bg func() *artwork, tint func() mygostyle.Color) {
 	type lyricsContent struct {
 		first  *lyrics.Line
 		count  int
@@ -797,14 +797,16 @@ func (a *app) lyricsPaneIn(tr *qqmusic.Track, w, h float32, anchorY, coverTop fu
 					scroll = quietUnder(a.lyricScrollerIn(tr, h, "lyrics", topPad), dim)
 					if w > 0 {
 						fadeAlpha := func() float32 { return 1 - (1-quietFaded)*dim.Get() }
-						ui.Box().Key("lyrics-fade-top").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Left(0), mygostyle.Right(0),
+						topFade := ui.Box().Key("lyrics-fade-top").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Left(0), mygostyle.Right(0),
 							mygostyle.Height(64), ui.LiveOpacity(fadeAlpha)).PassThrough(true).Draw(func(p *ui.Painter, r ui.Rect) {
 							a.backdropOver(p, ui.Rect{W: w, H: h}, r, func(t float32) float32 { return 1 - smoothstep(0.05, 0.95, t) })
 						})
-						ui.Box().Key("lyrics-fade-bottom").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Bottom(0), mygostyle.Left(0), mygostyle.Right(0),
+						a.syncBackdropOverlay(topFade, bg, tint)
+						bottomFade := ui.Box().Key("lyrics-fade-bottom").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Bottom(0), mygostyle.Left(0), mygostyle.Right(0),
 							mygostyle.Height(76), ui.LiveOpacity(fadeAlpha)).PassThrough(true).Draw(func(p *ui.Painter, r ui.Rect) {
 							a.backdropOver(p, ui.Rect{W: w, H: h}, r, func(t float32) float32 { return smoothstep(0.05, 0.95, t) })
 						})
+						a.syncBackdropOverlay(bottomFade, bg, tint)
 					}
 				})
 				a.timedLines(scroll, lines, func() linesStyle {

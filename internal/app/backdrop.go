@@ -507,6 +507,38 @@ func hsvColor(h, s, v float64) mygostyle.Color {
 	return mygostyle.RGB(uint8((r+m)*255+0.5), uint8((g+m)*255+0.5), uint8((b+m)*255+0.5))
 }
 
+// syncBackdropOverlay repaints el whenever the cached backdrop canvas is
+// replaced by a new song's artwork, tint, backdrop style, or window size.
+func (a *app) syncBackdropOverlay(el ui.Element, bg func() *artwork, tint func() mygostyle.Color) {
+	c := ui.Current()
+	state := ui.NewMemo(func() struct {
+		art   *artwork
+		tint  mygostyle.Color
+		style string
+		size  ui.Size
+	} {
+		a.viewRevision()
+		var art *artwork
+		if bg != nil {
+			art = bg()
+		}
+		var color mygostyle.Color
+		if tint != nil {
+			color = tint()
+		}
+		return struct {
+			art   *artwork
+			tint  mygostyle.Color
+			style string
+			size  ui.Size
+		}{art, color, a.settings.backdropStyle(), c.Size().Get()}
+	})
+	ui.Effect(func() {
+		state.Get()
+		el.Repaint()
+	})
+}
+
 // backdropOver paints the backdrop again over band, a strip of win, the
 // box the backdrop fills, as opaque at each height in band as alpha says
 // for it, from 0 at its top to 1 at its foot: what moves under the strip
@@ -515,6 +547,9 @@ func hsvColor(h, s, v float64) mygostyle.Color {
 func (a *app) backdropOver(p *ui.Painter, win, band ui.Rect, alpha func(t float32) float32) {
 	bd := &a.backdropCache
 	if bd.canvas == nil || win.W <= 0 || win.H <= 0 || band.H <= 0 {
+		if bd.canvas == nil && win.W > 0 && win.H > 0 && band.H > 0 {
+			p.RepaintNext()
+		}
 		return
 	}
 	cw, ch := bd.canvas.Size()
@@ -523,6 +558,9 @@ func (a *app) backdropOver(p *ui.Painter, win, band ui.Rect, alpha func(t float3
 	before := float32(0)
 	if bd.before != nil {
 		if k := float32(p.Now().Sub(bd.fadeAt)) / float32(backdropFade); k < 1 {
+			if k < 0 {
+				k = 0
+			}
 			before = (1 - k) * (1 - k) * (1 - k)
 		}
 	}
@@ -538,5 +576,8 @@ func (a *app) backdropOver(p *ui.Painter, win, band ui.Rect, alpha func(t float3
 		if before > 0 {
 			p.ImageRegion(bd.before.Bitmap(), src, dst, ui.ImageOptions{Tint: white.Alpha(o * before)})
 		}
+	}
+	if before > 0 {
+		p.RepaintNext()
 	}
 }

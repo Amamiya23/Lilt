@@ -94,7 +94,7 @@ func (l wallLayout) shows(i int, off ui.Point, w, h, top, foot float32) bool {
 
 // wallPane fills Now Playing with the wall, the song playing over it and
 // the controls along its foot.
-func (a *app) wallPane(tr *qqmusic.Track, art *artwork, accent s.Color, w, h float32, pointerIn func() bool) {
+func (a *app) wallPane(tr *qqmusic.Track, art *artwork, accent s.Color, w, h float32, pointerIn func() bool, bg func() *artwork, tint func() s.Color) {
 	// The song starts below the shared top bar.
 	top := topBar() + 6
 	songH := min(max(h*0.36, 200), 320)
@@ -107,20 +107,22 @@ func (a *app) wallPane(tr *qqmusic.Track, art *artwork, accent s.Color, w, h flo
 	// Up into the frost, covers blur more and more and fade into the
 	// backdrop, painted again over them, opaque by the frost's top: there
 	// it shows what shows above it, so that no edge does.
-	a.npRise(ui.Box().Key("wall-frost"), 2).Style(s.Position(s.Absolute), s.Top(wallY), s.Left(0), s.Right(0), s.Height(frost)).PassThrough(true).
+	wallFrost := a.npRise(ui.Box().Key("wall-frost"), 2).Style(s.Position(s.Absolute), s.Top(wallY), s.Left(0), s.Right(0), s.Height(frost)).PassThrough(true).
 		Material(glass.Blur{Radius: 16, Mask: &ui.LinearGradient{From: radixInk, To: s.Transparent, Angle: 180}}).
 		Draw(func(p *ui.Painter, r ui.Rect) {
 			a.backdropOver(p, ui.Rect{W: w, H: h}, r, func(t float32) float32 {
 				return 1 - smoothstep(0.1, 0.85, t)
 			})
 		})
+	a.syncBackdropOverlay(wallFrost, bg, tint)
 	// Down under the controls, they blur and fade most of the way, for
 	// the controls to read over them.
-	a.npRise(ui.Box().Key("wall-foot"), 2).Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0), s.Height(foot)).PassThrough(true).
+	wallFoot := a.npRise(ui.Box().Key("wall-foot"), 2).Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0), s.Height(foot)).PassThrough(true).
 		Material(glass.Blur{Radius: 14, Mask: &ui.LinearGradient{From: radixInk, To: s.Transparent, Angle: 0}}).
 		Draw(func(p *ui.Painter, r ui.Rect) {
 			a.backdropOver(p, ui.Rect{W: w, H: h}, r, func(t float32) float32 { return 0.7 * smoothstep(0, 0.9, t) })
 		})
+	a.syncBackdropOverlay(wallFoot, bg, tint)
 	a.wallSong(tr, art, top, songH)
 	a.wallBar(accent)
 }
