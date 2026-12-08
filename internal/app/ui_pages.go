@@ -80,7 +80,7 @@ func (a *app) homePage() {
 			a.section("今日为你推荐")
 			ui.Box().Style(style.Columns(style.Repeat(a.columns(168), style.Fr(1))), style.GapX(20), style.GapY(28)).Children(func() {
 				for i := range a.recPlaylists[:min(len(a.recPlaylists), a.columns(168)*2)] {
-					a.playlistCard(&a.recPlaylists[i])
+					a.playlistCard(&a.recPlaylists[i], allowHover)
 				}
 			})
 		}
@@ -93,7 +93,7 @@ func (a *app) homePage() {
 		})
 		ui.Box().Style(style.Columns(style.Repeat(a.columns(168), style.Fr(1))), style.GapX(20), style.GapY(28)).Children(func() {
 			for i := range a.featured {
-				a.playlistCard(&a.featured[i])
+				a.playlistCard(&a.featured[i], allowHover)
 			}
 		})
 	})
@@ -141,21 +141,26 @@ func (a *app) chartsPage() {
 
 // playlistCard is a square cover with the playlist's name below: it lifts
 // under the pointer, where a play button shows on it.
-func (a *app) playlistCard(pl *qqmusic.Playlist) {
-	a.coverCard(pl.Name, pl.Cover(), pl.PlayCount, pl.UpdateFreq, func() { a.loadPlaylist(pl.ID, true) }).
+func (a *app) playlistCard(pl *qqmusic.Playlist, allowHover ...func() bool) {
+	a.coverCard(pl.Name, pl.Cover(), pl.PlayCount, pl.UpdateFreq, func() { a.loadPlaylist(pl.ID, true) }, allowHover...).
 		OnClick(func() { a.open(route{page: pagePlaylist, id: pl.ID}) })
 }
 
 // coverCard is a playlist's card, or a podcast's: its cover, with how many
 // times it was played on it, over its name and a line under that. The
 // button on the cover calls play; it reports whether the rest was clicked.
-func (a *app) coverCard(name, cover string, playCount float64, sub string, play func()) ui.Element {
+func (a *app) coverCard(name, cover string, playCount float64, sub string, play func(), allowHover ...func() bool) ui.Element {
 	p := a.pal
 	hover := ui.NewSignal(false)
+	hovered := hover.Get
+	if len(allowHover) > 0 && allowHover[0] != nil {
+		allow := allowHover[0]
+		hovered = func() bool { return hover.Get() && allow() }
+	}
 	card := ui.ButtonBase().Style(style.Direction(style.Vertical), style.Gap(10), style.Align(style.Stretch), style.Justify(style.Start)).
 		FocusRing(false).Label(name).OnHover(hover.Set)
 	card.Children(func() {
-		art := a.liftingCover(hover.Get)
+		art := a.liftingCover(hovered)
 		art.Children(func() {
 			a.coverFill(cover, 400, 10)
 			if playCount > 0 {
@@ -165,7 +170,7 @@ func (a *app) coverCard(name, cover string, playCount float64, sub string, play 
 					ui.Text(plays(playCount)).Style(style.FontSize(10.5), style.FontWeight(600))
 				})
 			}
-			a.coverPlayButton(hover.Get, play)
+			a.coverPlayButton(hovered, play)
 		})
 		ui.Text(name).Style(style.FontSize(13), style.FontWeight(500), style.MaxLines(2), style.LineHeight(1.35))
 		if sub != "" {
