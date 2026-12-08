@@ -1506,6 +1506,18 @@ func (e *engine) scroll(p Point, dx, dy float32, precise bool) (took, sideways b
 				// One that snaps, to the next place it rests at.
 				return true, false
 			}
+			if !precise && !e.reduceMotion && virtualList(x) != nil {
+				vdx, vdy := hdx, hdy
+				if e.mods&Shift != 0 && vdx == 0 {
+					vdx, vdy = vdy, 0
+				}
+				if vdx == 0 && vdy != 0 {
+					if vl, ok := x.virt.(interface{ canScrollY(dy float32) bool }); ok && vl.canScrollY(vdy) {
+						e.wheelScroll(id, 0, vdy)
+						return true, false
+					}
+				}
+			}
 			off, _, _ := x.virt.bar()
 			took := false
 			fn := x.onScroll

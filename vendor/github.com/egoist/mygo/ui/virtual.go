@@ -435,6 +435,7 @@ func (v *virtual[T, K]) scrollBy(dy float64) bool {
 func (v *virtual[T, K]) scroll(dx, dy float32) bool {
 	// The wheel, a finger or the keys take over from a ScrollTo on its
 	// way, which scrolls it in frames through scrollFor.
+	v.e.stopWheel(v.id)
 	v.e.stopScroll(v.id)
 	if v.side != nil {
 		if v.e.mods&Shift != 0 && dx == 0 {
@@ -446,6 +447,21 @@ func (v *virtual[T, K]) scroll(dx, dy float32) bool {
 			return true
 		}
 	}
+	if v.scrollBy(float64(dy)) {
+		v.noteUser()
+		return true
+	}
+	return false
+}
+
+func (v *virtual[T, K]) canScrollY(dy float32) bool {
+	if dy > 0 && v.following && v.lagFrom > 0 {
+		return true
+	}
+	return !(v.n == 0 || dy == 0 || dy < 0 && v.anchor == 0 && v.off <= 0 || dy > 0 && v.atEnd)
+}
+
+func (v *virtual[T, K]) wheelStep(dy float32) bool {
 	if v.scrollBy(float64(dy)) {
 		v.noteUser()
 		return true

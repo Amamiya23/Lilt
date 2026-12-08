@@ -35,9 +35,9 @@ func (e *engine) wheelScroll(id nodeID, dx, dy float32) {
 			continue
 		}
 		// What is left of it, and the notch; reversed, it turns at once.
-		x := e.x(id)
-		g.shifted(x.scrollX, x.scrollY)
-		lx, ly := g.toX-x.scrollX, g.toY-x.scrollY
+		ox, oy := e.scrollOffset(e.x(id))
+		g.shifted(ox, oy)
+		lx, ly := g.toX-ox, g.toY-oy
 		if lx*dx < 0 {
 			lx = 0
 		}
@@ -55,9 +55,9 @@ func (e *engine) wheelScroll(id nodeID, dx, dy float32) {
 // newWheelGlide starts a glide of container id by dx, dy from where it
 // is scrolled.
 func (e *engine) newWheelGlide(id nodeID, now time.Time, dx, dy float32) wheelGlide {
-	x := e.x(id)
+	ox, oy := e.scrollOffset(e.x(id))
 	return wheelGlide{id: id, gen: e.n(id).gen, start: now, dx: dx, dy: dy,
-		toX: x.scrollX + dx, toY: x.scrollY + dy, lastX: x.scrollX, lastY: x.scrollY}
+		toX: ox + dx, toY: oy + dy, lastX: ox, lastY: oy}
 }
 
 // shifted moves where the glide goes by what moved the content since
@@ -77,12 +77,14 @@ func (e *engine) glideWheels(now time.Time) {
 			continue
 		}
 		f := float32(1)
-		if el := now.Sub(g.start); el < wheelDuration {
+		if el := now.Sub(g.start); el <= 0 {
+			f = 0
+		} else if el < wheelDuration {
 			f = float32(el) / float32(wheelDuration)
 			f = 1 - (1-f)*(1-f)*(1-f)
 		}
 		sx := e.x(g.id)
-		x0, y0 := sx.scrollX, sx.scrollY
+		x0, y0 := e.scrollOffset(sx)
 		g.shifted(x0, y0)
 		// Where the ease puts it, which at its end is toX, toY.
 		x, y := g.toX, g.toY
@@ -90,9 +92,17 @@ func (e *engine) glideWheels(now time.Time) {
 			x, y = g.toX-g.dx*(1-f), g.toY-g.dy*(1-f)
 		}
 		ddx, ddy := x-x0, y-y0
-		e.scrollBy(g.id, ddx, ddy)
-		g.lastX, g.lastY = sx.scrollX, sx.scrollY
-		moved := sx.scrollX != x0 || sx.scrollY != y0
+		moved := false
+		if virtualList(sx) != nil {
+			if ws, ok := sx.virt.(interface{ wheelStep(dy float32) bool }); ok && ddy != 0 {
+				moved = ws.wheelStep(ddy)
+			}
+		} else {
+			e.scrollBy(g.id, ddx, ddy)
+			moved = sx.scrollX != x0 || sx.scrollY != y0
+		}
+		x1, y1 := e.scrollOffset(sx)
+		g.lastX, g.lastY = x1, y1
 		// It stops there, or at the end of the content.
 		if f < 1 && (moved || ddx == 0 && ddy == 0) {
 			kept = append(kept, g)
