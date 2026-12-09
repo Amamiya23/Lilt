@@ -472,22 +472,29 @@ func (p *Player) shuffleOrder(first int) {
 
 func (p *Player) ToggleShuffle() {
 	p.shuffle = !p.shuffle
-	if len(p.order) == 0 {
-		return
-	}
-	cur := p.order[max(p.at, 0)]
-	if p.shuffle {
-		p.shuffleOrder(cur)
-		p.at = 0
-	} else {
-		for i := range p.order {
-			p.order[i] = i
+	if len(p.order) > 0 {
+		cur := p.order[max(p.at, 0)]
+		if p.shuffle {
+			p.shuffleOrder(cur)
+			p.at = 0
+		} else {
+			for i := range p.order {
+				p.order[i] = i
+			}
+			p.at = cur
 		}
-		p.at = cur
+	}
+	if p.Changed != nil {
+		p.Changed()
 	}
 }
 
-func (p *Player) CycleRepeat() { p.repeat = (p.repeat + 1) % 3 }
+func (p *Player) CycleRepeat() {
+	p.repeat = (p.repeat + 1) % 3
+	if p.Changed != nil {
+		p.Changed()
+	}
+}
 
 // Current returns the track playing or loading, or nil.
 func (p *Player) Current() *qqmusic.Track { return p.track }

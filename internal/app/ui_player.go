@@ -432,7 +432,7 @@ func (a *app) transport(color, dim, on style.Color, size float32, surface ...but
 		mode("随机播放", func() *ui.SVG { a.viewRevision(); return iconShuffle }, func() bool {
 			a.viewRevision()
 			return pl.Shuffle()
-		}, pl.ToggleShuffle)
+		}, a.action(pl.ToggleShuffle))
 		iconButton(iconPrev, size*0.85, color, "上一首", surface...).OnClick(pl.Prev)
 		play := roundButton(size*1.25, color, "播放/暂停", surface...).OnClick(pl.TogglePlay)
 		play.Children(func() {
@@ -445,7 +445,7 @@ func (a *app) transport(color, dim, on style.Color, size float32, surface ...but
 				return iconRepeat1
 			}
 			return iconRepeat
-		}, func() bool { a.viewRevision(); return pl.Repeat() != player.RepeatOff }, pl.CycleRepeat)
+		}, func() bool { a.viewRevision(); return pl.Repeat() != player.RepeatOff }, a.action(pl.CycleRepeat))
 	})
 }
 

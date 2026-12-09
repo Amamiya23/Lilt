@@ -6,9 +6,13 @@ import (
 	"image/draw"
 	"math"
 	"testing"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"lilt/internal/lyrics"
+	"lilt/internal/qqmusic"
 )
 
 func backdropTestView(art *artwork, tint s.Color, style string) *ui.Tester {
@@ -38,6 +42,155 @@ func backdropMeanRGB(img *image.RGBA, box image.Rectangle) (r, g, b float64) {
 
 func backdropLuma(r, g, b float64) float64 {
 	return 0.2126*r + 0.7152*g + 0.0722*b
+}
+
+// Now Playing's backdrop and strips used to disagree during a song fade and snap if interrupted.
+func TestBackdropOverlayFollowsSongFade(t *testing.T) {
+	const width, height = 920, 620
+	for _, tc := range []struct {
+		name string
+		pane int
+	}{
+		{"lyrics", paneLyrics},
+		{"wall", paneWall},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := newTestApp()
+			a.settings = defaultSettings()
+			a.nowPlaying, a.npPane = true, tc.pane
+			covers := []struct {
+				url  string
+				tint s.Color
+			}{
+				{"red", s.RGB(240, 40, 25)},
+				{"blue", s.RGB(30, 60, 245)},
+				{"green", s.RGB(30, 230, 40)},
+			}
+			lines := lyrics.Build("[00:00]The first line\n[00:12]The next line", "", "")
+			showSong := func(i int) {
+				cover := covers[i]
+				art := backdropTestArt(color.RGBA{R: cover.tint.R, G: cover.tint.G, B: cover.tint.B, A: 255})
+				art.bmp, art.tint, art.ready = solidBitmap(cover.tint), cover.tint, artBackdrop
+				for _, size := range []int{240, 600} {
+					a.art.art[qqmusic.Sized(cover.url, size)] = art
+				}
+				track := qqmusic.Track{ID: int64(i + 1), Name: cover.url, Duration: 200000, Album: qqmusic.Album{PicURL: cover.url}}
+				a.pl.Cue([]qqmusic.Track{track})
+				a.pl.SetLyrics(lines)
+				a.comments.track = track.ID
+				a.refreshView()
+			}
+			showSong(0)
+			var bar float32
+			tt := ui.NewTester(func() {
+				bar = topBar()
+				a.view()
+			}, width, height)
+			tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+			tt.Advance(time.Second)
+			bands := func(w, h int) [2]image.Rectangle {
+				x, y := w-125, int(bar)+8
+				if tc.pane == paneWall {
+					x, y = 18, int(bar+6+min(max(float32(h)*0.36, 200), 320)-36)+6
+				}
+				return [2]image.Rectangle{image.Rect(x, y, x+12, y+4), image.Rect(x, h-10, x+12, h-6)}
+			}
+			checkTint := func(w, h int, blue bool) {
+				t.Helper()
+				frame := tt.Image()
+				for i, band := range bands(w, h) {
+					r, _, b := backdropMeanRGB(frame, band)
+					if !blue && r-b < 0.04 || blue && b-r < 0.04 {
+						t.Errorf("strip %d at %v has red %.2f and blue %.2f, want blue=%v", i, band, r, b, blue)
+					}
+				}
+			}
+			stripPoints := [2]image.Point{{width - int(npSideX(width)) - 1, int(bar) + 32}, {width - int(npSideX(width)) - 1, height - 38}}
+			if tc.pane == paneWall {
+				stripPoints = [2]image.Point{{18, int(bar + 6 + height*0.36)}, {18, height - 56}}
+			}
+			checkMatch := func(phase string, frame *image.RGBA) {
+				t.Helper()
+				if tc.pane == paneLyrics {
+					for _, pt := range stripPoints {
+						checkBackdropPixel(t, phase, frame, pt, frame, pt.Add(image.Pt(1, 0)))
+					}
+				}
+			}
+			checkTint(width, height, false)
+			showSong(1)
+			tt.Frame()
+			checkTint(width, height, false)
+			checkMatch("fade start", tt.Image())
+			// Advance includes one 16 ms frame after the requested interval.
+			tt.Advance(184 * time.Millisecond)
+			uninterrupted := tt.Image()
+			tt.Advance(34 * time.Millisecond)
+			checkMatch("250 ms into fade", tt.Image())
+			tt.Advance(backdropFade)
+			checkTint(width, height, true)
+
+			showSong(0)
+			tt.Frame()
+			tt.Advance(backdropFade)
+			showSong(1)
+			tt.Frame()
+			tt.Advance(168 * time.Millisecond)
+			// Compare the interrupted frame to the same instant of the original fade.
+			showSong(2)
+			tt.Frame()
+			after := tt.Image()
+			main := image.Pt(width-18, height/2)
+			checkBackdropPixel(t, "interrupted backdrop", after, main, uninterrupted, main)
+			for _, pt := range stripPoints {
+				checkBackdropPixel(t, "interrupted strip", after, pt, uninterrupted, pt)
+			}
+			checkMatch("interrupted fade", after)
+			tt.Advance(backdropFade + 100*time.Millisecond)
+			settled := tt.Image()
+			for _, pt := range append(stripPoints[:], main) {
+				px := settled.RGBAAt(pt.X, pt.Y)
+				if int(px.G)-max(int(px.R), int(px.B)) < 12 {
+					t.Errorf("last song's backdrop at %v = %v, want green", pt, px)
+				}
+			}
+			if tt.FrameRequested() {
+				t.Error("settled backdrop strips still request frames")
+			}
+			if bd := &a.backdropCache; bd.before != nil || len(bd.trails) != 0 {
+				t.Error("settled backdrop still holds outgoing canvases")
+			}
+			if tc.pane == paneLyrics {
+				showSong(1)
+				tt.Frame()
+				tt.Advance(backdropFade + 100*time.Millisecond)
+				before := tt.Image()
+				a.settings.setBackdropStyle(backdropFlow)
+				a.refreshView()
+				tt.Frame()
+				after := tt.Image()
+				for i, band := range bands(width, height) {
+					if before.RGBAAt(band.Min.X, band.Min.Y) == after.RGBAAt(band.Min.X, band.Min.Y) {
+						t.Errorf("strip %d did not repaint after changing backdrop style", i)
+					}
+				}
+				tt.Resize(width+80, height+40)
+				tt.Advance(time.Second)
+				checkTint(width+80, height+40, true)
+				if tt.FrameRequested() {
+					t.Error("resized backdrop strips still request frames")
+				}
+			}
+		})
+	}
+}
+
+func checkBackdropPixel(t *testing.T, phase string, got *image.RGBA, at image.Point, want *image.RGBA, from image.Point) {
+	t.Helper()
+	p, q := got.RGBAAt(at.X, at.Y), want.RGBAAt(from.X, from.Y)
+	if math.Abs(float64(p.R)-float64(q.R)) > 3 || math.Abs(float64(p.G)-float64(q.G)) > 3 || math.Abs(float64(p.B)-float64(q.B)) > 3 {
+		t.Errorf("%s: pixel at %v = %v, want %v from %v within 3 per channel", phase, at, p, q, from)
+	}
 }
 
 // Black covers keep a shadow floor and white covers brighten the backdrop within a readable range.

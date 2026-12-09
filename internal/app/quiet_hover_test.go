@@ -13,6 +13,38 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+// Scrolling Home under a stationary pointer hides the playlist play button until scrolling settles.
+func TestQuietHoverHomePlaylistCard(t *testing.T) {
+	a := newTestApp()
+	a.settings = defaultSettings()
+	for i := range 40 {
+		a.featured = append(a.featured, qqmusic.Playlist{ID: int64(i + 1), Name: fmt.Sprintf("Playlist %02d", i)})
+	}
+	a.open(route{page: pageHome})
+	tt := ui.NewTester(a.view, 1200, 800)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	tt.Frame()
+	name := a.featured[0].Name
+	card := find(t, tt, name)
+	pointer := ui.Point{X: card.Center().X, Y: card.Y + card.W/2}
+	tt.MoveTo(pointer)
+	play := func() bool { _, ok := tt.Find("播放"); return ok }
+	if !play() {
+		t.Fatal("hovering the playlist did not reveal its play button")
+	}
+	tt.Scroll(pointer, 0, 32)
+	if moved := find(t, tt, name); moved.Y >= card.Y || !moved.Contains(pointer) {
+		t.Fatalf("scrolling moved the card from %v to %v, pointer at %v", card, moved, pointer)
+	}
+	if play() {
+		t.Fatal("the play button stayed visible during the scroll quiet window")
+	}
+	tt.Advance(scrollHoverQuiet + 20*time.Millisecond)
+	if !play() {
+		t.Fatal("the play button did not return under the stationary pointer")
+	}
+}
+
 // The song list glides between rows and suppresses the capsule and heart while the wheel moves.
 func TestQuietHoverTrackList(t *testing.T) {
 	a := newTestApp()

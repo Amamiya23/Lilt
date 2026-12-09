@@ -24,8 +24,8 @@ import (
 // the CPU paints it still. Paused, the fog glides to a stop, and the
 // canvas stays as it is.
 //
-// Another song's backdrop fades in over the last one's, which stays as it
-// was, in a canvas of its own, until it is gone.
+// Another song's backdrop fades in from the backdrops still on screen.
+// Each outgoing song keeps its own canvas until it has faded away.
 
 // The difference of two interleaved gradient noise samples gives triangular
 // dither centered on zero, with a peak of one 8-bit code value in either direction.
@@ -254,12 +254,25 @@ const backdropFrame = time.Second / 30
 // backdropFade is how long another song's backdrop takes to fade in.
 const backdropFade = 700 * time.Millisecond
 
+// Keep at most four outgoing full-window canvases during rapid skips.
+const maxBackdropTrails = 4
+
+type backdropTrail struct {
+	canvas *ui.Canvas
+	fadeAt time.Time
+}
+
+func (trail backdropTrail) remaining(now time.Time) float32 {
+	k := 1 - clamp01(float32(now.Sub(trail.fadeAt))/float32(backdropFade))
+	return k * k * k
+}
+
 // backdropCache is the backdrop as last painted, and where the fog's
 // drift and its pulse are.
 type backdropCache struct {
 	canvas   *ui.Canvas
-	before   *ui.Canvas // the song before's, fading out over it
-	fadeAt   time.Time  // when it began to
+	before   *ui.Canvas // the most recently retired canvas, while it fades
+	trails   []backdropTrail
 	art      *artwork
 	tint     mygostyle.Color
 	style    string
@@ -269,6 +282,75 @@ type backdropCache struct {
 	level    barState
 	last     time.Time
 	uniforms map[string]any
+}
+
+func (bd *backdropCache) clearFade() {
+	bd.before, bd.trails = nil, nil
+}
+
+func (bd *backdropCache) pruneFade(now time.Time) {
+	if len(bd.trails) == 0 {
+		return
+	}
+	if bd.trails[len(bd.trails)-1].remaining(now) == 0 {
+		bd.clearFade()
+		return
+	}
+	expired := 0
+	for bd.trails[expired].remaining(now) == 0 {
+		expired++
+	}
+	if expired > 0 {
+		kept := copy(bd.trails, bd.trails[expired:])
+		clear(bd.trails[kept:])
+		bd.trails = bd.trails[:kept]
+	}
+}
+
+func (bd *backdropCache) startFade(now time.Time) {
+	trail := backdropTrail{canvas: bd.canvas, fadeAt: now}
+	if len(bd.trails) == maxBackdropTrails {
+		copy(bd.trails, bd.trails[1:])
+		bd.trails[len(bd.trails)-1] = trail
+	} else {
+		bd.trails = append(bd.trails, trail)
+	}
+	bd.canvas, bd.before = nil, trail.canvas
+}
+
+type backdropLayer struct {
+	canvas *ui.Canvas
+	weight float32
+}
+
+func (bd *backdropCache) layers(now time.Time) [maxBackdropTrails + 1]backdropLayer {
+	var layers [maxBackdropTrails + 1]backdropLayer
+	canvas, weight := bd.canvas, float32(1)
+	for i := range bd.trails {
+		// Each fade gives its outgoing canvases a share of the remaining weight.
+		previous := bd.trails[len(bd.trails)-1-i]
+		remain := previous.remaining(now)
+		layers[i] = backdropLayer{canvas, weight * (1 - remain)}
+		canvas, weight = previous.canvas, weight*remain
+	}
+	layers[len(bd.trails)] = backdropLayer{canvas, weight}
+	return layers
+}
+
+// Paint the weighted backdrop over the destination at the strip's opacity.
+func paintBackdropLayers(p *ui.Painter, layers []backdropLayer, src, dst ui.Rect, opacity float32) {
+	acc := 1 - opacity
+	for _, layer := range layers {
+		weight := opacity * layer.weight
+		if weight <= 0 {
+			continue
+		}
+		// Source-over attenuates earlier draws. Divide by the total weight
+		// painted so far to leave each draw with its intended final share.
+		acc += weight
+		alpha := min(1, weight/acc)
+		p.ImageRegion(layer.canvas.Bitmap(), src, dst, ui.ImageOptions{Tint: white.Alpha(alpha)})
+	}
 }
 
 // backdrop paints the selected backdrop behind Now Playing.
@@ -307,13 +389,14 @@ func (a *app) backdrop(art *artwork, tint mygostyle.Color) {
 		}
 		if bd.canvas != nil {
 			if w, h := bd.canvas.Size(); w != cw || h != ch {
-				bd.canvas, bd.before = nil, nil
+				bd.canvas = nil
+				bd.clearFade()
 			}
 		}
 		now := p.Now()
+		bd.pruneFade(now)
 		if bd.canvas != nil && (bd.art != art || bd.tint != tint) {
-			// Another song: the last one's stays as it was, fading out.
-			bd.canvas, bd.before, bd.fadeAt = bd.before, bd.canvas, now
+			bd.startFade(now)
 		}
 		moved := false
 		moving := gpu && !still
@@ -325,7 +408,7 @@ func (a *app) backdrop(art *artwork, tint mygostyle.Color) {
 			moved = bd.stepFlow(now, pl.Playing(), moving && art != nil && art.backdrop != nil)
 		}
 		due := now.Sub(bd.at) >= backdropFrame-2*time.Millisecond
-		if bd.canvas == nil || bd.art != art || bd.tint != tint || moved && due {
+		if bd.canvas == nil || moved && due {
 			if bd.canvas == nil {
 				bd.canvas = ui.NewCanvas(cw, ch)
 			}
@@ -345,16 +428,10 @@ func (a *app) backdrop(art *artwork, tint mygostyle.Color) {
 				}
 			})
 		}
-		p.Image(bd.canvas.Bitmap(), r, ui.FillBox)
-		if bd.before != nil {
-			if k := float32(now.Sub(bd.fadeAt)) / float32(backdropFade); k < 1 {
-				// Eased out, as it fades.
-				k = 1 - (1-k)*(1-k)*(1-k)
-				p.ImageRegion(bd.before.Bitmap(), ui.Rect{}, r, ui.ImageOptions{Tint: white.Alpha(1 - k)})
-				p.RepaintNext()
-			} else {
-				bd.before = nil
-			}
+		layers := bd.layers(now)
+		paintBackdropLayers(p, layers[:len(bd.trails)+1], ui.Rect{}, r, 1)
+		if len(bd.trails) > 0 {
+			p.RepaintNext()
 		}
 		if moved {
 			p.RepaintAfter(backdropFrame)
@@ -507,6 +584,17 @@ func hsvColor(h, s, v float64) mygostyle.Color {
 	return mygostyle.RGB(uint8((r+m)*255+0.5), uint8((g+m)*255+0.5), uint8((b+m)*255+0.5))
 }
 
+// followBackdrop repaints el whenever Now Playing replaces its backdrop
+// canvas on a song, artwork, style, or window size change.
+func (a *app) followBackdrop(el ui.Element) ui.Element {
+	np := a.npReadState()
+	ui.Effect(func() {
+		np.backdrop.Get()
+		el.Repaint()
+	})
+	return el
+}
+
 // backdropOver paints the backdrop again over band, a strip of win, the
 // box the backdrop fills, as opaque at each height in band as alpha says
 // for it, from 0 at its top to 1 at its foot: what moves under the strip
@@ -519,13 +607,7 @@ func (a *app) backdropOver(p *ui.Painter, win, band ui.Rect, alpha func(t float3
 	}
 	cw, ch := bd.canvas.Size()
 	sx, sy := float32(cw)/win.W, float32(ch)/win.H
-	// Its song's fading in over the song before's, as the backdrop.
-	before := float32(0)
-	if bd.before != nil {
-		if k := float32(p.Now().Sub(bd.fadeAt)) / float32(backdropFade); k < 1 {
-			before = (1 - k) * (1 - k) * (1 - k)
-		}
-	}
+	layers := bd.layers(p.Now())
 	const strip = 2
 	for y := float32(0); y < band.H; y += strip {
 		o := alpha((y + strip/2) / band.H)
@@ -534,9 +616,9 @@ func (a *app) backdropOver(p *ui.Painter, win, band ui.Rect, alpha func(t float3
 		}
 		dst := ui.Rect{X: band.X, Y: band.Y + y, W: band.W, H: min(strip, band.H-y)}
 		src := ui.Rect{X: (dst.X - win.X) * sx, Y: (dst.Y - win.Y) * sy, W: dst.W * sx, H: dst.H * sy}
-		p.ImageRegion(bd.canvas.Bitmap(), src, dst, ui.ImageOptions{Tint: white.Alpha(o)})
-		if before > 0 {
-			p.ImageRegion(bd.before.Bitmap(), src, dst, ui.ImageOptions{Tint: white.Alpha(o * before)})
-		}
+		paintBackdropLayers(p, layers[:len(bd.trails)+1], src, dst, o)
+	}
+	if len(bd.trails) > 0 {
+		p.RepaintNext()
 	}
 }

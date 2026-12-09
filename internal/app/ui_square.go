@@ -436,18 +436,20 @@ func (a *app) squarePage() {
 	}, func(key squareTabKey) {
 		scroll := a.squareScrollState()
 		a.setPageScroll(scroll)
-		ui.ScrollView().Key(key).TrackScroll(scroll).Style(style.Grow(1), style.Padding(top+pageGap, pagePad, bottom+48, pagePad)).ScrollbarInsets(style.Pad(top, 0, bottom, 0)).Children(func() {
+		view := ui.ScrollView().Key(key).TrackScroll(scroll).Style(style.Grow(1), style.Padding(top+pageGap, pagePad, bottom+48, pagePad)).ScrollbarInsets(style.Pad(top, 0, bottom, 0))
+		allowHover := scrollHoverAllowed(view, scroll.Y)
+		view.Children(func() {
 			a.heading("歌单广场", "")
 			a.squareTabBar(s)
 			ui.Dynamic(func() {
 				a.viewRevision()
 				switch {
 				case key.id == squareTabEditorialID:
-					a.squareEditorialContent(s)
+					a.squareEditorialContent(s, allowHover)
 				case key.id <= 0:
-					a.squareRecommendContent(s)
+					a.squareRecommendContent(s, allowHover)
 				default:
-					a.squareCategoryContent(s)
+					a.squareCategoryContent(s, allowHover)
 				}
 			})
 		})
@@ -671,7 +673,7 @@ func styleSquareButton(b ui.Element, bg, fg, hover, hoverText style.Color, selec
 	}
 }
 
-func (a *app) squareEditorialContent(s shimmer) {
+func (a *app) squareEditorialContent(s shimmer, allowHover func() bool) {
 	cols := a.columns(168)
 	if len(a.square.feedHead) == 0 {
 		if a.square.feedPage.loading {
@@ -690,12 +692,12 @@ func (a *app) squareEditorialContent(s shimmer) {
 
 	ui.Box().Key("head-grid").Style(style.Columns(style.Repeat(cols, style.Fr(1))), style.GapX(20), style.GapY(28)).Children(func() {
 		for i := range a.square.feedHead {
-			a.playlistCard(&a.square.feedHead[i])
+			a.playlistCard(&a.square.feedHead[i], allowHover)
 		}
 	})
 }
 
-func (a *app) squareRecommendContent(s shimmer) {
+func (a *app) squareRecommendContent(s shimmer, allowHover func() bool) {
 	cols := a.columns(168)
 	if len(a.square.feedItems) == 0 {
 		if a.square.feedPage.loading {
@@ -714,13 +716,13 @@ func (a *app) squareRecommendContent(s shimmer) {
 
 	ui.Box().Key("feed-grid").Style(style.Columns(style.Repeat(cols, style.Fr(1))), style.GapX(20), style.GapY(28)).Children(func() {
 		for i := range a.square.feedItems {
-			a.playlistCard(&a.square.feedItems[i])
+			a.playlistCard(&a.square.feedItems[i], allowHover)
 		}
 	})
 	a.pageFoot(&a.square.feedPage, a.loadMoreSquareFeed)
 }
 
-func (a *app) squareCategoryContent(s shimmer) {
+func (a *app) squareCategoryContent(s shimmer, allowHover func() bool) {
 	key := squareTabKey{id: a.square.activeID, ai: a.square.activeAI}
 	cat := a.square.cats[key]
 	cols := a.columns(168)
@@ -741,7 +743,7 @@ func (a *app) squareCategoryContent(s shimmer) {
 
 	ui.Box().Key("cat-grid").Style(style.Columns(style.Repeat(cols, style.Fr(1))), style.GapX(20), style.GapY(28)).Children(func() {
 		for i := range cat.items {
-			a.playlistCard(&cat.items[i])
+			a.playlistCard(&cat.items[i], allowHover)
 		}
 	})
 	a.pageFoot(&cat.page, func() { a.loadMoreSquareCategory(key) })

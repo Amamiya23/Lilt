@@ -302,7 +302,7 @@ func (a *app) userPage() {
 		default:
 			ui.Box().Style(style.Columns(style.Repeat(a.columns(168), style.Fr(1))), style.GapX(20), style.GapY(28)).Children(func() {
 				for i := range d.playlists {
-					a.playlistCard(&d.playlists[i])
+					a.playlistCard(&d.playlists[i], allowHover)
 				}
 			})
 		}

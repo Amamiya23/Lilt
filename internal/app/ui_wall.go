@@ -107,7 +107,7 @@ func (a *app) wallPane(tr *qqmusic.Track, art *artwork, accent s.Color, w, h flo
 	// Up into the frost, covers blur more and more and fade into the
 	// backdrop, painted again over them, opaque by the frost's top: there
 	// it shows what shows above it, so that no edge does.
-	a.npRise(ui.Box().Key("wall-frost"), 2).Style(s.Position(s.Absolute), s.Top(wallY), s.Left(0), s.Right(0), s.Height(frost)).PassThrough(true).
+	a.followBackdrop(a.npRise(ui.Box().Key("wall-frost"), 2)).Style(s.Position(s.Absolute), s.Top(wallY), s.Left(0), s.Right(0), s.Height(frost)).PassThrough(true).
 		Material(glass.Blur{Radius: 16, Mask: &ui.LinearGradient{From: radixInk, To: s.Transparent, Angle: 180}}).
 		Draw(func(p *ui.Painter, r ui.Rect) {
 			a.backdropOver(p, ui.Rect{W: w, H: h}, r, func(t float32) float32 {
@@ -116,7 +116,7 @@ func (a *app) wallPane(tr *qqmusic.Track, art *artwork, accent s.Color, w, h flo
 		})
 	// Down under the controls, they blur and fade most of the way, for
 	// the controls to read over them.
-	a.npRise(ui.Box().Key("wall-foot"), 2).Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0), s.Height(foot)).PassThrough(true).
+	a.followBackdrop(a.npRise(ui.Box().Key("wall-foot"), 2)).Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0), s.Height(foot)).PassThrough(true).
 		Material(glass.Blur{Radius: 14, Mask: &ui.LinearGradient{From: radixInk, To: s.Transparent, Angle: 0}}).
 		Draw(func(p *ui.Painter, r ui.Rect) {
 			a.backdropOver(p, ui.Rect{W: w, H: h}, r, func(t float32) float32 { return 0.7 * smoothstep(0, 0.9, t) })
@@ -222,18 +222,18 @@ func (a *app) wall(y, w, h, top, foot, frost float32) {
 			s.X(func() float32 { return pan.Get().X }), s.Y(func() float32 { return pan.Get().Y })).
 			Draggable(offset, ui.DraggableOptions{Bounds: &bounds, Snap: func(p ui.Point) ui.Point { return p },
 				Animation: wallGlide, Shown: shown, Dragging: held})
-		rows := make(map[int]ui.Element)
+		rowOffsets := make(map[int]func() float32)
 		pick := func(x, y float32) int {
 			above := ui.Untrack(position).Y + y
-			if held.Peek() || x < 0 || y < 0 || above <= frost/2 || above >= h-foot {
+			if held.Peek() || y < 0 || above <= frost/2 || above >= h-foot {
 				return -1
 			}
 			row := int(y / wallPitch)
 			if y-float32(row)*wallPitch >= wallTile {
 				return -1
 			}
-			if el := rows[row]; el.Valid() {
-				x -= el.Bounds().X - plane.Bounds().X
+			if offset := rowOffsets[row]; offset != nil {
+				x -= offset()
 			}
 			col := int(math.Floor(float64(x / wallPitch)))
 			index := row*l.cols + col
@@ -242,12 +242,22 @@ func (a *app) wall(y, w, h, top, foot, frost float32) {
 			}
 			return -1
 		}
-		plane.OnPointerMove(func(x, y float32) { hover.Set(pick(x, y)) }).
-			OnHover(func(in bool) {
-				if !in {
-					hover.Set(-1)
-				}
-			}).
+		// OnPointerMove reports coordinates before poses, so map through the
+		// actual plane, including the entrance and Now Playing transforms.
+		active.OnPointerMove(func(x, y float32) {
+			box := active.LayoutBounds()
+			px, py, ok := plane.WindowToLocal(box.X+x, box.Y+y)
+			if !ok {
+				hover.Set(-1)
+				return
+			}
+			hover.Set(pick(px, py))
+		})
+		plane.OnHover(func(in bool) {
+			if !in {
+				hover.Set(-1)
+			}
+		}).
 			OnPointer(func(ev ui.PointerEvent) {
 				if ev.Button != 0 {
 					return
@@ -321,8 +331,8 @@ func (a *app) wall(y, w, h, top, foot, frost float32) {
 				}, ui.Animation{Duration: wallSwayHalf, Ease: ui.EaseInOut})
 				row := ui.Box().Key(wallRow(r)).Style(s.Position(s.Absolute), s.Top(float32(r)*wallPitch), s.Left(0),
 					s.Width(float32(l.cols)*wallPitch), s.Height(wallTile), s.X(left.Get))
-				rows[r] = row
-				ui.OnCleanup(func() { delete(rows, r) })
+				rowOffsets[r] = left.Peek
+				ui.OnCleanup(func() { delete(rowOffsets, r) })
 				row.Children(func() {
 					ui.For(func() []int {
 						pos := position()

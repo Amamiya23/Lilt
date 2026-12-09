@@ -20,11 +20,17 @@ var npSpring = ui.SpringOptions{Duration: 340 * time.Millisecond}
 type nowPlayingState struct {
 	progress, shift *ui.Signal[float32]
 	held            *ui.Signal[bool]
+	backdrop        *ui.Signal[uint64]
 }
 
 func (a *app) npReadState() *nowPlayingState {
 	if a.npView == nil {
-		a.npView = &nowPlayingState{ui.NewSignal(a.npT), ui.NewSignal(a.npShift), ui.NewSignal(a.npHeld)}
+		a.npView = &nowPlayingState{
+			ui.NewSignal(a.npT),
+			ui.NewSignal(a.npShift),
+			ui.NewSignal(a.npHeld),
+			ui.NewSignal(uint64(0)),
+		}
 	}
 	return a.npView
 }
@@ -144,8 +150,9 @@ func (a *app) nowPlayingLayer() {
 			np.held.Set(false)
 			shift.Jump(0)
 			closeVelocity = 0
+			a.backdropCache.clearFade()
 			if a.backdropCache.style != backdropFog {
-				a.backdropCache.canvas, a.backdropCache.before = nil, nil
+				a.backdropCache.canvas = nil
 			}
 			a.queueList, a.queueAt, a.wallState.track = nil, -1, 0
 		})
@@ -244,6 +251,19 @@ func (a *app) nowPlayingView() {
 		}
 		return radixSage(true, 9)
 	}
+	np := a.npReadState()
+	type backdropKey struct {
+		art   *artwork
+		tint  mygostyle.Color
+		style string
+		size  ui.Size
+	}
+	ui.Watch(func() backdropKey {
+		a.viewRevision()
+		return backdropKey{background.Get(), tint(), a.settings.backdropStyle(), size.Get()}
+	}, func(_, _ backdropKey) {
+		np.backdrop.Set(np.backdrop.Peek() + 1)
+	})
 	accent := func() mygostyle.Color { return tint().Mix(white, 0.45) }
 	root.Children(func() {
 		// The shaded cover fills the window beneath all the controls.
@@ -797,11 +817,11 @@ func (a *app) lyricsPaneIn(tr *qqmusic.Track, w, h float32, anchorY, coverTop fu
 					scroll = quietUnder(a.lyricScrollerIn(tr, h, "lyrics", topPad), dim)
 					if w > 0 {
 						fadeAlpha := func() float32 { return 1 - (1-quietFaded)*dim.Get() }
-						ui.Box().Key("lyrics-fade-top").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Left(0), mygostyle.Right(0),
+						a.followBackdrop(ui.Box().Key("lyrics-fade-top")).Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Left(0), mygostyle.Right(0),
 							mygostyle.Height(64), ui.LiveOpacity(fadeAlpha)).PassThrough(true).Draw(func(p *ui.Painter, r ui.Rect) {
 							a.backdropOver(p, ui.Rect{W: w, H: h}, r, func(t float32) float32 { return 1 - smoothstep(0.05, 0.95, t) })
 						})
-						ui.Box().Key("lyrics-fade-bottom").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Bottom(0), mygostyle.Left(0), mygostyle.Right(0),
+						a.followBackdrop(ui.Box().Key("lyrics-fade-bottom")).Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Bottom(0), mygostyle.Left(0), mygostyle.Right(0),
 							mygostyle.Height(76), ui.LiveOpacity(fadeAlpha)).PassThrough(true).Draw(func(p *ui.Painter, r ui.Rect) {
 							a.backdropOver(p, ui.Rect{W: w, H: h}, r, func(t float32) float32 { return smoothstep(0.05, 0.95, t) })
 						})

@@ -11,6 +11,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"lilt/internal/player"
 	"lilt/internal/qqmusic"
 )
 
@@ -28,6 +29,49 @@ func queuePopupApp(n int) *app {
 		a.pl.SetLyrics(nil)
 	}
 	return a
+}
+
+// Clicking transport modes refreshes bound controls immediately while the current track keeps playing.
+func TestTransportModesRefreshDuringPlayback(t *testing.T) {
+	a := queuePopupApp(4)
+	track := a.pl.Current()
+	a.pl.Hold(30 * time.Second)
+	tt := ui.NewTester(a.view, 1180, 700)
+	click := func(label string) {
+		t.Helper()
+		before := a.viewRevision()
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		if a.viewRevision() == before {
+			t.Fatalf("clicking %q did not refresh the bound transport", label)
+		}
+		if !a.pl.Playing() || a.pl.Current().ID != track.ID || a.pl.Position() != 30*time.Second {
+			t.Fatalf("clicking %q interrupted the current track", label)
+		}
+	}
+	click("随机播放")
+	if !a.pl.Shuffle() {
+		t.Fatal("the shuffle button did not enable shuffle")
+	}
+	for _, want := range []player.RepeatMode{player.RepeatAll, player.RepeatOne, player.RepeatOff} {
+		click("循环")
+		if got := a.pl.Repeat(); got != want {
+			t.Fatalf("repeat mode = %v, want %v", got, want)
+		}
+	}
+	if err := tt.Click("播放列表"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
+	order, _ := a.pl.PlayOrder()
+	for i := 1; i < len(order); i++ {
+		previous := find(t, tt, a.pl.Queue()[order[i-1]].Name)
+		next := find(t, tt, a.pl.Queue()[order[i]].Name)
+		if next.Y <= previous.Y {
+			t.Fatalf("queue view does not follow the shuffled play order %v", order)
+		}
+	}
 }
 
 // The queue opens over the current page and closes through its button, Escape and outside presses.
