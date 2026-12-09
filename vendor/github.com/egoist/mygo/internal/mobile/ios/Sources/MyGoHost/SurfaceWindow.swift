@@ -6,7 +6,7 @@
 import UIKit
 import QuartzCore
 
-final class SurfaceWindow: HostWindow, UITextInput, UIPointerInteractionDelegate {
+final class SurfaceWindow: HostWindow, UITextInput, UIPointerInteractionDelegate, UIScribbleInteractionDelegate {
     private var link: CADisplayLink?
     private var fingers: [ObjectIdentifier: Int] = [:]
     private var nextFinger = 1
@@ -68,6 +68,15 @@ final class SurfaceWindow: HostWindow, UITextInput, UIPointerInteractionDelegate
         wheel.maximumNumberOfTouches = 0
         addGestureRecognizer(wheel)
         addInteraction(UIPointerInteraction(delegate: self))
+        // The window takes text (UITextInput), which iPadOS's Scribble writes
+        // into: an Apple Pencil would write there, not press the content.
+        addInteraction(UIScribbleInteraction(delegate: self))
+    }
+
+    // Scribble writes only while native UI edits text: elsewhere the pen
+    // presses and draws as a pointer.
+    func scribbleInteraction(_ interaction: UIScribbleInteraction, shouldBeginAt location: CGPoint) -> Bool {
+        editing
     }
 
     @objc private func hovered(_ g: UIHoverGestureRecognizer) {
@@ -249,8 +258,10 @@ final class SurfaceWindow: HostWindow, UITextInput, UIPointerInteractionDelegate
             case .indirectPointer: kind = "mouse"
             default: kind = "touch"
             }
+            // UITouch's force is up to maximumPossibleForce, the pressure 0 to 1.
+            let pressure = t.maximumPossibleForce > 0 ? Double(t.force / t.maximumPossibleForce) : 0
             Go.send(Event.touch(id: id, pointer: n!, phase: phase, kind: kind, x: Double(p.x), y: Double(p.y),
-                                pressure: Double(t.force), buttons: 1, time: t.timestamp))
+                                pressure: pressure, buttons: 1, time: t.timestamp))
             if phase == "up" || phase == "cancel" { fingers[key] = nil }
         }
     }

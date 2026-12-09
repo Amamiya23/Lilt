@@ -656,14 +656,22 @@ func (e *engine) hitUnder(p Point) (hit, under nodeID) {
 }
 
 // setUnder moves what the pointer is over, for the scroll bars, to id:
-// the scroll containers it entered or left paint anew.
+// the scroll containers it entered or left paint anew. Those holding both
+// the old node and the new one keep the pointer, and their bars as they
+// are: moving between the controls of an overflowing container draws no
+// frame for it.
 func (e *engine) setUnder(id nodeID) {
 	if id == e.under {
 		return
 	}
-	for _, c := range [2]nodeID{e.under, id} {
-		for a := c; a != 0; a = e.n(a).parent {
+	old := e.under
+	for _, c := range [2][2]nodeID{{old, id}, {id, old}} {
+		for a := c[0]; a != 0; a = e.n(a).parent {
 			if e.n(a).flags&flagRemoved != 0 {
+				break
+			}
+			if c[1] != 0 && e.n(c[1]).flags&flagRemoved == 0 && e.within(c[1], a) {
+				// a and every ancestor of it hold both.
 				break
 			}
 			e.barsHover(a)
@@ -698,6 +706,9 @@ func (e *engine) track(p Point) {
 	for ; id != 0 && t == nil; id = e.n(id).parent {
 		if x := e.ext[id]; x != nil {
 			t, _ = x.widget.(pointerTracker)
+			if sc := x.selecting(); sc != nil {
+				t = sc
+			}
 		}
 		if t != nil {
 			break
@@ -1505,16 +1516,25 @@ func (e *engine) scroll(p Point, dx, dy float32, precise bool) (took, sideways b
 				// One that snaps, to the next place it rests at.
 				return true, false
 			}
-			off, _, _ := x.virt.bar()
-			took := false
-			fn := x.onScroll
-			e.handle(func() { took = fn(hdx, hdy) })
-			if took {
-				if x.snap != nil && precise {
-					e.snap.scrolled(id)
+			if w, ok := x.virt.(wheeler); ok && !x.appScroll && !precise && !e.reduceMotion {
+				// A wheel's notches glide, as in a scroll container; a
+				// touchpad's small moves already follow the fingers.
+				if gx, gy := w.notch(hdx, hdy); gx != 0 || gy != 0 {
+					e.wheelScroll(id, gx, gy)
+					return true, gx != 0
 				}
-				now, _, _ := x.virt.bar()
-				return true, now == off
+			} else {
+				off, _, _ := x.virt.bar()
+				took := false
+				fn := x.onScroll
+				e.handle(func() { took = fn(hdx, hdy) })
+				if took {
+					if x.snap != nil && precise {
+						e.snap.scrolled(id)
+					}
+					now, _, _ := x.virt.bar()
+					return true, now == off
+				}
 			}
 		}
 		st := e.style(id)

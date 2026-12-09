@@ -88,11 +88,11 @@ func ToggleGroup(fn func()) *ChoiceElement {
 	id := el.id
 	el.Children(fn)
 	// The toggles and buttons fn made take the look of segments, but
-	// for those the app styled.
+	// for those the app styled, those hidden too, which may show later.
 	tl := toggleLooksOf()
 	toggle, button := e.styles.styleID(tl.toggle), e.styles.styleID(buttonStyle.get())
 	segment := e.styles.styleID(cl.segment)
-	e.eachShown(id, func(n nodeID) {
+	e.eachIn(id, func(n nodeID) {
 		nd := e.n(n)
 		if n == id || nd.base != toggle && nd.base != button {
 			return

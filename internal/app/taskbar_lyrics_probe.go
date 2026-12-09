@@ -89,7 +89,7 @@ func RunTaskbarLyricsCheck(dir string, duration time.Duration, coverPath string)
 		a.win = mygo.NewWindow(mygo.WindowOptions{Title: "Lilt Taskbar Lyrics Check", Hidden: true, Width: 420, Height: 150,
 			Content: ui.View(func() {
 				c := ui.Current()
-				ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Gap(12), style.Background(radixSage(c.Theme().Dark, 2))).Children(func() {
+				ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Gap(12), style.Background(func() style.Color { return radixSage(c.Theme().Dark, 2) })).Children(func() {
 					ui.Text("任务栏歌词验证").Style(style.FontSize(20))
 					ui.Button("结束验证").OnClick(mygo.App.Quit)
 				})

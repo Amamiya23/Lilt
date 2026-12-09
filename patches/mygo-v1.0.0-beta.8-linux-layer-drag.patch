@@ -69,7 +69,7 @@ index 0000000..826c7f9
 +	}
 +}
 diff --git a/internal/linux/system.go b/internal/linux/system.go
-index cc90a88..8781917 100644
+index de30607..854b8b8 100644
 --- a/internal/linux/system.go
 +++ b/internal/linux/system.go
 @@ -21,6 +21,7 @@ import (
@@ -91,7 +91,7 @@ index cc90a88..8781917 100644
  		theBackend.h.DisplaysChanged()
  	})
  	cbPortalSignal = purego.NewCallback(portalSignal)
-@@ -67,7 +70,9 @@ func initSystemCallbacks() {
+@@ -62,7 +65,9 @@ func initSystemCallbacks() {
  	connect(settings, "notify::gtk-enable-animations", cbThemeChanged, 0) // Theme.Preferences
  	watchPortalSettings()
  	if d := gdkDisplayGetDefault(); d != 0 {
@@ -102,7 +102,7 @@ index cc90a88..8781917 100644
  		// The pointing devices (Theme.Preferences).
  		if seat := gdkDisplayGetDefaultSeat(d); seat != 0 {
  			connect(seat, "device-added", cbThemeChanged, 0)
-@@ -76,6 +81,16 @@ func initSystemCallbacks() {
+@@ -71,6 +76,16 @@ func initSystemCallbacks() {
  	}
  }
  

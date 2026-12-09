@@ -862,7 +862,9 @@ func (p *Painter) child(c nodeID, ox, oy float32, clips bool, childPrev, start [
 			m := e.reach(c, false) + 3*max(st.Blur, 0)
 			r = Rect{r.X - m, r.Y - m, r.W + 2*m, r.H + 2*m}
 		}
-		if p.clip.Intersect(r).Empty() {
+		// What reaches out of its box, as a row of a list no higher than
+		// 0 showing what it holds, may show though its box does not.
+		if p.clip.Intersect(r).Empty() && (cn.flags&(flagOverflows|flagPosed|flagMoving) == 0 || p.inkOutOfView(c, ox+cn.x, oy+cn.y)) {
 			// Out of view: it paints when it comes into it.
 			cn.painted = false
 			p.culls++
@@ -1394,6 +1396,19 @@ func shapeStyle(st cstyle, fam string, size float32) text.Style {
 		LetterSpacing: st.LetterSpacing, Features: st.FontFeatures}
 }
 
+// shapeParams returns the parameters of s laid out alone in st, as
+// ShapeText lays it out at width: cut as a text of that style is, to its
+// MaxLines (one for SingleLine) with its Ellipsis, kept on its lines by
+// NoWrap.
+func shapeParams(s string, st cstyle, fam string, size, width float32) text.Params {
+	p := text.Params{Text: s, Style: shapeStyle(st, fam, size), Width: width,
+		NoWrap: st.NoWrap, MaxLines: st.MaxLines, Ellipsis: st.Ellipsis}
+	if st.SingleLine {
+		p.MaxLines = 1
+	}
+	return p
+}
+
 // TextSystem returns the window's text system: the shared one, unless the
 // window is a Tester's or a Recorder's, whose own keeps its shaping and
 // its glyph atlases apart from the other windows'. What a widget shapes
@@ -1403,7 +1418,8 @@ func (c *Context) TextSystem() *text.System { return c.e.text }
 
 // ShapeText lays text out in a style, wrapping at width (0 for none), to
 // paint with Painter.Text: as a text of that style lays out, its letter
-// spacing and font features with it.
+// spacing and font features with it, cut to its MaxLines or SingleLine
+// with "…" (Layout.Truncated reports it).
 func (c *Context) ShapeText(s string, attrs style.Attr, width float32) *text.Layout {
 	e := c.e
 	st := e.styles.resolveAttrs(attrs)
@@ -1414,5 +1430,22 @@ func (c *Context) ShapeText(s string, attrs style.Attr, width float32) *text.Lay
 	if size == 0 {
 		size = e.theme.FontSize
 	}
-	return e.text.Layout(text.Params{Text: s, Style: shapeStyle(st, fam, size), Width: width})
+	return e.text.Layout(shapeParams(s, st, fam, size, width))
+}
+
+// ShapeRichText lays spans out as a RichText of the window shows them,
+// wrapping at width (0 for none): each span in the font its Style gives
+// over attrs', and attrs in the theme's font and size where it names
+// none. A table sizes its columns so, from what its cells show.
+func (c *Context) ShapeRichText(spans []Span, attrs style.Attr, width float32) *text.Layout {
+	e := c.e
+	st := e.styles.resolveAttrs(attrs)
+	fam, size := st.Font, st.FontSize
+	if fam == "" {
+		fam = e.theme.Font
+	}
+	if size == 0 {
+		size = e.theme.FontSize
+	}
+	return shapeRich(e.text, spans, shapeStyle(st, fam, size), TextShape{Width: width})
 }

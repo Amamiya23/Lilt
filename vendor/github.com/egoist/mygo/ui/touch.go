@@ -1300,10 +1300,11 @@ func (e *engine) takesKey(key Key) bool {
 
 // tellBack tells the system whether the content takes its back, after
 // each frame: a layer Escape closes, or a shortcut of Back or Escape, as a
-// Router's that can go back. Without, Android's back leaves the app.
+// Router's that can go back or an overlay's (OverlayShortcut) that closes
+// it. Without, Android's back leaves the app.
 func (f *fingers) tellBack() {
 	e := f.e
-	on := e.takesKey(KeyBack) || e.takesKey(KeyEscape) || f.layerTakesBack()
+	on := e.takesKey(KeyBack) || e.takesKey(KeyEscape) || e.overlayTakes(KeyBack) || e.overlayTakes(KeyEscape) || f.layerTakesBack()
 	if f.backTold && on == f.backOn {
 		return
 	}

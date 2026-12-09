@@ -282,7 +282,12 @@ type cstyle struct {
 	// MaxLines cuts in place of "…". Like MaxLines, they apply to the
 	// element's own text.
 	Balance, Pretty bool
-	Ellipsis        string
+	// BreakAll breaks lines of the text between any two graphemes, within
+	// words too, as CSS's word-break: break-all and the platforms'
+	// character wrapping. The text inside the element takes it, unless it
+	// sets its own.
+	BreakAll bool
+	Ellipsis string
 	// SelectionColor is the highlight of selected text in place of the
 	// theme's Selection, as text on a colored bubble needs one that shows
 	// on it; CaretColor the color of the caret of text inputs, as CSS's
@@ -332,6 +337,13 @@ type cstyle struct {
 	// takes a widget's away, as a menu that should not move.
 	Transition  TransitionValue
 	Enter, Exit *cstyle
+
+	// AutoRows and AutoColumns size implicitly created grid rows and columns;
+	// AutoFlow controls grid auto-placement (FlowRow, FlowColumn, dense);
+	// Order sets flex/grid layout order among siblings.
+	AutoRows, AutoColumns style.TrackList
+	AutoFlow              style.GridFlow
+	Order                 int16
 
 	// set marks the units the attributes set (styleattr.Mask).
 	set [sa.MaskWords]uint64
@@ -421,6 +433,9 @@ type styleTable struct {
 	ids  map[uint64]uint32
 	same []uint32
 	list []cstyle
+	// meta holds a compact precomputed layout summary for each slot of list,
+	// avoiding scattered reads across cstyle during hot layout passes.
+	meta []layMeta
 	// hashes are the hashes of the slots' styles, once hashed is
 	// hashKnown: sweeps hash a style once. A style fresh made is hashed by
 	// the second sweep that keeps it (hashYoung, then hashOld): one made
@@ -498,7 +513,7 @@ var styleTables atomic.Uint64
 func newStyleTable() styleTable {
 	var empty cstyle
 	return styleTable{serial: styleTables.Add(1) & (1<<32 - 1), ids: map[uint64]uint32{empty.hash(): 1}, same: []uint32{0}, list: []cstyle{empty},
-		hashes: []uint64{empty.hash()}, hashed: []uint8{hashKnown}, gens: []uint16{0}, pinned: []bool{true}, next: styleSweepAt, resolved: map[uint64]uint32{}, pairs: new([256]stylePair), composedAt: 1}
+		meta: []layMeta{{}}, hashes: []uint64{empty.hash()}, hashed: []uint8{hashKnown}, gens: []uint16{0}, pinned: []bool{true}, next: styleSweepAt, resolved: map[uint64]uint32{}, pairs: new([256]stylePair), composedAt: 1}
 }
 
 // merge copies the units o sets over s, the styles of its states joined
@@ -675,6 +690,7 @@ func (t *styleTable) reserve() uint32 {
 		panic("ui: more than 4M distinct styles in a window")
 	}
 	t.list = append(t.list, cstyle{})
+	t.meta = append(t.meta, layMeta{})
 	t.same = append(t.same, 0)
 	t.hashes = append(t.hashes, 0)
 	t.hashed = append(t.hashed, hashYoung)
@@ -687,6 +703,7 @@ func (t *styleTable) reserve() uint32 {
 // of it was given out.
 func (t *styleTable) unreserve(slot uint32) {
 	t.list[slot] = cstyle{}
+	t.meta[slot] = layMeta{}
 	t.free = append(t.free, slot)
 }
 
@@ -696,6 +713,7 @@ func (t *styleTable) commit(slot, same uint32) uint32 {
 	if !t.logical && t.list[slot].anyLogical() {
 		t.logical = true
 	}
+	t.updateMeta(slot)
 	t.same[slot], t.pinned[slot], t.hashed[slot] = same, false, hashYoung
 	t.grown++
 	return slot | uint32(t.gens[slot])<<styleSlotBits
@@ -719,13 +737,17 @@ func (t *styleTable) fresh(s *cstyle) uint32 {
 // styles to sweep.
 func (t *styleTable) own(id uint32, s *cstyle) uint32 {
 	if id != 0 && t.valid(id) && t.hashed[id&styleSlotMask] == hashOwn {
-		o := &t.list[id&styleSlotMask]
+		slot := id & styleSlotMask
+		o := &t.list[slot]
 		if mo, ms := sa.Mask(o.p()), sa.Mask(s.p()); *mo == *ms && !sa.HasStates(s.p()) {
 			// The same units, the only bytes either holds (an attribute
 			// writes the units it marks), and no states: those alone
 			// compared and copied, not all of a style.
-			if setUnits(o, s, ms) && !t.logical && o.logical() {
-				t.logical = true
+			if setUnits(o, s, ms) {
+				if !t.logical && o.logical() {
+					t.logical = true
+				}
+				t.updateMeta(slot)
 			}
 			return id
 		}
@@ -735,6 +757,7 @@ func (t *styleTable) own(id uint32, s *cstyle) uint32 {
 			if !t.logical && o.anyLogical() {
 				t.logical = true
 			}
+			t.updateMeta(slot)
 		}
 		return id
 	}
@@ -833,6 +856,7 @@ func (t *styleTable) sweep(held func(keep func(id uint32))) {
 			continue
 		case !live[slot]:
 			t.list[slot] = cstyle{} // drops what it points to
+			t.meta[slot] = layMeta{}
 			// A new generation now, so that ids of it kept (a bundle's,
 			// bundleID) name no style.
 			t.gens[slot] = (t.gens[slot] + 1) & styleGenMask
@@ -1208,7 +1232,8 @@ func styleDiff(a, b *cstyle) uint32 {
 		a.MinWidth != b.MinWidth || a.MinHeight != b.MinHeight || a.MaxWidth != b.MaxWidth ||
 		a.MaxHeight != b.MaxHeight || a.Padding != b.Padding || a.Gap != b.Gap || a.Grow != b.Grow || a.yieldGrow != b.yieldGrow ||
 		a.GapX != b.GapX || a.GapY != b.GapY || a.Wrap != b.Wrap || a.AlignContent != b.AlignContent ||
-		a.Columns != b.Columns || a.Rows != b.Rows || a.JustifyItems != b.JustifyItems ||
+		a.Columns != b.Columns || a.Rows != b.Rows || a.AutoRows != b.AutoRows || a.AutoColumns != b.AutoColumns ||
+		a.AutoFlow != b.AutoFlow || a.Order != b.Order || a.JustifyItems != b.JustifyItems ||
 		a.JustifySelf != b.JustifySelf || a.ColumnStart != b.ColumnStart || a.RowStart != b.RowStart ||
 		a.ColumnSpan != b.ColumnSpan || a.RowSpan != b.RowSpan ||
 		a.NoShrink != b.NoShrink || a.Basis != b.Basis || a.Shrink != b.Shrink || a.Align != b.Align || a.Justify != b.Justify ||
@@ -1259,7 +1284,7 @@ func textDiff(a, b *cstyle) uint32 {
 		a.Italic != b.Italic || a.LineHeight != b.LineHeight || a.LetterSpacing != b.LetterSpacing ||
 		a.TextAlign != b.TextAlign || a.MaxLines != b.MaxLines || a.NoWrap != b.NoWrap || a.SingleLine != b.SingleLine ||
 		a.FixedLineHeight != b.FixedLineHeight || a.FontFeatures != b.FontFeatures || a.TabSize != b.TabSize ||
-		a.Balance != b.Balance || a.Pretty != b.Pretty || a.Ellipsis != b.Ellipsis || a.BaselineShift != b.BaselineShift {
+		a.Balance != b.Balance || a.Pretty != b.Pretty || a.BreakAll != b.BreakAll || a.Ellipsis != b.Ellipsis || a.BaselineShift != b.BaselineShift {
 		d |= dirtyText | dirtyLayout | dirtyPaint | dirtyInherit
 	}
 	if a.TextColor != b.TextColor || a.Underline != b.Underline || a.Strikethrough != b.Strikethrough ||

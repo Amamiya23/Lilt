@@ -1,8 +1,8 @@
 diff --git a/ui/shaperich.go b/ui/shaperich.go
-index 50ef44c..e3a5437 100644
+index d512a42..e71ae97 100644
 --- a/ui/shaperich.go
 +++ b/ui/shaperich.go
-@@ -8,7 +8,11 @@ import (
+@@ -8,5 +8,9 @@ import (
  	"github.com/egoist/mygo/style"
  )
  
@@ -12,5 +12,3 @@ index 50ef44c..e3a5437 100644
 +
  // The geometry of text laid out by ShapeText and ShapeRichText, for a
  // control with text of its own (TextInputClient): offsets count runes.
- 
- // TextAffinity chooses which of a caret's two places an offset shows at,

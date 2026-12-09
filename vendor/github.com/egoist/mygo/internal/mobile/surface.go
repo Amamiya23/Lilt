@@ -530,17 +530,23 @@ func (s *surface) mouse(e *wire.TouchEvent) {
 	if e.Buttons&2 != 0 {
 		button = 1
 	}
+	// A pen (Apple Pencil) is a pointer of its own, with its pressure, as on
+	// the desktop: what draws can tell it from a finger and a mouse.
+	pointer, pressure := platform.PointerMouse, 0.0
+	if e.Kind == "pen" {
+		pointer, pressure = platform.PointerPen, e.Pressure
+	}
 	switch e.Phase {
 	case "down":
 		s.mouseButton = button
-		s.send(platform.SurfaceEvent{Kind: platform.PointerDown, X: e.X, Y: e.Y, Button: button, Clicks: 1})
+		s.send(platform.SurfaceEvent{Kind: platform.PointerDown, X: e.X, Y: e.Y, Button: button, Clicks: 1, Pointer: pointer, Pressure: pressure})
 	case "up":
 		// The one that went down: a release tells of none held any more.
-		s.send(platform.SurfaceEvent{Kind: platform.PointerUp, X: e.X, Y: e.Y, Button: s.mouseButton, Clicks: 1})
+		s.send(platform.SurfaceEvent{Kind: platform.PointerUp, X: e.X, Y: e.Y, Button: s.mouseButton, Clicks: 1, Pointer: pointer})
 	case "cancel":
 		s.send(platform.SurfaceEvent{Kind: platform.PointerLeave})
 	default:
-		s.send(platform.SurfaceEvent{Kind: platform.PointerMove, X: e.X, Y: e.Y})
+		s.send(platform.SurfaceEvent{Kind: platform.PointerMove, X: e.X, Y: e.Y, Pointer: pointer, Pressure: pressure})
 	}
 }
 

@@ -52,15 +52,13 @@ func (d *taskbarLyrics) controlsView() {
 		}
 		// A new track or a newly opened player starts with no held scrub.
 		d.scrub = scrubState{}
-		d.controlsBody(c, layout.dark)
+		d.controlsBody(layout.dark)
 	})
 }
 
-func (d *taskbarLyrics) controlsBody(c *ui.Context, dark bool) {
+func (d *taskbarLyrics) controlsBody(dark bool) {
 	a, pl := d.a, d.a.pl
-	theme := *c.Theme()
-	theme.Dark = dark
-	p := paletteFor(&theme)
+	p := paletteForDark(dark)
 	text, muted := radixGray(dark, 12), radixGray(dark, 11)
 	position := a.playbackPosition()
 	playing := func() bool { d.observeView(); return pl.Playing() }

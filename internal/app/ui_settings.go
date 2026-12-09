@@ -87,7 +87,7 @@ func (a *app) settingsView() {
 		}
 	})
 	ui.ScrollView().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill), mygostyle.Padding(24, 28, 32, 28), mygostyle.Gap(8)).Children(func() {
-		ui.DynamicOn(func() bool { return c.Theme().Dark }, func(bool) { a.settingsContent() })
+		ui.DynamicOn(func() bool { return c.Theme().Dark }, a.settingsContent)
 	})
 	ui.Watch(a.viewRevision, func(_, _ uint64) {
 		if a.update.settingsToast != "" {
@@ -113,15 +113,15 @@ func (a *app) settingsPage() {
 		ui.Row().Style(mygostyle.Justify(mygostyle.Center)).Children(func() {
 			ui.Column().Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.MaxWidth(760), mygostyle.Gap(8)).Children(func() {
 				a.heading("设置", "")
-				ui.DynamicOn(func() bool { return c.Theme().Dark }, func(bool) { a.settingsContent() })
+				ui.DynamicOn(func() bool { return c.Theme().Dark }, a.settingsContent)
 			})
 		})
 	})
 }
 
-func (a *app) settingsContent() {
+func (a *app) settingsContent(dark bool) {
 	c := ui.Current()
-	p := paletteFor(c.Theme())
+	p := paletteForDark(dark)
 	s := &a.settings
 
 	group := func(title string, rows func()) {

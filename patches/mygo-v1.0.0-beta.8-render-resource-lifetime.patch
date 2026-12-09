@@ -688,7 +688,7 @@ index 0000000..ba6d8df
 +	}
 +}
 diff --git a/internal/gpu/vulkan/vulkan.go b/internal/gpu/vulkan/vulkan.go
-index 1297ec4..40731fc 100644
+index 825837e..b3b820b 100644
 --- a/internal/gpu/vulkan/vulkan.go
 +++ b/internal/gpu/vulkan/vulkan.go
 @@ -90,6 +90,7 @@ type texture struct {
@@ -699,7 +699,7 @@ index 1297ec4..40731fc 100644
  }
  
  // atlasImage is the image of an atlas, and what of it it holds.
-@@ -560,7 +561,7 @@ func (r *Renderer) imageTexture(img *scene.Image) uintptr {
+@@ -563,7 +564,7 @@ func (r *Renderer) imageTexture(img *scene.Image) uintptr {
  		pix := img.Pixels()
  		if pix == nil {
  			if t != nil {
@@ -708,7 +708,7 @@ index 1297ec4..40731fc 100644
  				return t.im.view
  			}
  			return 0
-@@ -581,7 +582,7 @@ func (r *Renderer) imageTexture(img *scene.Image) uintptr {
+@@ -584,7 +585,7 @@ func (r *Renderer) imageTexture(img *scene.Image) uintptr {
  		t.ver = img.Version()
  		img.Uploaded()
  	}
@@ -717,7 +717,7 @@ index 1297ec4..40731fc 100644
  	return t.im.view
  }
  
-@@ -1260,6 +1261,7 @@ func (r *Renderer) drawFrame(s *scene.Scene, damage []image.Rectangle, known boo
+@@ -1272,6 +1273,7 @@ func (r *Renderer) drawFrame(s *scene.Scene, damage []image.Rectangle, known boo
  	}
  	r.diff.Remember(s)
  	r.pipelines.Remember()
@@ -725,7 +725,7 @@ index 1297ec4..40731fc 100644
  	return nil
  }
  
-@@ -1361,8 +1363,7 @@ func (r *Renderer) sweepIfDue() {
+@@ -1373,8 +1375,7 @@ func (r *Renderer) sweepIfDue() {
  	}
  }
  
@@ -735,7 +735,7 @@ index 1297ec4..40731fc 100644
  func (r *Renderer) sweep() {
  	for key, t := range r.images {
  		if r.frame-t.lastFrame > 240 {
-@@ -1371,6 +1372,18 @@ func (r *Renderer) sweep() {
+@@ -1383,6 +1384,18 @@ func (r *Renderer) sweep() {
  			delete(r.images, key)
  		}
  	}

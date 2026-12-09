@@ -472,6 +472,12 @@ func EachState(p unsafe.Pointer, fn func(at *unsafe.Pointer)) {
 	}
 }
 
+// Uses is package ui's, which the attributes needing code of their own
+// tell as they are decoded or evaluated, so that an app links that code
+// only as it makes one of them, as Host's methods are: BreakAll that a
+// text may break its lines between any graphemes (s.BreakAll).
+var Uses interface{ BreakAll() }
+
 // DecodeConsts decodes the constant attributes of a bundle into the
 // resolved style m, as package style decodes them (set by it).
 var DecodeConsts func(m unsafe.Pointer, consts []Attr)

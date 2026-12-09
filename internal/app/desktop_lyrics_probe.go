@@ -40,7 +40,7 @@ func RunDesktopLyricsProbe(dir string, duration time.Duration, check bool) error
 		a.win = mygo.NewWindow(mygo.WindowOptions{Title: "Lilt Lyrics Probe", Width: 580, Height: 300,
 			Content: ui.View(func() {
 				c := ui.Current()
-				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(24), s.Gap(12), s.Background(radixSage(c.Theme().Dark, 2))).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(24), s.Gap(12), s.Background(func() s.Color { return radixSage(c.Theme().Dark, 2) })).Children(func() {
 					ui.Text("桌面歌词 · 原生窗口验证").Style(s.FontSize(20))
 					ui.Row().Style(s.Gap(8)).Children(func() {
 						ui.Button("打开歌词").OnClick(func() { a.setDesktopLyricsEnabled(true) })

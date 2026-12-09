@@ -53,7 +53,7 @@ func (a *app) dailyCard(now time.Time, allowHover func() bool) {
 	// The catalog mounts a new layout when the window size changes.
 	w := c.Size().Peek().Width
 	inner := w - sidebarWidth - 2*pagePad
-	still := c.Preferences().ReduceMotion
+	still := func() bool { return c.Preferences().ReduceMotion }
 
 	card := ui.ButtonBase().Key("daily").Style(style.Height(dailyHeight), style.Radius(dailyRadius), style.TextColor(white)).FocusRing(false).Label("每日推荐")
 	pointer := ui.NewSignal(false)
@@ -110,8 +110,9 @@ func (a *app) dailyCard(now time.Time, allowHover func() bool) {
 	card.Children(func() {
 		background := ui.Box().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0)).PassThrough(true).Draw(func(p *ui.Painter, r ui.Rect) {
 			in := pointer.Peek() && allowHover()
+			reduced := p.Preferences().ReduceMotion
 			turn := 0.0
-			if !still {
+			if !reduced {
 				if playing {
 					turn = 1
 				} else if in {
@@ -127,10 +128,11 @@ func (a *app) dailyCard(now time.Time, allowHover func() bool) {
 			if showStack {
 				cx = r.X + r.W - dailyPadX - stackWidth + sleeveLeft + sleeveSize/2 + recordOut(out.Peek())
 			}
-			a.drawDailyBackdrop(p, r, now, still, playing, in, backdrop(art.Peek()[0]),
+			a.drawDailyBackdrop(p, r, now, reduced, playing, in, backdrop(art.Peek()[0]),
 				colors[0].Peek(), colors[1].Peek(), colors[2].Peek(), colors[3].Peek(), cx, float32(spin.angle), lit.Peek(), showDay)
 		})
 		ui.Effect(func() {
+			still()
 			hovered()
 			out.Get()
 			lit.Get()
@@ -158,7 +160,7 @@ func (a *app) dailyCard(now time.Time, allowHover func() bool) {
 				a.dailyPicks(songs, allowHover)
 			}
 			if showStack {
-				a.dailyStack(songs, func() bool { return hovered() && !still }, out)
+				a.dailyStack(songs, func() bool { return hovered() && !still() }, out)
 			}
 		})
 	})

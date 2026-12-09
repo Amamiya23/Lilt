@@ -28,22 +28,24 @@ type palette struct {
 	glass     bool // marks the playing row in frosted white rather than green, over a cover's backdrop
 }
 
-func paletteFor(t *ui.Theme) palette {
+func paletteFor(t *ui.Theme) palette { return paletteForDark(t.Dark) }
+
+func paletteForDark(dark bool) palette {
 	shade := radixBlack(3)
-	if t.Dark {
+	if dark {
 		shade = radixBlack(7)
 	}
 	return palette{
-		dark:      t.Dark,
-		bg:        radixSage(t.Dark, 1),
-		sidebar:   radixSage(t.Dark, 2),
-		text:      radixSage(t.Dark, 12),
-		muted:     radixSage(t.Dark, 11),
-		faint:     radixSage(t.Dark, 11),
-		hairline:  radixSage(t.Dark, 6),
-		hover:     radixSage(t.Dark, 3),
-		press:     radixSage(t.Dark, 5),
-		accent:    radixGreen(t.Dark, 9),
+		dark:      dark,
+		bg:        radixSage(dark, 1),
+		sidebar:   radixSage(dark, 2),
+		text:      radixSage(dark, 12),
+		muted:     radixSage(dark, 11),
+		faint:     radixSage(dark, 11),
+		hairline:  radixSage(dark, 6),
+		hover:     radixSage(dark, 3),
+		press:     radixSage(dark, 5),
+		accent:    radixGreen(dark, 9),
 		onAccent:  radixPaper,
 		cardShade: shade,
 	}
@@ -164,13 +166,17 @@ func roundButton(size float32, color style.Color, label string, surface ...butto
 
 // pillButton is a rounded button with an icon and a label.
 func pillButton(icon *ui.SVG, label string, bg, fg style.Color) ui.Element {
-	dark := ui.Current().Theme().Dark
-	hover := bg.Mix(radixSage(dark, 5), 0.2)
-	if bg == radixGreen(dark, 9) {
-		hover = radixGreen(dark, 10)
-	}
+	c := ui.Current()
+	hover := style.Dynamic(func() style.Attr {
+		dark := c.Theme().Dark
+		color := bg.Mix(radixSage(dark, 5), 0.2)
+		if bg == radixGreen(dark, 9) {
+			color = radixGreen(dark, 10)
+		}
+		return style.Hover(style.Background(color))
+	})
 	b := ui.ButtonBase().Style(style.Height(36), style.Padding(0, 18, 0, 18), style.Gap(8), style.Radius(999), style.Align(style.Center),
-		style.TextColor(fg), style.Background(bg), style.Hover(style.Background(hover)), style.Pressed(style.Scale(0.96)),
+		style.TextColor(fg), style.Background(bg), hover, style.Pressed(style.Scale(0.96)),
 		ui.Animate(&ui.Transition{Animation: ui.Snappy, Colors: true, Pose: true}))
 	b.Children(func() {
 		if icon != nil {
