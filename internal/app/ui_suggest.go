@@ -179,14 +179,13 @@ func (a *app) searchField() {
 				style.Shadow(style.BoxShadow{Y: 8, Blur: 24, Spread: -4, Color: radixInk.Alpha(0.2)}))
 			ui.Dynamic(func() {
 				a.viewRevision()
-				q := strings.TrimSpace(a.searchDraft.Get())
-				option := func(key, label string) ui.Element {
-					return cb.Item(key).Style(style.MinHeight(36), style.Padding(6, 10), style.Gap(10),
+				draft := a.searchDraft.Get()
+				q := strings.TrimSpace(draft)
+				option := func(key, value, label string, choose func()) ui.Element {
+					// MyGo writes the option's value to the input before OnClick.
+					return cb.Item(value).Key(key).Style(style.MinHeight(36), style.Padding(6, 10), style.Gap(10),
 						style.Radius(7), style.Align(style.Center), style.Checked(style.Background(p.hover))).Label(label).
-						OnClick(a.action(func() {
-							a.choose(key, q)
-							a.searchDraft.Set(a.query)
-						}))
+						OnClick(a.action(choose))
 				}
 				if q == "" {
 					panel.Label("搜索历史")
@@ -201,7 +200,7 @@ func (a *app) searchField() {
 					ui.ScrollView().Key("search-history").Style(style.Height(height), style.Padding(0, 12, 0, 0)).
 						TrackScroll(a.historyScroll).Children(func() {
 						for _, h := range a.settings.SearchHistory {
-							option("history:"+h, h).Children(func() {
+							option("history:"+h, h, h, func() { a.search(h) }).Children(func() {
 								ui.Icon(iconSearch).Style(style.Width(13), style.Height(13), style.TextColor(p.muted))
 								ui.Text(h).Style(style.FontSize(13), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
 							})
@@ -210,13 +209,25 @@ func (a *app) searchField() {
 					return
 				}
 				panel.Label("搜索建议")
-				option("query", "搜索“"+q+"”").Children(func() {
+				option("query", q, "搜索“"+q+"”", func() { a.search(q) }).Children(func() {
 					ui.Icon(iconSearch).Style(style.Width(13), style.Height(13), style.TextColor(p.muted))
 					ui.Text("搜索“"+q+"”").Style(style.FontSize(13), style.FontWeight(500), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
 				})
 				if a.suggestions.query == q {
 					for _, sg := range a.suggestions.items {
-						option(sg.key, sg.kind+"："+sg.name).Children(func() {
+						value := draft
+						if sg.route.page == pageSearch {
+							value = sg.route.query
+						}
+						option(sg.key, value, sg.kind+"："+sg.name, func() {
+							if sg.route.page == pageSearch {
+								a.searchFor(sg.route)
+								return
+							}
+							a.rememberSearch(q)
+							a.dismissSuggestions()
+							a.open(sg.route)
+						}).Children(func() {
 							ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(2)).Children(func() {
 								ui.Text(sg.name).Style(style.FontSize(13), style.SingleLine(true))
 								if sg.detail != "" {
@@ -230,31 +241,4 @@ func (a *app) searchField() {
 			})
 		}, ui.Placement{Side: ui.SideBottom, Align: style.Start, Offset: 8})
 	})
-}
-
-// choose goes where the option chosen in the search field's popup goes.
-func (a *app) choose(key, q string) {
-	if h, ok := strings.CutPrefix(key, "history:"); ok {
-		a.query = h
-		a.search(h)
-		return
-	}
-	if key == "query" {
-		a.search(q)
-		return
-	}
-	for _, sg := range a.suggestions.items {
-		if sg.key != key {
-			continue
-		}
-		if sg.route.page == pageSearch {
-			a.query = sg.route.query
-			a.searchFor(sg.route)
-			return
-		}
-		a.rememberSearch(q)
-		a.dismissSuggestions()
-		a.open(sg.route)
-		return
-	}
 }

@@ -225,6 +225,9 @@ func (a *app) nowPlayingView() {
 	pane := func() int { return content.Get().pane }
 	ui.Watch(pane, func(value, _ int) {
 		a.npPane = value
+		if value != paneStage {
+			a.stageStyleOpen = false
+		}
 		if value != paneQueue {
 			a.queueList, a.queueAt = nil, -1
 		}
@@ -657,9 +660,7 @@ func (a *app) radioChip(name string) {
 		ui.Text(radioLabel(name)).Style(mygostyle.FontSize(11.5), mygostyle.FontWeight(700), mygostyle.LetterSpacing(0.3))
 		ui.Icon(iconX).Style(mygostyle.Width(11), mygostyle.Height(11), ui.LiveOpacity(cross))
 	})
-	chip.OnClick(func() {
-		a.exitRadio()
-	})
+	chip.OnClick(a.action(a.exitRadio))
 }
 
 // qualityBadge marks a lossless stream subtly so it blends with the cover backdrop.
@@ -960,6 +961,21 @@ func (a *app) timedLines(scroll ui.Element, lines []lyrics.Line, appearance func
 		}
 		return false
 	})
+	type scrollPosition struct {
+		y, maxY float32
+		moving  bool
+	}
+	followY := place.Y()
+	ui.Watch(func() scrollPosition {
+		return scrollPosition{place.Y(), place.MaxY(), place.Scrolling()}
+	}, func(next, previous scrollPosition) {
+		// A thumb drag or key moves the native scroll offset directly. A
+		// follow scroll either animates or lands at its target in one frame.
+		if !next.moving && math.Abs(float64(next.y-followY)) > 0.5 &&
+			math.Abs(float64(next.y-min(previous.y, next.maxY))) > 0.5 {
+			setBrowse(true)
+		}
+	})
 	hoverAllowed := scrollHoverAllowed(scroll, place.Y)
 	rows := make([]ui.Element, len(lines))
 	layout := ui.NewMemo(appearance)
@@ -1064,6 +1080,7 @@ func (a *app) timedLines(scroll ui.Element, lines []lyrics.Line, appearance func
 		if !browse.Peek() && (a.lyricAt != i || a.lyricResume) {
 			a.lyricResume = false
 			a.lyricAt = i
+			followY = y
 			place.ScrollTo(0, y, ui.Animation{Spring: ui.SpringOptions{Duration: 500 * time.Millisecond}})
 		}
 		return false

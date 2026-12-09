@@ -444,6 +444,6 @@ func (a *app) purchasedHeader(d *purchasedData) {
 			})
 		}
 		iconButton(iconReload, 17, a.pal.muted, "刷新已购音乐").Disabled(d.page.loading).
-			OnClick(func() { a.loadPurchased(a.route.tab, true) })
+			OnClick(a.action(func() { a.loadPurchased(a.route.tab, true) }))
 	})
 }

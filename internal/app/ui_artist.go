@@ -300,9 +300,9 @@ func (a *app) artistPage() {
 				a.artistHeader(d)
 				ui.Column().Style(style.Padding(40, 0), style.Gap(12), style.Align(style.Center)).Children(func() {
 					ui.Text(d.latestErr).Style(style.TextColor(a.pal.muted), style.FontSize(13))
-					ui.Button("重试").Key("retry").OnClick(func() {
+					ui.Button("重试").Key("retry").OnClick(a.action(func() {
 						a.loadLatest(d.profile.ID)
-					})
+					}))
 				})
 			}
 		}

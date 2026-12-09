@@ -48,6 +48,24 @@ func find(t *testing.T, tt *ui.Tester, s string) ui.Rect {
 	return r
 }
 
+// The open cover wall adds and removes queue entries while playback stays on the same song.
+func TestWallUpdatesWithQueueEdits(t *testing.T) {
+	a, tt := wallApp(t, 4, 0)
+	defer tt.Close()
+	before := find(t, tt, "歌000")
+	a.pl.PlayNext(qqmusic.Track{ID: 20, Name: "Added cover", Duration: 200000})
+	tt.Frame()
+	find(t, tt, "Added cover")
+	a.pl.Remove(1)
+	tt.Frame()
+	if _, found := tt.Find("歌001"); found {
+		t.Fatal("the removed queue entry kept its wall tile")
+	}
+	if a.pl.Current().ID != 1 || a.pl.Playing() || find(t, tt, "歌000") != before {
+		t.Fatal("editing the queue moved the current cover or changed playback")
+	}
+}
+
 // A click on a cover plays its song; a drag that starts on one moves the
 // wall and plays nothing.
 func TestWallPlaysTheCoverClicked(t *testing.T) {

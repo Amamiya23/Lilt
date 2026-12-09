@@ -168,7 +168,7 @@ func (a *app) likedCollectionHeader(id int64) {
 			d := a.likedAlbums
 			pillButton(iconReload, "刷新", p.hover.Over(p.bg), p.text).
 				Label("刷新收藏专辑").Disabled(d == nil || d.page.loading).
-				OnClick(func() { a.loadLikedAlbums(true) })
+				OnClick(a.action(func() { a.loadLikedAlbums(true) }))
 			return
 		}
 		pillButton(iconPlay, "播放", p.accent, p.onAccent).Disabled(!loaded || len(pl.Tracks) == 0).
@@ -221,7 +221,7 @@ func (a *app) albumLikeButton(al *qqmusic.AlbumProfile) {
 			label = "正在读取专辑收藏状态"
 		}
 		iconButton(iconReload, 20, a.pal.muted, label).Disabled(d.likeLoading).
-			OnClick(func() { a.loadAlbumLike(d) })
+			OnClick(a.action(func() { a.loadAlbumLike(d) }))
 		return
 	}
 	icon, label, color := iconHeart, "收藏专辑", a.pal.muted
@@ -229,7 +229,7 @@ func (a *app) albumLikeButton(al *qqmusic.AlbumProfile) {
 		icon, label, color = iconHeartFill, "取消收藏专辑", radixRed(a.pal.dark, 9)
 	}
 	iconButton(icon, 20, color, label).Disabled(d.likeLoading).
-		OnClick(func() { a.toggleAlbumLike(d) })
+		OnClick(a.action(func() { a.toggleAlbumLike(d) }))
 }
 
 func (a *app) toggleAlbumLike(d *albumData) {

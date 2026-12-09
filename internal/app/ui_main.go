@@ -125,6 +125,7 @@ func (a *app) mainView() {
 }
 
 func (a *app) shortcuts() {
+	c := ui.Current()
 	guard := func(fn func()) func() {
 		return a.action(func() {
 			if !a.cacheMoving {
@@ -138,7 +139,8 @@ func (a *app) shortcuts() {
 	ui.Shortcut(ui.Cmd, ui.KeyBracketRight, guard(a.goForward))
 	ui.Shortcut(ui.Cmd, ui.KeyF, guard(func() {
 		a.nowPlaying = false
-		a.searchBox.Focus()
+		// The sidebar becomes focusable after the Now Playing bindings update.
+		c.Post(func() { a.searchBox.Focus() })
 	}))
 	ui.Shortcut(0, ui.KeySpace, func() {
 		if !a.cacheMoving && !a.searchBox.Focused() && !a.settingsPane.FocusWithin() &&

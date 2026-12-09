@@ -16,7 +16,6 @@ import (
 // scrubState is a progress bar's own: the value dragged, while it is, and
 // the levels of the music its smoke follows.
 type scrubState struct {
-	v float64
 	// held is set while the pointer pressed on the bar is down, wherever
 	// it has gone since: Pressed is false off the bar, which is thin.
 	held   bool
@@ -32,6 +31,11 @@ func secs(s float64) time.Duration { return time.Duration(s * float64(time.Secon
 // streak brightening to the playhead, which glows and trails smoke that
 // rises and fades, thicker as the music is louder.
 func (a *app) scrubber(st *scrubState, track, fill style.Color, height float32, smoke style.Color) ui.Element {
+	slider, _ := a.scrubberWithPosition(st, track, fill, height, smoke)
+	return slider
+}
+
+func (a *app) scrubberWithPosition(st *scrubState, track, fill style.Color, height float32, smoke style.Color) (ui.Element, func() time.Duration) {
 	c := ui.Current()
 	pl := a.pl
 	value := ui.NewSignal(pl.Position().Seconds())
@@ -57,12 +61,10 @@ func (a *app) scrubber(st *scrubState, track, fill style.Color, height float32, 
 		case ui.PointerCancel:
 			st.active, st.held = false, false
 			dragging.Set(false)
-			st.v = pl.Position().Seconds()
-			value.Set(st.v)
+			value.Set(pl.Position().Seconds())
 		}
 	})
 	s.OnChange(func() {
-		st.v = value.Peek()
 		if !dragging.Peek() {
 			seek()
 		}
@@ -180,7 +182,12 @@ func (a *app) scrubber(st *scrubState, track, fill style.Color, height float32, 
 			p.RepaintAfter(max(16*time.Millisecond, secs(perPixel)))
 		}
 	})
-	return s
+	return s, func() time.Duration {
+		if dragging.Get() {
+			return secs(value.Get())
+		}
+		return position.Get()
+	}
 }
 
 // Smoke from the playhead: wisps shed one after another, each drifting
@@ -413,10 +420,23 @@ func (a *app) volumeSlider(color, track style.Color, width float32, surface ...b
 func (a *app) transport(color, dim, on style.Color, size float32, surface ...buttonSurface) {
 	pl := a.pl
 	showDot := len(surface) > 0 && surface[0] == mediaSurface
+	bind := func(b ui.Element, click func()) ui.Element {
+		return b.OnClick(click).OnKey(func(ev ui.KeyEvent) bool {
+			// Mouse focus keeps Space as playback control; Tab focus keeps
+			// the standard keyboard activation for the focused button.
+			if ev.Key != ui.KeySpace || ev.Mods != 0 || b.FocusVisible() {
+				return false
+			}
+			if !ev.Repeat && !a.cacheMoving {
+				pl.TogglePlay()
+			}
+			return true
+		})
+	}
 	ui.Row().Style(style.Gap(size*0.5), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
 		mode := func(label string, icon func() *ui.SVG, active func() bool, click func()) {
 			iconSize := size * 0.62
-			b := roundButton(iconSize, dim, label, surface...).OnClick(click)
+			b := bind(roundButton(iconSize, dim, label, surface...), click)
 			b.Children(func() {
 				ui.Icon(icon).Style(style.Width(iconSize), style.Height(iconSize), style.Dynamic(func() style.Attr {
 					if active() {
@@ -433,12 +453,12 @@ func (a *app) transport(color, dim, on style.Color, size float32, surface ...but
 			a.viewRevision()
 			return pl.Shuffle()
 		}, a.action(pl.ToggleShuffle))
-		iconButton(iconPrev, size*0.85, color, "上一首", surface...).OnClick(pl.Prev)
-		play := roundButton(size*1.25, color, "播放/暂停", surface...).OnClick(pl.TogglePlay)
+		bind(iconButton(iconPrev, size*0.85, color, "上一首", surface...), pl.Prev)
+		play := bind(roundButton(size*1.25, color, "播放/暂停", surface...), pl.TogglePlay)
 		play.Children(func() {
 			playPauseState(func() bool { a.viewRevision(); return pl.Playing() }, size*1.25)
 		})
-		iconButton(iconNext, size*0.85, color, "下一首", surface...).OnClick(pl.Next)
+		bind(iconButton(iconNext, size*0.85, color, "下一首", surface...), pl.Next)
 		mode("循环", func() *ui.SVG {
 			a.viewRevision()
 			if pl.Repeat() == player.RepeatOne {

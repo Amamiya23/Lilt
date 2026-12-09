@@ -23,7 +23,7 @@ func TestTaskbarLyricsMaterialSettings(t *testing.T) {
 	a.settings.LyricsMode = lyricsTaskbar
 	a.settings.path = filepath.Join(t.TempDir(), "settings.json")
 	d.controlsOpen = true
-	d.scrub = scrubState{v: 120, held: true, active: true}
+	d.scrub = scrubState{held: true, active: true}
 	tt := ui.NewTester(a.settingsView, 560, 2400)
 	tt.Frame()
 	for _, choice := range []struct {

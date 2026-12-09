@@ -52,6 +52,52 @@ func settleSquare(t *testing.T, a *app, posted <-chan func()) {
 	}
 }
 
+// The category popup keeps its position on playback updates and follows the new palette when appearance changes.
+func TestSquareCategoryPopupKeepsScrollAcrossUpdates(t *testing.T) {
+	a, _ := squareTestApp()
+	a.route.page = pageSquare
+	for i := range 30 {
+		a.square.groups = append(a.square.groups, qqmusic.CategoryGroup{
+			ID: int64(i + 1), Name: fmt.Sprintf("组%d", i),
+			Tags: []qqmusic.CategoryTag{{ID: int64(i + 100), Name: fmt.Sprintf("分类%d", i)}},
+		})
+	}
+	a.pl.Cue([]qqmusic.Track{{ID: 7, Duration: 200000}})
+	tt := ui.NewTester(a.view, 1200, 800)
+	defer tt.Close()
+	tt.SetDark(false)
+	if err := tt.Click("全部分类"); err != nil {
+		t.Fatal(err)
+	}
+	panel := find(t, tt, "全部分类列表")
+	tt.Scroll(panel.Center(), 0, 380)
+	tt.Advance(time.Second)
+	scroll, lightTrigger := a.square.tagsScroll, a.square.tagsTrigger
+	y := scroll.Y()
+	if y <= 0 {
+		t.Fatal("category popup did not scroll")
+	}
+	lightFill := tt.Image().RGBAAt(int(panel.X+15), int(panel.Y+14))
+	a.pl.Seek(20 * time.Second)
+	tt.Frame()
+	if scroll.Y() != y || a.square.tagsTrigger != lightTrigger {
+		t.Fatal("playback changed the category controls or reset the popup scroll")
+	}
+	tt.SetDark(true)
+	tt.Advance(time.Second)
+	if !a.pal.dark || lightTrigger.Valid() || !a.square.tagsTrigger.Valid() {
+		t.Fatal("the category trigger kept the light appearance's view")
+	}
+	if !a.square.tagsOpen || a.square.tagsScroll != scroll || scroll.Y() != y {
+		t.Fatal("appearance change closed or reset the category popup")
+	}
+	panel = find(t, tt, "全部分类列表")
+	darkFill := tt.Image().RGBAAt(int(panel.X+15), int(panel.Y+14))
+	if darkFill.R >= lightFill.R || darkFill.G >= lightFill.G || darkFill.B >= lightFill.B {
+		t.Fatal("the category panel kept its light surface after switching appearance")
+	}
+}
+
 // Home's 精选歌单 section opens 歌单广场, and returning from a playlist restores the square's tab and scroll position.
 func TestHomeOpensPlaylistSquareAndRestoresScroll(t *testing.T) {
 	tabsHook, tagsHook, feedHook := readSquareTabs, readSquareAllTags, readSquareFeed

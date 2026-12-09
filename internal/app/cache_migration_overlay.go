@@ -64,7 +64,8 @@ func (a *app) cacheMigrationOverlay(inMain bool) {
 			return a.cacheMovePhase != cacheMoveIdle && (!inMain || a.settingsWin == nil)
 		}, func() {
 			ui.Show(func() bool { a.viewRevision(); return a.cacheMoving }, func() {
-				ui.Box().Key("cache-migration-scrim").Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Top(0), style.Bottom(0), style.Background(scrim), style.Enter(style.Opacity(0)), style.Exit(style.Opacity(0)), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 200 * time.Millisecond}, Opacity: true}))
+				ui.Box().Key("cache-migration-scrim").Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Top(0), style.Bottom(0), style.Background(scrim), style.Enter(style.Opacity(0)), style.Exit(style.Opacity(0)), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 200 * time.Millisecond}, Opacity: true})).
+					OnPointer(func(ui.PointerEvent) {}).OnScroll(func(ui.ScrollEvent) bool { return true })
 			})
 			ui.Box().Style(style.Position(style.Absolute), style.Left(contentLeft), style.Right(0), style.Top(0), style.Bottom(0), style.Align(style.Center), style.Justify(style.Center)).PassThrough(true).Children(func() {
 				animated := ui.AnimateTo(ratio, ui.Animation{Duration: 240 * time.Millisecond, Ease: ui.EaseOut})

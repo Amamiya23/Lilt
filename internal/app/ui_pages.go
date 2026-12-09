@@ -66,7 +66,7 @@ func (a *app) homePage() {
 					label = "更新中…"
 				}
 				a.shelfAction(iconReload, label).Label("更换歌曲推荐").Disabled(busy).
-					Style(style.Margin(0, 0, 18, 0)).OnClick(a.loadSongShelves)
+					Style(style.Margin(0, 0, 18, 0)).OnClick(a.action(a.loadSongShelves))
 			}
 		})
 		if loading {
@@ -415,7 +415,12 @@ func (a *app) trackRowsWithKey(key any, state *listScrollState, tracks []qqmusic
 
 // nowPlayingBars dance in the row of the track playing.
 func (a *app) nowPlayingBars(color style.Color) {
-	ui.Box().Style(style.Width(16), style.Height(14)).Draw(func(p *ui.Painter, r ui.Rect) {
+	meter := ui.Box().Style(style.Width(16), style.Height(14))
+	ui.Watch(func() bool {
+		a.viewRevision()
+		return a.pl.Playing() && a.pl.Ready()
+	}, func(_, _ bool) { meter.Repaint() })
+	meter.Draw(func(p *ui.Painter, r ui.Rect) {
 		lv, live := a.pl.Levels()
 		a.rowBars.step(p.Now(), lv, live)
 		drawBars(p, r, &a.rowBars, 4, color, 2.5)

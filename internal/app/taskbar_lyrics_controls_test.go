@@ -34,6 +34,52 @@ func taskbarControlsFixture() (*app, *taskbarLyrics) {
 	return a, d
 }
 
+// A paused taskbar drag updates the elapsed time before the player position changes.
+func TestTaskbarLyricsControlsPreviewElapsedDuringDrag(t *testing.T) {
+	a, d := taskbarControlsFixture()
+	d.controlsOpen = true
+	tt := ui.NewTester(d.controlsView, float32(taskbarControlsWidth), float32(taskbarControlsHeight))
+	defer tt.Close()
+	bar := find(t, tt, "播放进度")
+	start := ui.Point{X: bar.X + bar.W*0.25, Y: bar.Center().Y}
+	end := ui.Point{X: bar.X + bar.W*0.7525, Y: start.Y}
+	tt.Press(start, 0)
+	tt.MoveTo(end)
+	tt.Frame()
+	if !tt.HasExactText("2:30") || a.pl.Playing() || a.pl.Position() != 40*time.Second {
+		t.Fatal("elapsed time did not preview the drag while the paused player stayed put")
+	}
+	tt.Release(end)
+}
+
+// The transport button paints a dark hover tint over a forced light taskbar panel in a dark window.
+func TestTaskbarLyricsControlsHoverOnForcedLightPanel(t *testing.T) {
+	a, d := taskbarControlsFixture()
+	a.settings.TaskbarLyricsMaterial = taskbarMaterialWhite
+	d.controlsOpen = true
+	tt := ui.NewTester(d.controlsView, float32(taskbarControlsWidth), float32(taskbarControlsHeight))
+	defer tt.Close()
+	tt.SetDark(true)
+	button := find(t, tt, "下一首")
+	// Sample inside the circular hover fill, below the icon.
+	x, y := int(button.Center().X), int(button.Y+button.H-4)
+	resting := tt.Image().RGBAAt(x, y)
+	tt.MoveTo(button.Center())
+	tt.Advance(200 * time.Millisecond)
+	hover := tt.Image().RGBAAt(x, y)
+	if hover.R >= resting.R || hover.G >= resting.G || hover.B >= resting.B {
+		t.Fatalf("hover coverage did not darken the light panel: resting=%v hover=%v", resting, hover)
+	}
+	// Keep the pointer down while checking the pressed tint.
+	tt.Press(button.Center(), 0)
+	tt.Advance(200 * time.Millisecond)
+	pressed := tt.Image().RGBAAt(x, y)
+	if pressed.R >= hover.R || pressed.G >= hover.G || pressed.B >= hover.B {
+		t.Fatalf("press coverage did not deepen the hover tint: hover=%v pressed=%v", hover, pressed)
+	}
+	tt.Release(ui.Point{X: 1, Y: 1})
+}
+
 // Clicking either cover surface toggles song controls, and Escape dismisses them without opening the main player.
 func TestTaskbarLyricsControlsCoverToggle(t *testing.T) {
 	for _, surface := range []string{"lyrics-host", "cover-island"} {
@@ -51,7 +97,7 @@ func TestTaskbarLyricsControlsCoverToggle(t *testing.T) {
 			if !d.controlsOpen {
 				t.Fatal("clicking the cover did not open song controls")
 			}
-			d.scrub = scrubState{v: 120, held: true, active: true}
+			d.scrub = scrubState{held: true, active: true}
 			if err := tt.Click("歌曲控制"); err != nil {
 				t.Fatal(err)
 			}
@@ -188,7 +234,7 @@ func TestTaskbarLyricsControlsOwnerDismissal(t *testing.T) {
 		t.Run(action, func(t *testing.T) {
 			a, d := taskbarControlsFixture()
 			d.controlsOpen = true
-			d.scrub = scrubState{v: 120, held: true, active: true}
+			d.scrub = scrubState{held: true, active: true}
 			switch action {
 			case "hide":
 				d.hide()

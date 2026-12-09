@@ -339,8 +339,11 @@ func TestScrubCanceledDrag(t *testing.T) {
 			a.settings.setProgressEffect(effect.id)
 			a.pl.Cue([]qqmusic.Track{{ID: 7, Name: "宝船", Duration: 200000}})
 			a.pl.Seek(40 * time.Second)
+			var position func() time.Duration
 			tt := ui.NewTester(func() {
-				a.scrubber(&a.barScrub, radixSage(false, 5), radixGreen(false, 9), 16, s.Color{}).Style(s.Width(400))
+				slider, displayed := a.scrubberWithPosition(&a.barScrub, radixSage(false, 5), radixGreen(false, 9), 16, s.Color{})
+				position = displayed
+				slider.Style(s.Width(400))
 			}, 400, 48)
 			tt.Frame()
 			bar, ok := tt.Find("播放进度")
@@ -355,8 +358,8 @@ func TestScrubCanceledDrag(t *testing.T) {
 			tt.CancelPress()
 			tt.Frame()
 			tt.Frame()
-			if a.pl.Position() != 40*time.Second || a.barScrub.held || a.barScrub.active || a.barScrub.v != 40 {
-				t.Fatalf("canceled drag: position %v, scrub %+v", a.pl.Position(), a.barScrub)
+			if a.pl.Position() != 40*time.Second || a.barScrub.held || a.barScrub.active || position() != 40*time.Second {
+				t.Fatalf("canceled drag: position %v, visual position %v, scrub %+v", a.pl.Position(), position(), a.barScrub)
 			}
 			tt.Press(ui.Point{X: bar.X + bar.W*0.2, Y: y}, 0)
 			tt.MoveTo(ui.Point{X: x, Y: y + 30})

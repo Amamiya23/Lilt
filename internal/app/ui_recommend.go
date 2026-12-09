@@ -130,7 +130,7 @@ func (a *app) songShelfSection(start, end int, allowHover func() bool) {
 				message = "暂无歌曲推荐"
 			}
 			ui.Text(message).Style(style.FontSize(12), style.TextColor(a.pal.muted))
-			a.shelfAction(iconReload, "重试").Label("重试歌曲推荐").Disabled(d.loading).OnClick(a.loadSongShelves)
+			a.shelfAction(iconReload, "重试").Label("重试歌曲推荐").Disabled(d.loading).OnClick(a.action(a.loadSongShelves))
 		})
 	}
 }

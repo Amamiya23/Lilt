@@ -159,6 +159,7 @@ func (a *app) openLoginChannel(wechat bool) {
 	a.accountRestore.boot = false
 	qqmusic.CancelQR(a.login.key)
 	a.login = loginState{open: true, gen: a.login.gen + 1, wechat: wechat}
+	a.refreshView()
 	gen := a.login.gen
 	begin := beginLoginQR
 	if wechat {
@@ -310,7 +311,6 @@ func (a *app) loginDialog() {
 				}
 				segmented(&kind, func() {
 					a.openLoginChannel(kind == 1)
-					a.refreshView()
 				}, "QQ", "微信")
 			}
 			ui.Text(sub).Style(style.Width(284), style.MaxLines(3), style.FontSize(13), style.TextColor(p.muted), style.TextAlign(style.Center), style.Margin(0, 0, 14, 0))

@@ -109,6 +109,7 @@ const (
 	mediaSurface buttonSurface = iota + 1
 	playerSurface
 	playerSelectedSurface
+	playerLightSurface
 )
 
 // mediaFeedback gives controls a translucent hover and press over artwork.
@@ -121,7 +122,7 @@ func mediaFeedback(b ui.Element, color style.Color) ui.Element {
 // tint stays visible. Playback state colors stay on their icons.
 func playerFeedback(b ui.Element, color style.Color, surface buttonSurface) ui.Element {
 	c := ui.Current()
-	dark := c.Theme().Dark
+	dark := surface != playerLightSurface && c.Theme().Dark
 	hoverFill, pressFill := radixInk.Alpha(0.07), radixInk.Alpha(0.11)
 	if dark {
 		hoverFill, pressFill = radixWhite(2), radixWhite(3)
@@ -153,7 +154,7 @@ func roundButton(size float32, color style.Color, label string, surface ...butto
 		switch surface[0] {
 		case mediaSurface:
 			return mediaFeedback(b, color)
-		case playerSurface, playerSelectedSurface:
+		case playerSurface, playerSelectedSurface, playerLightSurface:
 			b.Style(style.Width(max(32, size+16)), style.Height(max(32, size+16))).Tooltip(label)
 			return playerFeedback(b, color, surface[0])
 		}

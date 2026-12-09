@@ -461,6 +461,25 @@ func TestEndRadio(t *testing.T) {
 	}
 }
 
+// Ending an active radio publishes its changed queue exactly once, even with no feed in progress.
+func TestEndRadioNotifiesChanged(t *testing.T) {
+	p := &Player{at: -1}
+	p.Cue([]qqmusic.Track{{ID: 1}, {ID: 2}, {ID: 3}})
+	p.AttachRadio("fm", func(func([]qqmusic.Track)) { t.Error("unexpected refill") })
+	changed := 0
+	p.Changed = func() {
+		changed++
+		if p.Radio() != "" || len(p.Queue()) != 1 || p.Current().ID != 1 {
+			t.Error("notification ran before the radio exit took effect")
+		}
+	}
+	p.EndRadio()
+	p.EndRadio()
+	if changed != 1 {
+		t.Fatalf("got %d notifications, want one", changed)
+	}
+}
+
 func TestCacheCoversAndLyricsShareSpace(t *testing.T) {
 	dir := t.TempDir()
 	c := NewCache(dir, 500)

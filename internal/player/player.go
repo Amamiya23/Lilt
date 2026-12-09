@@ -388,8 +388,8 @@ func (p *Player) EndRadio() {
 	if awaiting {
 		// At its end, waiting for more: nothing plays on.
 		p.playing = false
-		p.sync()
 	}
+	p.sync()
 }
 
 func (p *Player) endRadio() {

@@ -150,8 +150,9 @@ func (a *app) toggleSubscribe(d *podcastData) {
 	} else {
 		pod.SubCount--
 	}
+	subscribe := subscribePodcast
 	go func() {
-		err := subscribePodcast(pod.ID, sub)
+		err := subscribe(pod.ID, sub)
 		a.post(func() {
 			d.subscribing = false
 			switch {
@@ -219,9 +220,9 @@ func (a *app) podcastPage() {
 					if pod.Subed {
 						icon, label = iconCheck, "已订阅"
 					}
-					pillButton(icon, label, p.hover.Over(p.bg), p.text).OnClick(func() {
+					pillButton(icon, label, p.hover.Over(p.bg), p.text).Disabled(d.subscribing).OnClick(a.action(func() {
 						a.toggleSubscribe(d)
-					})
+					}))
 				})
 			})
 		})

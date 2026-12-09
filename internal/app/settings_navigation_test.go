@@ -553,9 +553,8 @@ func TestCacheMigrationOverlayHostAndPassThrough(t *testing.T) {
 	a.cacheMoving, a.cacheMovePhase = true, cacheMoveCopying
 	tt := ui.NewTester(a.view, 960, 680)
 	tt.Frame()
-	if err := tt.Click("首页"); err != nil {
-		t.Fatal(err)
-	}
+	home := find(t, tt, "首页")
+	tt.ClickAt(ui.Point{X: home.X + home.W/2, Y: home.Y + home.H/2})
 	tt.Frame()
 	if a.route.page != pageSettings {
 		t.Fatal("navigation passed through the migration overlay")

@@ -179,9 +179,27 @@ func (a *app) wallSong(tr *qqmusic.Track, art *artwork, top, h float32) {
 // window's foot, w×h, its first row top down from the area's top and its
 // last foot above its foot, frost the height of the frost over its top.
 func (a *app) wall(y, w, h, top, foot, frost float32) {
+	// Queue edits replace the slice or append to it. Keep the surrounding
+	// controls mounted, and restore the wall's pan when its layout changes.
+	type queueLayout struct {
+		first *qqmusic.Track
+		count int
+	}
+	ui.DynamicOn(func() queueLayout {
+		a.viewRevision()
+		queue := a.pl.Queue()
+		if len(queue) == 0 {
+			return queueLayout{}
+		}
+		return queueLayout{&queue[0], len(queue)}
+	}, func(queueLayout) {
+		a.wallGrid(y, w, h, top, foot, frost, a.pl.Queue())
+	})
+}
+
+func (a *app) wallGrid(y, w, h, top, foot, frost float32, queue []qqmusic.Track) {
 	c := ui.Current()
 	pl, ws := a.pl, &a.wallState
-	queue := pl.Queue()
 	l := layWall(len(queue), w, h, top, foot)
 	playing := func() int {
 		a.viewRevision()

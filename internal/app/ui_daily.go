@@ -58,7 +58,8 @@ func (a *app) dailyCard(now time.Time, allowHover func() bool) {
 	card := ui.ButtonBase().Key("daily").Style(style.Height(dailyHeight), style.Radius(dailyRadius), style.TextColor(white)).FocusRing(false).Label("每日推荐")
 	pointer := ui.NewSignal(false)
 	card.OnHover(pointer.Set)
-	hovered := func() bool { return pointer.Get() && allowHover() }
+	hover := ui.NewMemo(func() bool { return pointer.Get() && allowHover() })
+	hovered := hover.Get
 	ours, playing := a.dailyPlaying()
 
 	art := ui.NewMemo(func() [3]*artwork {
@@ -109,7 +110,7 @@ func (a *app) dailyCard(now time.Time, allowHover func() bool) {
 
 	card.Children(func() {
 		background := ui.Box().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0)).PassThrough(true).Draw(func(p *ui.Painter, r ui.Rect) {
-			in := pointer.Peek() && allowHover()
+			in := hover.Peek()
 			reduced := p.Preferences().ReduceMotion
 			turn := 0.0
 			if !reduced {
