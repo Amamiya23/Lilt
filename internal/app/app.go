@@ -421,11 +421,30 @@ func (a *app) canHideOnClose() bool {
 	return runtime.GOOS == "darwin" || a.tray != nil
 }
 
-// Breeze can clip KDE's window decoration SVGs when GTK uses the theme's
-// fixed background size. Fit the images within MyGo's native buttons,
-// keeping the theme's icons and states as well as GTK's window actions.
-const linuxWindowButtonsCSS = `headerbar.mygo-window-controls button.titlebutton {
-	background-size: contain;
+// Use GTK's symbolic icons in every state so their position stays fixed.
+// Give the buttons the same compact, circular feedback as the page toolbar.
+const linuxWindowButtonsCSS = `headerbar.mygo-window-controls windowcontrols button {
+	min-width: 30px;
+	min-height: 30px;
+	margin: 0;
+	padding: 0;
+	border: none;
+	border-radius: 999px;
+	background: none;
+	box-shadow: none;
+	-gtk-icon-source: initial;
+}
+headerbar.mygo-window-controls windowcontrols button:hover {
+	background-color: alpha(currentColor, 0.07);
+}
+headerbar.mygo-window-controls windowcontrols button:active {
+	background-color: alpha(currentColor, 0.11);
+}
+headerbar.mygo-window-controls windowcontrols button image {
+	color: inherit;
+	padding: 0;
+	background: none;
+	box-shadow: none;
 }`
 
 // Run runs the app until it quits.
