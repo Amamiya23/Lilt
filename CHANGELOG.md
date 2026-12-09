@@ -1,5 +1,21 @@
 # 更新日志
 
+## 0.6.2
+
+- 修复 v0.6.1 为衔接仓库迁移而仓促发版所遗留的多项界面与交互体验问题（切歌遮罩过渡、选歌墙悬浮、搜索联想、快捷键与状态刷新等）
+- 升级 MyGo 至 v1.0.0-beta.9，改善滚轮滚动手感与整体稳定性
+
+> 感谢 [@CWalkene](https://github.com/CWalkene) 反馈并协助定位多项 v0.6.1 回归问题（Issue #2、PR #3）。
+
+### 下载指南
+
+| 处理器架构 | Windows | macOS | Linux |
+| :--- | :--- | :--- | :--- |
+| amd64 | [安装包 .exe](https://github.com/Amamiya23/Lilt/releases/download/v0.6.2/lilt-setup-0.6.2-amd64.exe) | [安装包 .dmg](https://github.com/Amamiya23/Lilt/releases/download/v0.6.2/lilt-0.6.2-amd64.dmg) | [.deb](https://github.com/Amamiya23/Lilt/releases/download/v0.6.2/lilt_0.6.2_amd64.deb) · [.tar.gz](https://github.com/Amamiya23/Lilt/releases/download/v0.6.2/lilt-0.6.2-linux-amd64.tar.gz) |
+| arm64 | [安装包 .exe](https://github.com/Amamiya23/Lilt/releases/download/v0.6.2/lilt-setup-0.6.2-arm64.exe) | [安装包 .dmg](https://github.com/Amamiya23/Lilt/releases/download/v0.6.2/lilt-0.6.2-arm64.dmg) | [.deb](https://github.com/Amamiya23/Lilt/releases/download/v0.6.2/lilt_0.6.2_arm64.deb) · [.tar.gz](https://github.com/Amamiya23/Lilt/releases/download/v0.6.2/lilt-0.6.2-linux-arm64.tar.gz) |
+
+> Linux：Ubuntu / Debian 等支持 deb 的发行版选 `.deb`，其他发行版选 `.tar.gz`。
+
 ## 0.6.1
 
 - 重构播放页歌词排版与无边框居中顶栏
