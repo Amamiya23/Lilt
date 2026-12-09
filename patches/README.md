@@ -1,21 +1,21 @@
 # MyGo 本地补丁
 
-当前依赖为 [MyGo v1.0.0-beta.8](https://github.com/egoist/mygo/releases/tag/v1.0.0-beta.8)。
+当前依赖为 [MyGo v1.0.0-beta.9](https://github.com/egoist/mygo/releases/tag/v1.0.0-beta.9)。
 以下补丁均已应用到受 Git 跟踪的 `vendor/github.com/egoist/mygo`，
-路径相对 MyGo 根目录，可应用到干净的 v1.0.0-beta.8。
+路径相对 MyGo 根目录，可应用到干净的 v1.0.0-beta.9。
 
 | 补丁 | 用途 |
 | --- | --- |
-| `mygo-v1.0.0-beta.8-radix-color-swatches.patch` | ColorPicker / ColorWell 内置色块使用 Radix Colors 第 9 阶与黑色端点，保留自选色及透明度。 |
-| `mygo-v1.0.0-beta.8-linux-layer-drag.patch` | 以 GTK 4 提供的显示器逻辑坐标约束面板拖动，并在显示器几何变化后通知应用。 |
-| `mygo-v1.0.0-beta.8-macos-dev-icon.patch` | 开发包优先选择 `macos.icon` 的 `-dev` 图标，读取和缓存 ICNS，并监听文件或资产目录变化。 |
-| `mygo-v1.0.0-beta.8-windows-state-compat.patch` | 顺序读取上游 `pixel*` 字段和旧版 `windowsBounds`，下次保存使用上游格式。 |
-| `mygo-v1.0.0-beta.8-window-state-settle.patch` | 允许桌面歌词在移动或调宽停稳后保存窗口状态。 |
-| `mygo-v1.0.0-beta.8-windows-acrylic-flyout.patch` | 为支持系统背板的亚克力弹层保留隐藏的窗口标题框架，恢复 Windows DWM 的桌面模糊。 |
-| `mygo-v1.0.0-beta.8-desktop-audio.patch` | 保留原采样率、可选预热、尾音排空及重开、ALSA 回退、暂停旧曲隔离、终止性 Shutdown 和 WSOLA 输出率步进。 |
-| `mygo-v1.0.0-beta.8-render-resource-lifetime.patch` | 跨开关复用闲置遮罩，为固定坐标裁剪保留可复用尺寸，并让 D3D11、GL、Metal 和 Vulkan 清理退场的临时纹理及离屏层。 |
-| `mygo-v1.0.0-beta.8-retained-text-layout.patch` | 导出 `ui.TextLayout` 类型别名，供外部歌词缓存整行布局。逐字着色使用上游 `Painter.TextColored`。 |
-| `mygo-v1.0.0-beta.8-glyph-color-damage.patch` | 在逐操作比较的场景中，当字形几何与 atlas 稳定时，将颜色变化的重绘范围细化到变化的字形。原生窗口的保留场景使用 1.0 的 `Kept` 路径。 |
+| `mygo-v1.0.0-beta.9-radix-color-swatches.patch` | ColorPicker / ColorWell 内置色块使用 Radix Colors 第 9 阶与黑色端点，保留自选色及透明度。 |
+| `mygo-v1.0.0-beta.9-linux-layer-drag.patch` | 以 GTK 4 提供的显示器逻辑坐标约束面板拖动，并在显示器几何变化后通知应用。 |
+| `mygo-v1.0.0-beta.9-macos-dev-icon.patch` | 开发包优先选择 `macos.icon` 的 `-dev` 图标，读取和缓存 ICNS，并监听文件或资产目录变化。 |
+| `mygo-v1.0.0-beta.9-windows-state-compat.patch` | 顺序读取上游 `pixel*` 字段和旧版 `windowsBounds`，下次保存使用上游格式。 |
+| `mygo-v1.0.0-beta.9-window-state-settle.patch` | 允许桌面歌词在移动或调宽停稳后保存窗口状态。 |
+| `mygo-v1.0.0-beta.9-windows-acrylic-flyout.patch` | 为支持系统背板的亚克力弹层保留隐藏的窗口标题框架，恢复 Windows DWM 的桌面模糊。 |
+| `mygo-v1.0.0-beta.9-desktop-audio.patch` | 保留原采样率、可选预热、尾音排空及重开、ALSA 回退、暂停旧曲隔离、终止性 Shutdown 和 WSOLA 输出率步进。 |
+| `mygo-v1.0.0-beta.9-render-resource-lifetime.patch` | 跨开关复用闲置遮罩，为固定坐标裁剪保留可复用尺寸，并让 D3D11、GL、Metal 和 Vulkan 清理退场的临时纹理及离屏层。 |
+| `mygo-v1.0.0-beta.9-retained-text-layout.patch` | 导出 `ui.TextLayout` 类型别名，供外部歌词缓存整行布局。逐字着色使用上游 `Painter.TextColored`。 |
+| `mygo-v1.0.0-beta.9-glyph-color-damage.patch` | 在逐操作比较的场景中，当字形几何与 atlas 稳定时，将颜色变化的重绘范围细化到变化的字形。原生窗口的保留场景使用 1.0 的 `Kept` 路径。 |
 
 v0.11.0 已包含 Windows 合成器与原生 UI 渲染器共享硬件 D3D11 设备的
 [上游 PR #2596](https://github.com/egoist/mygo/pull/2596)，由正式版接替原 `windows-shared-d3d11` 本地补丁。
@@ -33,7 +33,7 @@ Remove-Item -LiteralPath @(
     'vendor/github.com/egoist/mygo/text.test'
     'vendor/github.com/egoist/mygo/ui.test'
 ) -ErrorAction SilentlyContinue
-Get-ChildItem patches/mygo-v1.0.0-beta.8-*.patch | ForEach-Object {
+Get-ChildItem patches/mygo-v1.0.0-beta.9-*.patch | ForEach-Object {
     git apply --check --directory=vendor/github.com/egoist/mygo $_.FullName
     if ($LASTEXITCODE -ne 0) { throw "补丁检查失败：$($_.Name)" }
     git apply --directory=vendor/github.com/egoist/mygo $_.FullName
@@ -41,7 +41,7 @@ Get-ChildItem patches/mygo-v1.0.0-beta.8-*.patch | ForEach-Object {
 }
 ```
 
-上游 v1.0.0-beta.8 的模块包内含三个已编译的 `.test` 文件。上面的命令在重建 vendor 时将它们移除。
+上游 v1.0.0-beta.9 的模块包内含三个已编译的 `.test` 文件。上面的命令在重建 vendor 时将它们移除。
 已应用时，将 `git apply --check` 改为 `git apply --reverse --check` 验证。
 升级依赖后需先检查上游是否已包含对应修复，再重新生成或移除补丁。
 
@@ -54,6 +54,13 @@ Get-ChildItem patches/mygo-v1.0.0-beta.8-*.patch | ForEach-Object {
 ```powershell
 git apply --directory=vendor/github.com/mewkiz/flac patches/flac-v1.0.14-reuse-samples.patch
 ```
+
+## v1.0.0-beta.9 升级验证
+
+- 十份 MyGo 补丁只更新文件名，补丁内容原样保留。与 FLAC 补丁一并通过反向检查，在干净 vendor 重放后 1,831 个文件逐字节一致。
+- 上游字形 atlas 保留仍通过已有的 atlas 更新检查触发重绘，颜色脏区补丁继续处理 atlas 稳定时的逐操作比较。歌词沿用 `ui.TextLayout` 别名和 `Painter.TextColored`，封面墙沿用 Lilt 的悬停处理。
+- Windows amd64 上的 `go tool mygo vet .`、`CGO_ENABLED=0 go test ./...`、MyGo 音频、窗口状态、开发图标、字形脏区、遮罩和 D3D11 像素回归通过。旧版 `TestTextLayout(RetainedPaint|Colors)` 在当前 vendor 无用例，改用 Lilt 保留歌词布局回归和上游文本布局测试验证。
+- Windows amd64 原生构建及 Linux amd64、macOS arm64 交叉构建通过。Linux 面板、音频和 Vulkan 回归及 macOS 音频测试也已交叉编译。
 
 ## v1.0.0-beta.8 升级验证
 

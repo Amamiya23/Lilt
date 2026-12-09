@@ -738,6 +738,14 @@ func (b *Backend) handleSurface(op uint64, r *wire.Reader, w *wire.Writer) bool 
 			reply.Handled = s.accessAction(e.Node, e.Action)
 		}
 		reply.Encode(w)
+	case wire.EventScrollsAt:
+		var e wire.ScrollsAtEvent
+		e.Decode(r)
+		reply := wire.ScrollsAtReply{}
+		if s := sf(e.ID); s != nil {
+			reply.Taken = s.send(platform.SurfaceEvent{Kind: platform.SurfaceScrollsAt, X: e.X, Y: e.Y, DY: e.DY})
+		}
+		reply.Encode(w)
 	default:
 		return false
 	}

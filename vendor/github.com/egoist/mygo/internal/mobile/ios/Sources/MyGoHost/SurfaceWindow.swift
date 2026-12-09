@@ -6,8 +6,9 @@
 import UIKit
 import QuartzCore
 
-final class SurfaceWindow: HostWindow, UITextInput, UIPointerInteractionDelegate, UIScribbleInteractionDelegate {
+final class SurfaceWindow: HostWindow, UITextInput, UIPointerInteractionDelegate, UIScribbleInteractionDelegate, UIGestureRecognizerDelegate {
     private var link: CADisplayLink?
+    private var sheetScroll: UIPanGestureRecognizer?
     private var fingers: [ObjectIdentifier: Int] = [:]
     private var nextFinger = 1
 
@@ -71,6 +72,41 @@ final class SurfaceWindow: HostWindow, UITextInput, UIPointerInteractionDelegate
         // The window takes text (UITextInput), which iPadOS's Scribble writes
         // into: an Apple Pencil would write there, not press the content.
         addInteraction(UIScribbleInteraction(delegate: self))
+        // Coordinates vertical scrolls inside a native sheet with UIKit's
+        // sheet pan gesture: fails when the content does not take the drag
+        // so the sheet moves natively, and holds off the sheet when a
+        // ScrollView or vertical draggable inside native UI takes it.
+        let sp = UIPanGestureRecognizer(target: self, action: #selector(sheetScrolled(_:)))
+        sp.cancelsTouchesInView = false
+        sp.delaysTouchesBegan = false
+        sp.delaysTouchesEnded = false
+        sp.delegate = self
+        addGestureRecognizer(sp)
+        sheetScroll = sp
+    }
+
+    @objc private func sheetScrolled(_ g: UIPanGestureRecognizer) {}
+
+    override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+        guard g === sheetScroll, let pan = g as? UIPanGestureRecognizer else {
+            return super.gestureRecognizerShouldBegin(g)
+        }
+        guard let atLargest = Navigation.shared.sheetAtLargest(for: self) else { return false }
+        let v = pan.velocity(in: self)
+        if abs(v.x) > abs(v.y) { return true }
+        // Dragging up while not at the tallest detent expands the sheet first.
+        if v.y < 0 && !atLargest { return false }
+        let p = pan.location(in: self)
+        return Go.answer(Event.scrollsAt(id: id, x: Double(p.x), y: Double(p.y), dy: Double(v.y))) {
+            ScrollsAtReply(&$0).taken
+        } ?? false
+    }
+
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+        guard g === sheetScroll else { return false }
+        if other is UIScreenEdgePanGestureRecognizer { return false }
+        guard let ov = other.view, ov !== self, !ov.isDescendant(of: self) else { return false }
+        return Navigation.shared.sheetAtLargest(for: self) != nil
     }
 
     // Scribble writes only while native UI edits text: elsewhere the pen

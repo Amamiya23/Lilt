@@ -142,9 +142,6 @@ type motionEngine interface {
 	// fadeWith returns a style fading in and out as one with s comes and
 	// goes, if it does.
 	fadeWith(s *cstyle) (style.Attr, bool)
-	// blur paints id at (x, y) blurred, as its s.Blur says, and
-	// reports whether it did.
-	blur(p *Painter, id nodeID, x, y float32) bool
 	// revive brings back id, leaving: a row whose key came back.
 	revive(e *engine, id nodeID)
 	// placed mirrors the Enter of the panel of l, laid out for the first
@@ -171,9 +168,8 @@ func (motionCode) sized(e *engine, id nodeID, w, h float32) (float32, float32) {
 func (motionCode) leave(e *engine, id nodeID) bool     { return e.leave(id) }
 func (motionCode) leaveLayer(e *engine, l *layer) bool { return e.leaveLayer(l) }
 
-func (motionCode) blur(p *Painter, id nodeID, x, y float32) bool { return p.paintBlur(id, x, y) }
-func (motionCode) revive(e *engine, id nodeID)                   { e.revive(id) }
-func (motionCode) placed(e *engine, l *layer)                    { e.flipEnter(l) }
+func (motionCode) revive(e *engine, id nodeID) { e.revive(id) }
+func (motionCode) placed(e *engine, l *layer)  { e.flipEnter(l) }
 
 func (motionCode) matrix(e *engine, id nodeID, r Rect) (scene.Affine, bool) {
 	return e.movingMatrix(id, r)

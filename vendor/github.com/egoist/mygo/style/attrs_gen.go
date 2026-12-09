@@ -1657,8 +1657,7 @@ var cursorOp = sa.Op{Name: "Cursor", Unit: sa.UCursor, WordSize: uint8(unsafe.Si
 var cursorEval = sa.Op{Name: "Cursor", Kind: sa.KindReactive, Bind: sa.BindEval, Unit: sa.UCursor, Off: sa.OffCursor, Eval: evalCursor}
 
 // Blur blurs the element and what is in it by that many
-// DIPs, as an Enter or Exit crossing through a blur. Its code comes with
-// transitions': it blurs in apps with a transition.
+// DIPs, as an Enter or Exit crossing through a blur.
 func Blur[V NumberValue](v V) Attr {
 	if x, ok := numOf(&blurOp, any((*V)(nil)), unsafe.Pointer(&v)); ok {
 		return x
