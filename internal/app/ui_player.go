@@ -512,7 +512,9 @@ func (a *app) playerBar() {
 	if supportsDesktopLyrics() {
 		controls += 32 + 4
 	}
-	ui.Row().Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Bottom(0), style.Height(playerBarHeight), style.Padding(0, 20, 0, 20), style.Gap(20), style.Align(style.Center)).Children(func() {
+	// Take pointer hits in the gaps; the controls still get first pick.
+	ui.Row().Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Bottom(0), style.Height(playerBarHeight), style.Padding(0, 20, 0, 20), style.Gap(20), style.Align(style.Center)).
+		OnPointer(func(ui.PointerEvent) {}).Children(func() {
 		// What plays.
 		ui.Row().Style(style.Grow(1), style.Basis(0), style.MinWidth(150)).Children(func() {
 			ui.DynamicOn(func() *qqmusic.Track { a.viewRevision(); return pl.Current() }, func(tr *qqmusic.Track) {
