@@ -47,6 +47,7 @@ var applyLoginProfile = (*app).signedIn
 func (a *app) boot() {
 	a.homeLoading = true
 	a.refreshView()
+	a.preloadPublicHomeCache()
 	a.startAccountRestore(true)
 }
 
@@ -136,6 +137,7 @@ func (a *app) signedIn(prof *qqmusic.Profile) {
 	a.purchasedScroll = [2]listScrollState{}
 	a.searches = map[route]*searchData{}
 	a.square = squareState{gen: a.square.gen + 1}
+	a.pageLRU = visitedPageLRU{}
 	a.load(a.route)
 	a.loadHome()
 	if prof == nil {

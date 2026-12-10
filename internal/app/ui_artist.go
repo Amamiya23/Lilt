@@ -114,6 +114,7 @@ func (a *app) artist(id int64) *artistData {
 		d = &artistData{}
 		a.artists[id] = d
 	}
+	a.touchArtistCache(id)
 	return d
 }
 

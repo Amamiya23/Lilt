@@ -258,7 +258,7 @@ func TestSearchCoalescesAutomaticAndPinnedPage(t *testing.T) {
 func TestSparseSearchPlaybackMetadata(t *testing.T) {
 	// Each run starts with an unresolved record, even after a previous -count iteration resolved it.
 	mediaRegistry.Lock()
-	delete(mediaRegistry.tracks, 8104)
+	forgetTestTrack(8104)
 	mediaRegistry.Unlock()
 	full := Track{
 		ID: 8103, MID: "known-search-song", MediaMID: "known-search-media", Name: "Song", Duration: 180000,

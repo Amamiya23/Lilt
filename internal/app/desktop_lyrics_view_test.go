@@ -16,6 +16,22 @@ import (
 	"lilt/internal/qqmusic"
 )
 
+// An unrelated app update does not repaint the paused desktop lyrics.
+func TestDesktopLyricsIgnoreUnrelatedUpdates(t *testing.T) {
+	a, d := desktopLyricsViewFixture()
+	a.pl.SetLyrics(lyrics.Build("", "", "[1000,3000]唱(1000,3000)"))
+	a.pl.Seek(2 * time.Second)
+	tt := ui.NewTester(d.view, 760, 180)
+	tt.Advance(time.Second)
+	before := tt.Stats().Painted
+	a.refreshView()
+	d.refreshView()
+	tt.Advance(0)
+	if tt.Stats().Painted != before {
+		t.Error("an unchanged desktop lyric presentation repainted")
+	}
+}
+
 // Instrumental gaps used to clear the current line; retain it until its successor starts.
 func TestDesktopLyricTimeline(t *testing.T) {
 	lines := lyrics.Build("", "[00:01]译文", "[1000,2000]一(1000,1000)二(2000,1000)\n[8000,2000]三(8000,2000)")

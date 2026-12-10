@@ -20,11 +20,12 @@ type thumbnailState struct {
 }
 
 type thumbnailBar struct {
-	set       func([]mygo.ThumbButton) error
-	dark      func() bool
-	offTheme  func()
-	state     thumbnailState
-	installed bool
+	set        func([]mygo.ThumbButton) error
+	dark       func() bool
+	offTheme   func()
+	state      thumbnailState
+	installed  bool
+	themeDirty bool
 }
 
 type thumbnailIconSet struct {
@@ -53,13 +54,22 @@ func (a *app) syncThumbnailBar() {
 	}
 }
 
+func (a *app) syncThumbnailTheme() {
+	a.thumbnailBar.themeDirty = true
+	a.syncThumbnailBar()
+}
+
 func (bar *thumbnailBar) sync(pl *player.Player) error {
 	state := thumbnailState{
 		enabled: len(pl.Queue()) > 0,
 		playing: pl.Playing(),
-		dark:    bar.isDark(),
+		dark:    bar.state.dark,
+	}
+	if !bar.installed || bar.themeDirty {
+		state.dark = bar.isDark()
 	}
 	if bar.installed && bar.state == state {
+		bar.themeDirty = false
 		return nil
 	}
 	icons, err := thumbnailIcons(state.dark)
@@ -83,6 +93,7 @@ func (bar *thumbnailBar) sync(pl *player.Player) error {
 	})
 	if err == nil {
 		bar.state, bar.installed = state, true
+		bar.themeDirty = false
 	}
 	return err
 }

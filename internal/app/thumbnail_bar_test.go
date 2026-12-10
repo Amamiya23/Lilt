@@ -15,7 +15,8 @@ import (
 // The toolbar tracks play and pause without sending redundant updates to Explorer.
 func TestThumbnailBarPlayback(t *testing.T) {
 	a := newTestApp()
-	a.thumbnailBar.dark = func() bool { return true }
+	themeReads := 0
+	a.thumbnailBar.dark = func() bool { themeReads++; return true }
 	var buttons []mygo.ThumbButton
 	updates := 0
 	a.thumbnailBar.set = func(next []mygo.ThumbButton) error {
@@ -72,6 +73,9 @@ func TestThumbnailBarPlayback(t *testing.T) {
 	if !a.pl.Playing() || !bytes.Equal(buttons[1].Icon, pause) {
 		t.Fatal("the toolbar play button did not resume and switch back to the pause icon")
 	}
+	if themeReads != 1 {
+		t.Fatalf("read taskbar theme %d times for playback updates, want one initial read", themeReads)
+	}
 }
 
 // Switching taskbar theme regenerates monochrome icons for dark and light contrast without redundant updates.
@@ -99,7 +103,7 @@ func TestThumbnailBarTheme(t *testing.T) {
 	darkNext := buttons[2].Icon
 
 	dark = false
-	syncBar()
+	a.syncThumbnailTheme()
 	if updates != 2 {
 		t.Fatalf("got %d updates after theme switch, want 2", updates)
 	}
@@ -119,7 +123,7 @@ func TestThumbnailBarTheme(t *testing.T) {
 		t.Fatal("dark taskbar next icon was not brighter than light taskbar next icon")
 	}
 
-	syncBar()
+	a.syncThumbnailTheme()
 	if updates != 2 {
 		t.Fatalf("got %d updates on redundant theme sync, want 2", updates)
 	}

@@ -192,10 +192,7 @@ func (a *app) coverCard(name, cover string, playCount float64, sub string, play 
 // The cover rounds itself rather than its parent clipping it: a clip moved
 // by a transform, as a card lifting under the pointer, is drawn on the CPU.
 func (a *app) coverFill(url string, px int, radius float32) {
-	bmp := ui.NewMemo(func() *ui.Bitmap {
-		a.artRevision()
-		return bitmap(a.art.get(qqmusic.Sized(url, px), artCover))
-	})
+	bmp := a.coverBitmap(url, px)
 	in := ui.AnimateTo(func() float32 { return b2f(bmp.Get() != nil) }, artFade)
 	ui.Box().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0),
 		style.Radius(radius), style.Background(func() style.Color { return a.pal.hover.Alpha(1 - in.Get()) })).Children(func() {
@@ -361,7 +358,7 @@ func (a *app) trackRowsWithKey(key any, state *listScrollState, tracks []qqmusic
 	if a.route.page == pagePlaylist {
 		pid = a.route.id
 	}
-	wide := c.Size().Get().Width-sidebarWidth > 820 && a.route.page != pageAlbum
+	wide := c.Size().Peek().Width-sidebarWidth > 820 && a.route.page != pageAlbum
 	top, bottom := a.insets()
 	scroll := state.scrollState()
 	a.setPageScroll(scroll)

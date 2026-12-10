@@ -134,6 +134,8 @@ var sessionAfter = func(d time.Duration, fn func()) {
 
 // restoreSession picks up playback where it was left, paused, once the
 // listener's session is back: the songs they may play depend on it.
+// File read, JSON decode, and hashing run off the UI thread so startup
+// stays responsive even with a large saved queue.
 func (a *app) restoreSession() {
 	if a.restored {
 		return
@@ -143,21 +145,44 @@ func (a *app) restoreSession() {
 	if err != nil {
 		return
 	}
-	b, err := os.ReadFile(path)
-	if err != nil {
+	apply := func(s player.Session, digest [sha256.Size]byte) {
+		if a.pl == nil || a.pl.Current() != nil {
+			return
+		}
+		a.sessionWrites.mu.Lock()
+		if a.sessionWrites.saved == ([sha256.Size]byte{}) && a.sessionWrites.pending == nil {
+			a.sessionWrites.saved = digest
+		}
+		a.sessionWrites.mu.Unlock()
+		a.pl.Restore(s)
+		if s.Radio != "" && a.pl.Current() != nil {
+			a.pl.AttachRadio(s.Radio, a.radioFeed(s.Radio))
+		}
+	}
+	load := func() (player.Session, [sha256.Size]byte, bool) {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return player.Session{}, [sha256.Size]byte{}, false
+		}
+		var s player.Session
+		if json.Unmarshal(b, &s) != nil {
+			return player.Session{}, [sha256.Size]byte{}, false
+		}
+		digest := sha256.Sum256(b)
+		qqmusic.RememberTracks(s.Queue)
+		return s, digest, true
+	}
+	if a.win == nil && a.postFn == nil {
+		if s, digest, ok := load(); ok {
+			apply(s, digest)
+		}
 		return
 	}
-	var s player.Session
-	if json.Unmarshal(b, &s) != nil {
-		return
-	}
-	digest := sha256.Sum256(b)
-	a.sessionWrites.mu.Lock()
-	a.sessionWrites.saved = digest
-	a.sessionWrites.mu.Unlock()
-	qqmusic.RememberTracks(s.Queue)
-	a.pl.Restore(s)
-	if s.Radio != "" && a.pl.Current() != nil {
-		a.pl.AttachRadio(s.Radio, a.radioFeed(s.Radio))
-	}
+	go func() {
+		s, digest, ok := load()
+		if !ok {
+			return
+		}
+		a.post(func() { apply(s, digest) })
+	}()
 }

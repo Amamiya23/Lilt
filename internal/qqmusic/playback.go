@@ -21,14 +21,7 @@ func trackForPlayback(ctx context.Context, id int64) (Track, error) {
 	if t, ok := knownTrack(id); ok && t.MID != "" && !t.NeedsDetails {
 		return t, nil
 	}
-	tracks, err := songDetails(ctx, []int64{id})
-	if err != nil {
-		return Track{}, err
-	}
-	if len(tracks) == 0 {
-		return Track{}, ErrUnavailable
-	}
-	return tracks[0], nil
+	return songDetail(ctx, id)
 }
 
 // SongURL asks QQ for a full stream at the requested quality, falling back to MP3.
@@ -250,17 +243,25 @@ func selectStreamDomain(ctx context.Context, guid, purl string) string {
 
 // Lyrics prefers QQ's real word timings, with the old LRC service as a fallback.
 func Lyrics(id int64) (lrc, translation, timed string, err error) {
-	t, err := trackForPlayback(context.Background(), id)
+	return LyricsContext(context.Background(), id)
+}
+
+// LyricsContext cancels song resolution and lyric requests with ctx.
+func LyricsContext(ctx context.Context, id int64) (lrc, translation, timed string, err error) {
+	t, err := trackForPlayback(ctx, id)
 	if err != nil {
 		return "", "", "", err
 	}
-	if lrc, translation, timed, err = playLyrics(t.MID); err == nil {
+	if lrc, translation, timed, err = playLyrics(ctx, t.MID); err == nil {
 		return lrc, translation, timed, nil
 	}
-	return legacyLyrics(t)
+	if err := ctx.Err(); err != nil {
+		return "", "", "", err
+	}
+	return legacyLyrics(ctx, t)
 }
 
-func playLyrics(mid string) (lrc, translation, qrc string, err error) {
+func playLyrics(ctx context.Context, mid string) (lrc, translation, qrc string, err error) {
 	comm := map[string]any{"ct": 24, "cv": 0, "uin": "0", "format": "json"}
 	headers := map[string]string{"Cookie": "", "User-Agent": "Mozilla/5.0"}
 	if sessionSnapshot().valid() {
@@ -273,7 +274,7 @@ func playLyrics(mid string) (lrc, translation, qrc string, err error) {
 		Lyric       string `json:"lyric"`
 		Translation string `json:"trans"`
 	}
-	if err = rpcWithComm("music.musichallSong.PlayLyricInfo", "GetPlayLyricInfo", param, &data, comm, headers); err != nil {
+	if err = rpcWithCommContext(ctx, "music.musichallSong.PlayLyricInfo", "GetPlayLyricInfo", param, &data, comm, headers); err != nil {
 		return "", "", "", err
 	}
 	original, err := decodeQRC(data.Lyric)
@@ -292,17 +293,17 @@ func playLyrics(mid string) (lrc, translation, qrc string, err error) {
 	translation, err = decodeQRC(data.Translation)
 	if err != nil || translation != "" && !lyricTimeTag.MatchString(translation) {
 		// A bad translation must not discard the original's real word timings.
-		translation = lyricTranslation(mid)
+		translation = lyricTranslation(ctx, mid)
 	}
 	return lrc, translation, qrc, nil
 }
 
-func legacyLyrics(t Track) (lrc, translation, timed string, err error) {
+func legacyLyrics(ctx context.Context, t Track) (lrc, translation, timed string, err error) {
 	var data struct {
 		Lyric       string `json:"lyric"`
 		Translation string `json:"trans"`
 	}
-	err = cgi("/lyric/fcgi-bin/fcg_query_lyric_new.fcg", url.Values{"songmid": {t.MID}, "pcachetime": {strconv.FormatInt(t.ID, 10)}}, &data)
+	err = cgiContext(ctx, "/lyric/fcgi-bin/fcg_query_lyric_new.fcg", url.Values{"songmid": {t.MID}, "pcachetime": {strconv.FormatInt(t.ID, 10)}}, &data)
 	if err != nil {
 		return "", "", "", err
 	}
@@ -322,7 +323,7 @@ func legacyLyrics(t Track) (lrc, translation, timed string, err error) {
 	}
 	translation, err = decode(data.Translation)
 	if err == nil && data.Translation == "" {
-		translation = lyricTranslation(t.MID)
+		translation = lyricTranslation(ctx, t.MID)
 	}
 	return lrc, translation, "", err
 }
@@ -331,7 +332,7 @@ var lyricTimeTag = regexp.MustCompile(`\[\d{1,3}:\d{2}`)
 
 // QQ's old endpoint often has no translation. The newer endpoint supplies
 // base64 LRC for trans with crypt=0, but its original lyric is still encrypted.
-func lyricTranslation(mid string) string {
+func lyricTranslation(ctx context.Context, mid string) string {
 	comm := map[string]any{"ct": 11, "cv": "1003006", "v": "1003006", "tmeAppID": "qqmusiclight", "nettype": "NETWORK_WIFI", "udid": "0", "uid": "0"}
 	headers := map[string]string{"Cookie": "tmeLoginType=-1", "User-Agent": "okhttp/3.14.9"}
 	param := map[string]any{
@@ -342,7 +343,7 @@ func lyricTranslation(mid string) string {
 	var data struct {
 		Translation string `json:"trans"`
 	}
-	if err := rpcWithComm("music.musichallSong.PlayLyricInfo", "GetPlayLyricInfo", param, &data, comm, headers); err != nil {
+	if err := rpcWithCommContext(ctx, "music.musichallSong.PlayLyricInfo", "GetPlayLyricInfo", param, &data, comm, headers); err != nil {
 		return ""
 	}
 	b, err := base64.StdEncoding.DecodeString(data.Translation)

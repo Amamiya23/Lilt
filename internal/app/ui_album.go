@@ -28,6 +28,7 @@ func (a *app) loadAlbum(id int64) {
 		d = &albumData{}
 		a.albums[id] = d
 	}
+	a.touchAlbumCache(id)
 	if d.album != nil || d.loading {
 		if d.album != nil {
 			a.loadAlbumLike(d)

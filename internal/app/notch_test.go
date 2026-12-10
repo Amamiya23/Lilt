@@ -21,6 +21,24 @@ import (
 	"lilt/internal/qqmusic"
 )
 
+// A timed lyric in the compact notch stays painted on unrelated app or housing updates.
+func TestNotchLyricsIgnoreUnrelatedUpdates(t *testing.T) {
+	a := newTestApp()
+	a.pl.Cue([]qqmusic.Track{{ID: 7, Duration: 60000}})
+	a.pl.SetLyrics(lyrics.Build("", "", "[1000,3000]唱(1000,3000)"))
+	a.pl.Seek(2 * time.Second)
+	n := &notch{a: a}
+	tt := ui.NewTester(func() { n.lyric(a.pl.Current(), s.Center) }, 200, 30)
+	tt.Advance(time.Second)
+	before := tt.Stats().Painted
+	a.refreshView()
+	n.refreshView()
+	tt.Advance(0)
+	if tt.Stats().Painted != before {
+		t.Error("an unchanged notch lyric presentation repainted")
+	}
+}
+
 // Seeking in the main window while paused refreshes the compact lyric;
 // it used to stay on the old line until the notch was opened or playback resumed.
 func TestNotchLyricsFollowPausedSeek(t *testing.T) {

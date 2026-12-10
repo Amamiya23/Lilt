@@ -76,6 +76,7 @@ func (a *app) searchFor(r route) {
 // loadSearch loads the first page of a search, unless it has, or again.
 func (a *app) loadSearch(r route, again bool) {
 	if d := a.searches[r]; d != nil && !again {
+		a.touchSearchCache(r)
 		// A failed first page is not a cached result. Reopening it retries,
 		// while loaded pages (including failed pagination) and active loads stay.
 		// The listener's playlists may have changed since, so their songs are
@@ -86,6 +87,7 @@ func (a *app) loadSearch(r route, again bool) {
 	}
 	d := &searchData{}
 	a.searches[r] = d
+	a.touchSearchCache(r)
 	a.moreResults(r, d)
 }
 
@@ -136,82 +138,101 @@ func (d *searchData) finishPage(res qqmusic.SearchResult, err error) {
 }
 
 // searchMine finds the songs of the listener's playlists that match r's
-// query, loading first those playlists not loaded yet. Those that fail to
-// load leave an error under the songs found in the rest, to retry.
+// query, loading first those playlists not loaded yet. Matching runs off the
+// UI thread so searching large cached playlists never hitches scrolling or typing.
 func (a *app) searchMine(r route, d *searchData) {
 	if a.profile == nil {
 		d.page = paged{loaded: true}
 		return
 	}
+	order := make([]int64, len(a.mine))
+	cached := make(map[int64]*qqmusic.Playlist, len(a.mine))
 	var missing []int64
-	for _, pl := range a.mine {
-		if a.playlists[pl.ID] == nil {
+	for i, pl := range a.mine {
+		order[i] = pl.ID
+		if p := a.playlists[pl.ID]; p != nil {
+			cached[pl.ID] = p
+		} else {
 			missing = append(missing, pl.ID)
 		}
 	}
-	finish := func(extra map[int64]*qqmusic.Playlist, failed int) {
-		lists := make([]*qqmusic.Playlist, 0, len(a.mine))
-		for _, pl := range a.mine {
-			if p := a.playlists[pl.ID]; p != nil {
-				lists = append(lists, p)
-			} else if p := extra[pl.ID]; p != nil {
-				lists = append(lists, p)
-			}
+	apply := func(songs []qqmusic.Track, failed int) {
+		if cur := a.searches[r]; cur != nil && cur != d {
+			return
 		}
-		songs := mineMatches(lists, r.query)
 		d.res = qqmusic.SearchResult{Songs: songs, Total: len(songs)}
 		d.page = paged{loaded: true}
 		if failed > 0 {
 			d.page.err = fmt.Sprintf("%d 个歌单加载失败", failed)
 		}
 	}
-	if len(missing) == 0 {
-		finish(nil, 0)
+	buildLists := func(extra map[int64]*qqmusic.Playlist) []*qqmusic.Playlist {
+		lists := make([]*qqmusic.Playlist, 0, len(order))
+		for _, id := range order {
+			if p := cached[id]; p != nil {
+				lists = append(lists, p)
+			} else if p := extra[id]; p != nil {
+				lists = append(lists, p)
+			}
+		}
+		return lists
+	}
+	if len(missing) == 0 && a.win == nil && a.postFn == nil {
+		apply(mineMatches(buildLists(nil), r.query), 0)
 		return
 	}
 	d.page.loading, d.page.err = true, ""
 	fetch := mineDetail
 	cache := a.pl.Cache
 	go func() {
-		loaded := make([]*qqmusic.Playlist, len(missing))
-		// A few at a time, so a long list of playlists doesn't flood QQ Music.
-		slots := make(chan struct{}, 4)
-		var wg sync.WaitGroup
-		for i, id := range missing {
-			wg.Add(1)
-			slots <- struct{}{}
-			go func() {
-				defer func() { <-slots; wg.Done() }()
-				if cache != nil {
-					if cachedPl, _, ok := cache.LookupPlaylist(id); ok {
-						qqmusic.RememberTracks(cachedPl.Tracks)
-						loaded[i] = cachedPl
-						return
+		var loaded []*qqmusic.Playlist
+		if len(missing) > 0 {
+			loaded = make([]*qqmusic.Playlist, len(missing))
+			// A few at a time, so a long list of playlists doesn't flood QQ Music.
+			slots := make(chan struct{}, 4)
+			var wg sync.WaitGroup
+			for i, id := range missing {
+				wg.Add(1)
+				slots <- struct{}{}
+				go func() {
+					defer func() { <-slots; wg.Done() }()
+					if cache != nil {
+						if cachedPl, _, ok := cache.LookupPlaylist(id); ok {
+							qqmusic.RememberTracks(cachedPl.Tracks)
+							loaded[i] = cachedPl
+							return
+						}
 					}
-				}
-				if pl, err := fetch(id); err == nil {
-					if cache != nil && pl != nil {
-						cache.KeepPlaylist(pl)
+					if pl, err := fetch(id); err == nil {
+						if cache != nil && pl != nil {
+							cache.KeepPlaylist(pl)
+						}
+						loaded[i] = pl
 					}
-					loaded[i] = pl
-				}
-			}()
+				}()
+			}
+			wg.Wait()
 		}
-		wg.Wait()
-		a.post(func() {
-			failed := 0
-			extra := make(map[int64]*qqmusic.Playlist, len(missing))
+		failed := 0
+		var extra map[int64]*qqmusic.Playlist
+		if len(loaded) > 0 {
+			extra = make(map[int64]*qqmusic.Playlist, len(missing))
 			for i, pl := range loaded {
 				if pl == nil {
 					failed++
 					continue
 				}
 				extra[missing[i]] = pl
-				if a.playlists[missing[i]] == nil && len(a.playlists) < maxCachedPlaylists {
+			}
+		}
+		songs := mineMatches(buildLists(extra), r.query)
+		a.post(func() {
+			for i, pl := range loaded {
+				if pl != nil && a.playlists[missing[i]] == nil && len(a.playlists) < maxCachedPlaylists {
 					a.putPlaylist(pl)
 				}
 			}
-			finish(extra, failed)
+			apply(songs, failed)
 		})
 	}()
 }

@@ -102,6 +102,7 @@ func (a *app) nowPlayingLayer() {
 		a.viewRevision()
 		return a.pl.Current() != nil && (open() || np.progress.Get() > 0)
 	}, func() {
+		ui.OnCleanup(a.backdropCache.release)
 		layer := ui.Box().Key("now-playing-layer").Style(fullPlaybackLayer(), ui.LiveOpacity(func() float32 {
 			if c.Preferences().ReduceMotion {
 				return np.progress.Get()
@@ -1179,8 +1180,20 @@ func (a *app) queueTracks(scroll **ui.ScrollState, lastAt *int, p palette) ui.El
 	if *scroll == nil {
 		*scroll = ui.NewScrollState()
 	}
-	items := func() []playingQueueRow {
+	queueVer := ui.NewMemo(func() uint64 {
 		a.viewRevision()
+		return pl.QueueVersion()
+	})
+	var (
+		cachedVer  uint64
+		haveCached bool
+		cachedRows []playingQueueRow
+	)
+	items := func() []playingQueueRow {
+		ver := queueVer.Get()
+		if haveCached && cachedVer == ver {
+			return cachedRows
+		}
 		queue := pl.Queue()
 		order, _ := pl.PlayOrder()
 		rows := make([]playingQueueRow, 0, len(order))
@@ -1189,17 +1202,26 @@ func (a *app) queueTracks(scroll **ui.ScrollState, lastAt *int, p palette) ui.El
 				rows = append(rows, playingQueueRow{i, &queue[i]})
 			}
 		}
+		cachedVer, haveCached, cachedRows = ver, true, rows
 		return rows
 	}
+	activeIndex := ui.NewMemo(func() int {
+		a.viewRevision()
+		order, at := pl.PlayOrder()
+		if at >= 0 && at < len(order) {
+			return order[at]
+		}
+		return -1
+	})
+	isPlaying := ui.NewMemo(func() bool {
+		a.viewRevision()
+		return pl.Playing()
+	})
 	var glide *hoverGlideTarget
 	allowHover := func() bool { return true }
 	list := ui.List(items, func(row playingQueueRow) int { return row.index }, func(item playingQueueRow, _ ui.ListRow) {
 		i, tr := item.index, item.track
-		playing := func() bool {
-			a.viewRevision()
-			order, at := pl.PlayOrder()
-			return at >= 0 && at < len(order) && order[at] == i
-		}
+		playing := func() bool { return activeIndex.Get() == i }
 		row := ui.ButtonBase().Key(i).Style(mygostyle.Height(58), mygostyle.Padding(0, 10),
 			mygostyle.Gap(14), mygostyle.Radius(12), mygostyle.Align(mygostyle.Center)).FocusRing(false).
 			Label(tr.Name).ContextMenu(a.queueSongItems(tr, i))
@@ -1224,7 +1246,7 @@ func (a *app) queueTracks(scroll **ui.ScrollState, lastAt *int, p palette) ui.El
 					ui.Box().Style(fullPlaybackLayer(), mygostyle.Radius(7), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center),
 						mygostyle.Background(radixBlack(5)), ui.LiveOpacity(show)).PassThrough(true).Children(func() {
 						ui.Icon(func() *ui.SVG {
-							if playing() && pl.Playing() {
+							if playing() && isPlaying.Get() {
 								return iconPause
 							}
 							return iconPlay

@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -153,7 +154,7 @@ func TestArtCacheCountsLoadedCovers(t *testing.T) {
 			if a == nil || a.failed || a.bmp == nil {
 				t.Fatal("cover did not load")
 			}
-			want := len(data)
+			want := len(stillCover(data))
 			if need == artBackdrop {
 				if a.backdrop == nil {
 					t.Fatal("backdrop did not load")
@@ -201,19 +202,39 @@ func TestArtCacheRetriesFailedCover(t *testing.T) {
 	if a := c.get(server.URL, artCover); a == nil || a.failed || a.bmp == nil {
 		t.Fatal("successful retry did not replace the failed cover")
 	}
-	if c.size != len(data) {
-		t.Errorf("retry counts %d bytes, want %d", c.size, len(data))
+	if want := len(stillCover(data)); c.size != want {
+		t.Errorf("retry counts %d bytes, want %d", c.size, want)
 	}
+}
+
+type notifyingCoverDisk struct {
+	coverDiskCache
+	kept chan struct{}
+}
+
+func (d notifyingCoverDisk) KeepCover(url string, data []byte) bool {
+	ok := d.coverDiskCache.KeepCover(url, data)
+	d.kept <- struct{}{}
+	return ok
 }
 
 func TestArtCacheDiskPersistence(t *testing.T) {
 	data := coverData(t)
 	dir := t.TempDir()
 	disk := player.NewCache(dir, 10<<20)
+	kept := make(chan struct{}, 1)
+	waitForDisk := func() {
+		t.Helper()
+		select {
+		case <-kept:
+		case <-time.After(2 * time.Second):
+			t.Fatal("cover write timed out")
+		}
+	}
 
 	posted1 := make(chan func(), 1)
 	c1 := newArtCache(func(fn func()) { posted1 <- fn })
-	c1.disk = disk
+	c1.disk = notifyingCoverDisk{disk, kept}
 	fetches := 0
 	c1.fetch = func(string) ([]byte, error) {
 		fetches++
@@ -229,6 +250,7 @@ func TestArtCacheDiskPersistence(t *testing.T) {
 	if fetches != 1 {
 		t.Fatalf("fetches = %d, want 1", fetches)
 	}
+	waitForDisk()
 	if cached, ok := disk.LookupCover("https://example.com/album.jpg"); !ok || !bytes.Equal(cached, data) {
 		t.Fatalf("cover was not persisted to disk: ok=%v", ok)
 	}
@@ -259,7 +281,7 @@ func TestArtCacheDiskPersistence(t *testing.T) {
 	disk.KeepCover("https://example.com/album.jpg", []byte("not-an-image"))
 	posted3 := make(chan func(), 1)
 	c3 := newArtCache(func(fn func()) { posted3 <- fn })
-	c3.disk = disk
+	c3.disk = notifyingCoverDisk{disk, kept}
 	c3.fetch = func(string) ([]byte, error) {
 		fetches++
 		return data, nil
@@ -274,9 +296,146 @@ func TestArtCacheDiskPersistence(t *testing.T) {
 	if fetches != 2 {
 		t.Fatalf("fetches after corrupt disk cache = %d, want 2", fetches)
 	}
+	waitForDisk()
 	if cached, ok := disk.LookupCover("https://example.com/album.jpg"); !ok || !bytes.Equal(cached, data) {
 		t.Fatalf("corrupt disk cover was not replaced: ok=%v", ok)
 	}
+}
+
+// Scrolling keeps only a bounded queue and serves the newest visible request first.
+func TestArtCachePrioritizesRecentRequests(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		data := coverData(t)
+		posted := make(chan func(), artWorkers)
+		started := make(chan string, artWorkers+artPendingLimit)
+		release := make(chan struct{})
+		c := newArtCache(func(fn func()) { posted <- fn })
+		c.release = func(*ui.Bitmap) {}
+		c.fetch = func(url string) ([]byte, error) {
+			started <- url
+			<-release
+			return data, nil
+		}
+		const total = artWorkers + artPendingLimit*3
+		for i := range total {
+			c.get(strconv.Itoa(i), artCover)
+		}
+		synctest.Wait()
+		if len(started) != artWorkers || len(c.busy) != artWorkers+artPendingLimit || c.busy[strconv.Itoa(artWorkers)] != nil {
+			t.Errorf("active fetches=%d, retained requests=%d, oldest queued request still present=%v", len(started), len(c.busy), c.busy[strconv.Itoa(artWorkers)] != nil)
+		}
+		for range len(started) {
+			<-started
+		}
+		recent := strconv.Itoa(total - 2)
+		c.get(recent, artCover)
+		release <- struct{}{}
+		finishArtWork(t, posted)
+		synctest.Wait()
+		select {
+		case url := <-started:
+			if url != recent {
+				t.Errorf("started %q next, want recently revisited %q", url, recent)
+			}
+		default:
+			t.Error("no next fetch was started")
+		}
+		close(release)
+		for len(c.busy) > 0 {
+			finishArtWork(t, posted)
+		}
+	})
+}
+
+// Missing artwork ages out and a long run of bad URLs cannot grow the cache without bound.
+func TestArtCacheBoundsFailures(t *testing.T) {
+	c := newArtCache(func(func()) {})
+	now := time.Unix(1e9, 0)
+	c.now = func() time.Time { return now }
+	for i := range artFailedLimit + 1 {
+		c.add(strconv.Itoa(i), &artwork{failed: true, used: now})
+		now = now.Add(time.Millisecond)
+	}
+	if c.failed["0"] != nil || len(c.failed) != artFailedLimit {
+		t.Fatal("failure cache did not evict its oldest URL at the limit")
+	}
+	now = now.Add(artRetry)
+	c.add("recent", &artwork{failed: true, used: now})
+	if len(c.failed) != 1 {
+		t.Fatalf("failure cache retains %d expired entries", len(c.failed)-1)
+	}
+}
+
+// Cover, tint and blur requests received during a fetch complete in one publication.
+func TestArtCacheCombinesNeedsDuringFetch(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		data := coverData(t)
+		posted := make(chan func(), 1)
+		release := make(chan struct{})
+		c := newArtCache(func(fn func()) { posted <- fn })
+		c.release = func(*ui.Bitmap) {}
+		c.fetch = func(string) ([]byte, error) {
+			<-release
+			return data, nil
+		}
+		signal, unwatch := c.watchURL("cover")
+		other, stopOther := c.watchURL("other")
+		defer stopOther()
+		c.get("cover", artCover)
+		synctest.Wait()
+		c.get("cover", artTint)
+		c.get("cover", artBlur)
+		close(release)
+		finishArtWork(t, posted)
+		if got := c.get("cover", artBackdrop); got == nil || got.backdrop == nil || len(c.busy) != 0 {
+			t.Error("requirements received before decoding needed a second worker")
+		}
+		if signal.Peek() != 1 || other.Peek() != 0 {
+			t.Errorf("cover revisions are %d and %d, want 1 and 0", signal.Peek(), other.Peek())
+		}
+		unwatch()
+		if c.watches["cover"] != nil {
+			t.Error("released URL watch stayed in the cache")
+		}
+	})
+}
+
+type blockedCoverDisk struct {
+	started chan string
+	release <-chan struct{}
+}
+
+func (d blockedCoverDisk) LookupCover(string) ([]byte, bool) { return nil, false }
+func (d blockedCoverDisk) DropCover(string)                  {}
+func (d blockedCoverDisk) KeepCover(url string, _ []byte) bool {
+	d.started <- url
+	<-d.release
+	return true
+}
+
+// Slow persistence cannot delay artwork or accumulate unbounded write jobs.
+func TestArtCachePublishesBeforeDiskWrites(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		data := coverData(t)
+		posted := make(chan func(), 1)
+		release := make(chan struct{})
+		defer close(release)
+		disk := blockedCoverDisk{make(chan string, artDiskWorkers+1), release}
+		c := newArtCache(func(fn func()) { posted <- fn })
+		c.disk, c.release = disk, func(*ui.Bitmap) {}
+		c.fetch = func(string) ([]byte, error) { return data, nil }
+		for i := range artDiskWorkers + 3 {
+			url := strconv.Itoa(i)
+			c.get(url, artCover)
+			finishArtWork(t, posted)
+			if a := c.get(url, artCover); a == nil || a.bmp == nil {
+				t.Fatalf("cover %s failed to publish with blocked disk", url)
+			}
+		}
+		if len(disk.started) != artDiskWorkers {
+			t.Fatalf("started %d blocked writes, want %d", len(disk.started), artDiskWorkers)
+		}
+	})
 }
 
 type genericImage struct{ image.Image }

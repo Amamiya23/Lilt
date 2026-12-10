@@ -9,6 +9,8 @@ import (
 	_ "image/png"
 	"math"
 	"slices"
+	"sync"
+	"sync/atomic"
 	"time"
 	"weak"
 
@@ -42,10 +44,12 @@ const (
 	artBackdrop          = artTint | artBlur
 )
 
-// A request's needs can grow while its worker runs; only the main thread
-// reads or changes them. Extra resources use the same downloaded data.
+// A request's needs can grow while it waits or fetches the encoded cover.
 type artRequest struct {
-	want artNeeds
+	url    string
+	base   *artwork
+	want   atomic.Uint32
+	queued bool
 }
 
 type coverDiskCache interface {
@@ -63,17 +67,34 @@ type artCache struct {
 	// gone are the covers dropped, for as long as something else holds
 	// them: Now Playing keeps the cover it shows, which comes back as it
 	// was rather than loading again.
-	gone    map[string]weak.Pointer[artwork]
-	busy    map[string]*artRequest
-	sem     chan struct{}
-	post    func(func())
-	fetch   func(string) ([]byte, error)
-	disk    coverDiskCache
-	release func(*ui.Bitmap)
-	now     func() time.Time
-	size    int // the bytes the covers in art keep
-	limit   int
+	gone       map[string]weak.Pointer[artwork]
+	busy       map[string]*artRequest
+	queue      []*artRequest // least to most recently requested
+	dropped    map[string]struct{}
+	active     int
+	failed     map[string]*artwork
+	watches    map[string]*artWatch
+	diskWrites chan struct{}
+	post       func(func())
+	fetch      func(string) ([]byte, error)
+	disk       coverDiskCache
+	release    func(*ui.Bitmap)
+	now        func() time.Time
+	size       int // the bytes the covers in art keep
+	limit      int
 }
+
+type artWatch struct {
+	revision *ui.Signal[uint64]
+	refs     int
+}
+
+const (
+	artWorkers      = 8
+	artPendingLimit = 48
+	artFailedLimit  = 128
+	artDiskWorkers  = 4
+)
 
 // artLimit budgets encoded cover data and backdrop pixels; decoded pixels,
 // GPU textures and covers held outside the cache are not included.
@@ -86,22 +107,74 @@ const artRetry = 5 * time.Minute
 func newArtCache(post func(func())) *artCache {
 	return &artCache{
 		art: map[string]*artwork{}, gone: map[string]weak.Pointer[artwork]{}, busy: map[string]*artRequest{},
-		sem: make(chan struct{}, 8), post: post, fetch: qqmusic.Fetch, release: releaseArtPixels,
+		dropped: map[string]struct{}{}, failed: map[string]*artwork{}, watches: map[string]*artWatch{},
+		diskWrites: make(chan struct{}, artDiskWorkers), post: post, fetch: qqmusic.Fetch, release: releaseArtPixels,
 		now: time.Now, limit: artLimit,
 	}
 }
 
-// add keeps a cover, and drops those asked for least recently once the
-// covers take more than the limit, down to three quarters of it, so that
-// it sorts them seldom. Those showing were asked for last, and stay.
+// watchURL returns a readiness signal for a mounted consumer. Release the
+// subscription on cleanup. The signal stays valid across cache eviction.
+func (c *artCache) watchURL(url string) (*ui.Signal[uint64], func()) {
+	w := c.watches[url]
+	if w == nil {
+		w = &artWatch{revision: ui.NewSignal(uint64(0))}
+		c.watches[url] = w
+	}
+	w.refs++
+	return w.revision, func() {
+		w.refs--
+		if w.refs == 0 {
+			delete(c.watches, url)
+			delete(c.dropped, url)
+		}
+	}
+}
+
+func (c *artCache) publishURL(url string) {
+	if w := c.watches[url]; w != nil {
+		w.revision.Set(w.revision.Peek() + 1)
+	}
+}
+
+// add keeps a cover, notifies mounted watchers of key, and trims least recently
+// used entries once the cache exceeds its limit.
 func (c *artCache) add(key string, a *artwork) {
+	c.insert(key, a)
+	c.publishURL(key)
+}
+
+// insert stores a cover without writing reactive signals, so read-only memo
+// lookups can safely revive weak entries from c.gone.
+func (c *artCache) insert(key string, a *artwork) {
+	delete(c.dropped, key)
+	if a.failed {
+		c.addFailure(key, a)
+		return
+	}
 	if old := c.art[key]; old != nil {
 		c.size -= old.size
 	}
 	c.art[key] = a
 	delete(c.gone, key)
+	delete(c.failed, key)
 	c.size += a.size
 	c.trim()
+}
+
+func (c *artCache) addFailure(key string, a *artwork) {
+	var oldest string
+	for url, failure := range c.failed {
+		if a.used.Sub(failure.used) >= artRetry {
+			delete(c.failed, url)
+		} else if oldest == "" || failure.used.Before(c.failed[oldest].used) {
+			oldest = url
+		}
+	}
+	if len(c.failed) >= artFailedLimit && c.failed[key] == nil {
+		delete(c.failed, oldest)
+	}
+	c.failed[key] = a
 }
 
 func (c *artCache) trim() {
@@ -136,35 +209,34 @@ func (c *artCache) get(url string, need artNeeds) *artwork {
 		return nil
 	}
 	now := c.now()
+	if a := c.failed[url]; a != nil {
+		if now.Sub(a.used) < artRetry {
+			return a
+		}
+		delete(c.failed, url)
+	}
 	a := c.art[url]
 	if a == nil {
 		a = c.gone[url].Value()
 		delete(c.gone, url)
-		if a != nil && (!a.failed || now.Sub(a.used) < artRetry) {
-			if !a.failed {
-				a.used = now
-			}
-			c.add(url, a)
+		if a != nil {
+			a.used = now
+			c.insert(url, a)
 		}
 	}
 	if a != nil {
-		if !a.failed || now.Sub(a.used) < artRetry {
-			if !a.failed {
-				a.used = now
-			}
-			if a.failed || a.ready&need == need {
-				return a
-			}
-		} else {
-			if c.art[url] == a {
-				delete(c.art, url)
-				c.size -= a.size
-			}
-			a = nil
+		a.used = now
+		if a.ready&need == need {
+			return a
 		}
 	}
 	if request := c.busy[url]; request != nil {
-		request.want |= need
+		request.want.Or(uint32(need))
+		if request.queued {
+			i := slices.Index(c.queue, request)
+			copy(c.queue[i:], c.queue[i+1:])
+			c.queue[len(c.queue)-1] = request
+		}
 		return nil
 	}
 	if a != nil {
@@ -175,46 +247,88 @@ func (c *artCache) get(url string, need artNeeds) *artwork {
 }
 
 func (c *artCache) load(url string, a *artwork, need artNeeds) {
-	request := &artRequest{want: need}
+	delete(c.dropped, url)
+	request := &artRequest{url: url, base: a, queued: true}
+	request.want.Store(uint32(need))
 	c.busy[url] = request
+	if len(c.queue) == artPendingLimit {
+		evicted := c.queue[0]
+		delete(c.busy, evicted.url)
+		if c.watches[evicted.url] != nil {
+			if c.dropped == nil {
+				c.dropped = map[string]struct{}{}
+			}
+			c.dropped[evicted.url] = struct{}{}
+		}
+		copy(c.queue, c.queue[1:])
+		c.queue[len(c.queue)-1] = request
+	} else {
+		c.queue = append(c.queue, request)
+	}
+	c.pump()
+}
+
+func (c *artCache) pump() {
+	for c.active < artWorkers && len(c.queue) > 0 {
+		i := len(c.queue) - 1
+		request := c.queue[i]
+		c.queue[i] = nil
+		c.queue = c.queue[:i]
+		request.queued = false
+		c.active++
+		c.start(request)
+	}
+	if len(c.queue) == 0 && c.active < artWorkers && len(c.dropped) > 0 {
+		budget := artWorkers - c.active
+		for url := range c.dropped {
+			if budget <= 0 {
+				break
+			}
+			delete(c.dropped, url)
+			if c.watches[url] != nil && c.busy[url] == nil && c.art[url] == nil {
+				c.publishURL(url)
+				budget--
+			}
+		}
+	}
+}
+
+func (c *artCache) start(request *artRequest) {
+	url, a := request.url, request.base
+	var ready artNeeds
 	var data []byte
 	if a != nil {
-		data = a.data
+		ready, data = a.ready, a.data
 	}
 	fetch, disk := c.fetch, c.disk
 	go func() {
-		c.sem <- struct{}{}
 		var result *artwork
 		var err error
-		var fetched []byte
 		if a == nil {
 			if disk != nil {
 				if cached, ok := disk.LookupCover(url); ok {
-					result, err = decodeArt(cached, need)
+					result, err = decodeArt(cached, artNeeds(request.want.Load()))
 					if err != nil {
 						disk.DropCover(url)
-						result, err = nil, nil
 					}
 				}
 			}
 			if result == nil {
 				data, err = fetch(url)
 				if err == nil {
-					result, err = decodeArt(data, need)
-					if err == nil && disk != nil {
-						fetched = data
+					result, err = decodeArt(data, artNeeds(request.want.Load()))
+					if err == nil {
+						c.persist(disk, url, result.data)
 					}
 				}
 			}
 		} else {
-			result, err = deriveArt(data, need)
-		}
-		<-c.sem
-		if fetched != nil {
-			disk.KeepCover(url, fetched)
+			result, err = deriveArt(data, artNeeds(request.want.Load())&^ready)
 		}
 		c.post(func() {
+			c.active--
 			delete(c.busy, url)
+			defer c.pump()
 			if err != nil {
 				c.add(url, &artwork{failed: true, used: c.now()})
 				return
@@ -222,31 +336,48 @@ func (c *artCache) load(url string, a *artwork, need artNeeds) {
 			if a == nil {
 				a = result
 				a.used = c.now()
-				c.add(url, a)
+				c.insert(url, a)
 				// Let the first frame and its smaller copies upload before
 				// dropping pixels; encoded data can restore them as before.
 				c.release(a.bmp)
 			} else {
-				if need&artTint != 0 {
+				if result.ready&artTint != 0 {
 					a.tint = result.tint
 				}
-				if need&artBlur != 0 {
+				if result.ready&artBlur != 0 {
 					a.backdrop = result.backdrop
 				}
-				a.ready |= need
+				a.ready |= result.ready
 				a.size += result.size
 				if c.art[url] == a {
 					c.size += result.size
 					c.trim()
 				} else {
-					c.add(url, a)
+					c.insert(url, a)
 				}
 			}
-			if missing := request.want &^ a.ready; missing != 0 {
+			if missing := artNeeds(request.want.Load()) &^ a.ready; missing != 0 {
 				c.load(url, a, missing)
 			}
+			c.publishURL(url)
 		})
 	}()
+}
+
+// Disk caching is best effort. A slow disk cannot queue retained cover bytes
+// behind a busy writer or hold up the decoded cover's UI publication.
+func (c *artCache) persist(disk coverDiskCache, url string, data []byte) {
+	if disk == nil {
+		return
+	}
+	select {
+	case c.diskWrites <- struct{}{}:
+		go func() {
+			defer func() { <-c.diskWrites }()
+			disk.KeepCover(url, data)
+		}()
+	default:
+	}
 }
 
 // artRelease is how long a cover keeps its pixels once loaded: past the
@@ -257,10 +388,9 @@ func releaseArtPixels(bmp *ui.Bitmap) {
 	time.AfterFunc(artRelease, func() { mygo.RunOnMain(bmp.ReleasePixels) })
 }
 
-// decodeArt always keeps the bitmap's compressed restore source. Only
-// callers asking for colors or a backdrop need a second decoded image.
+// decodeArt keeps the bitmap's compressed restore source. Derived resources
+// share one app-side decode and use the same still frame as the bitmap.
 func decodeArt(b []byte, need artNeeds) (*artwork, error) {
-	size := len(b)
 	b = stillCover(b)
 	bmp, err := ui.DecodeBitmap(b)
 	if err != nil {
@@ -270,7 +400,7 @@ func decodeArt(b []byte, need artNeeds) (*artwork, error) {
 	if err != nil {
 		return nil, err
 	}
-	a.bmp, a.data, a.size = bmp, b, size+a.size
+	a.bmp, a.data, a.size = bmp, b, len(b)+a.size
 	return a, nil
 }
 
@@ -279,7 +409,8 @@ func deriveArt(data []byte, need artNeeds) (*artwork, error) {
 	if need == artCover {
 		return a, nil
 	}
-	img, err := decodeImage(data)
+	// All cached data has already been reduced to a still image.
+	img, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		return nil, err
 	}
@@ -470,28 +601,31 @@ func hsv(r, g, b float64) (h, s, v float64) {
 
 const backdropBlurSize = 96
 
+var blurScratch = sync.Pool{New: func() any {
+	return new([2][backdropBlurSize * backdropBlurSize][3]float64)
+}}
+
 // blurImage softens cover details for the Now Playing backdrop.
 func blurImage(img image.Image) *image.RGBA {
 	const n = backdropBlurSize
 	small := shrink(img, n)
-	px := make([][3]float64, n*n)
+	scratch := blurScratch.Get().(*[2][n * n][3]float64)
+	defer blurScratch.Put(scratch)
+	px, tmp := scratch[0][:], scratch[1][:]
 	for i := range px {
 		r, g, b := float64(small.Pix[4*i]), float64(small.Pix[4*i+1]), float64(small.Pix[4*i+2])
 		l := 0.3*r + 0.59*g + 0.11*b
 		px[i] = [3]float64{l + (r-l)*1.25, l + (g-l)*1.25, l + (b-l)*1.25}
 	}
-	tmp := make([][3]float64, n*n)
 	for range 3 {
 		boxBlur(px, tmp, n, 7)
 	}
-	out := image.NewRGBA(image.Rect(0, 0, n, n))
 	for i, p := range px {
 		for c := range 3 {
-			out.Pix[4*i+c] = uint8(math.Max(0, math.Min(255, math.Round(p[c]))))
+			small.Pix[4*i+c] = uint8(math.Max(0, math.Min(255, math.Round(p[c]))))
 		}
-		out.Pix[4*i+3] = 255
 	}
-	return out
+	return small
 }
 
 // boxBlur blurs px of n×n pixels by a box of radius r, across then down,

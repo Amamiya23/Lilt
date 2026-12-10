@@ -1,6 +1,7 @@
 package app
 
 import (
+	"path/filepath"
 	"slices"
 	"sync"
 	"time"
@@ -14,15 +15,43 @@ type homeCacheState struct {
 	featuredAt, chartsAt, dailyAt, playlistsAt, shelvesAt time.Time
 }
 
-// homeCacheWriter executes snapshots in the order the UI published them.
+// homeCacheWriter serializes writes and replaces queued snapshots of the same file.
 type homeCacheWriter struct {
 	mu      sync.Mutex
-	jobs    []func()
+	jobs    []*homeCacheJob
+	pending map[homeCacheDestination]*homeCacheJob
 	running bool
 }
 
+type homeCacheDestination struct {
+	dir  string
+	feed bool
+	uid  int64
+}
+
+type homeCacheJob struct {
+	destination homeCacheDestination
+	run         func()
+}
+
 func (w *homeCacheWriter) submit(job func()) {
+	w.submitTo(homeCacheDestination{}, job)
+}
+
+func (w *homeCacheWriter) submitTo(destination homeCacheDestination, run func()) {
 	w.mu.Lock()
+	if pending := w.pending[destination]; pending != nil {
+		pending.run = run
+		w.mu.Unlock()
+		return
+	}
+	job := &homeCacheJob{destination: destination, run: run}
+	if destination.dir != "" {
+		if w.pending == nil {
+			w.pending = make(map[homeCacheDestination]*homeCacheJob)
+		}
+		w.pending[destination] = job
+	}
 	w.jobs = append(w.jobs, job)
 	if w.running {
 		w.mu.Unlock()
@@ -41,8 +70,9 @@ func (w *homeCacheWriter) submit(job func()) {
 			job := w.jobs[0]
 			w.jobs[0] = nil
 			w.jobs = w.jobs[1:]
+			delete(w.pending, job.destination)
 			w.mu.Unlock()
-			job()
+			job.run()
 		}
 	}()
 }
@@ -64,11 +94,54 @@ func (a *app) persistHome() {
 	if a.songShelves != nil {
 		feed.SongShelves = slices.Clone(a.songShelves.shelves)
 	}
-	a.homeWriter.submit(func() { cache.KeepHomeCatalog(catalog); cache.KeepHomeFeed(uid, feed) })
+	dir := filepath.Clean(cache.Directory())
+	a.homeWriter.submitTo(homeCacheDestination{dir: dir}, func() { cache.KeepHomeCatalog(catalog) })
+	a.homeWriter.submitTo(homeCacheDestination{dir: dir, feed: true, uid: uid}, func() { cache.KeepHomeFeed(uid, feed) })
 }
 
 func homeFresh(n int, at, now time.Time, ttl time.Duration, daily bool) bool {
 	return n > 0 && !at.IsZero() && (ttl == 0 || now.Sub(at) < ttl) && (!daily || !dailyRenewed(at, now))
+}
+
+// preloadPublicHomeCache shows cached public featured playlists and charts
+// immediately on startup while account validation is still in flight.
+// Personal sections stay gated until signedIn confirms the account.
+func (a *app) preloadPublicHomeCache() {
+	if a.pl == nil || a.pl.Cache == nil || a.homeCache.hydrated {
+		return
+	}
+	cache, gen := a.pl.Cache, a.homeGen
+	go func() {
+		catalog, ok := cache.LookupHomeCatalog()
+		if !ok || (len(catalog.Featured) == 0 && len(catalog.Charts) == 0) {
+			return
+		}
+		charts := make([]qqmusic.Playlist, 0, len(catalog.Charts))
+		for _, c := range catalog.Charts {
+			chart := c.Playlist
+			chart.Preview = c.Preview
+			charts = append(charts, chart)
+		}
+		a.post(func() {
+			if gen != a.homeGen || a.homeCache.hydrated {
+				return
+			}
+			if len(a.featured) == 0 {
+				a.featured = catalog.Featured
+				a.homeCache.featuredAt = catalog.FeaturedAt
+			}
+			if len(a.charts) == 0 {
+				a.charts = charts
+				a.homeCache.chartsAt = catalog.ChartsAt
+			}
+			if a.homeAt.IsZero() {
+				a.homeAt = catalog.FeaturedAt
+				if a.homeAt.IsZero() {
+					a.homeAt = catalog.ChartsAt
+				}
+			}
+		})
+	}()
 }
 
 func (a *app) loadCachedHome() {

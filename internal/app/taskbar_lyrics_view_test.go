@@ -21,6 +21,22 @@ func taskbarLyricsViewFixture() (*app, *taskbarLyrics) {
 	return a, d
 }
 
+// An unrelated app update does not repaint the paused taskbar lyric canvas.
+func TestTaskbarLyricsIgnoreUnrelatedUpdates(t *testing.T) {
+	a, d := taskbarLyricsViewFixture()
+	a.pl.SetLyrics(lyrics.Build("", "", "[1000,3000]唱(1000,3000)"))
+	a.pl.Seek(2 * time.Second)
+	tt := ui.NewTester(d.view, 200, 42)
+	tt.Advance(time.Second)
+	before := tt.Stats().Painted
+	a.refreshView()
+	d.refreshView()
+	tt.Advance(0)
+	if tt.Stats().Painted != before {
+		t.Error("an unchanged taskbar lyric presentation repainted")
+	}
+}
+
 // Paused seeks move an overflowing timed sentence to the sung word and back without a stale scroll offset.
 func TestTaskbarLyricsPausedSeek(t *testing.T) {
 	a, d := taskbarLyricsViewFixture()

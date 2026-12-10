@@ -1,6 +1,7 @@
 package player
 
 import (
+	"context"
 	"errors"
 	"math"
 	"os"
@@ -36,7 +37,7 @@ func TestCachedPlaybackDoesNotWaitForSlowLoudness(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		release := make(chan struct{})
 		defer close(release)
-		songLoudness = func(qqmusic.Track) (qqmusic.Loudness, error) {
+		songLoudness = func(_ context.Context, _ qqmusic.Track) (qqmusic.Loudness, error) {
 			<-release
 			return qqmusic.Loudness{Gain: -6, Peak: 1}, nil
 		}
@@ -161,7 +162,7 @@ func TestCachedSongLoudness(t *testing.T) {
 			if _, ok := c.keep(1, st, f.Name(), int64(len(b))); !ok {
 				t.Fatal("not cached")
 			}
-			songLoudness = func(track qqmusic.Track) (qqmusic.Loudness, error) {
+			songLoudness = func(_ context.Context, track qqmusic.Track) (qqmusic.Loudness, error) {
 				if track.ID != 1 || track.MID != "test-mid" {
 					return qqmusic.Loudness{}, errors.New("wrong track")
 				}
@@ -190,7 +191,7 @@ func TestCachedSongLoudness(t *testing.T) {
 func TestEnableNormalizationDuringPlayback(t *testing.T) {
 	original := songLoudness
 	defer func() { songLoudness = original }()
-	songLoudness = func(qqmusic.Track) (qqmusic.Loudness, error) {
+	songLoudness = func(_ context.Context, _ qqmusic.Track) (qqmusic.Loudness, error) {
 		return qqmusic.Loudness{Gain: -6.6, Peak: 1}, nil
 	}
 	for _, state := range []string{"current", "disabled", "next song"} {

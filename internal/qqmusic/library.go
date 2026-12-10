@@ -145,58 +145,55 @@ func LikedIDs(uid int64) ([]int64, error) {
 	if s.EncryptUin == "" {
 		return nil, errors.New("QQ 音乐登录凭证缺少账号标识，请重新登录")
 	}
-	fetchPage := func(ctx context.Context, offset int) (object, []Track, int, error) {
-		var page object
-		if err := rpcWithCommContext(ctx, "music.srfDissInfo.DissInfo", "CgiGetDiss", map[string]any{"disstid": 0, "dirid": 201, "tag": true, "song_begin": offset, "song_num": playlistPageSize, "userinfo": true, "orderlist": true, "enc_host_uin": s.EncryptUin}, &page, nil, nil); err != nil {
-			return nil, nil, 0, err
-		}
-		if code, ok := page["code"]; ok && string(code) != "0" {
-			return nil, nil, 0, fmt.Errorf("qqmusic: liked songs code %s", code)
-		}
-		items := objects(page, "songlist")
-		return page, convertTracks(items), len(items), nil
+	fetchPage := func(ctx context.Context, offset int) (playlistPage[int64], error) {
+		var data likedSongsPage
+		err := rpcWithCommContext(ctx, "music.srfDissInfo.DissInfo", "CgiGetDiss", map[string]any{"disstid": 0, "dirid": 201, "tag": true, "song_begin": offset, "song_num": playlistPageSize, "userinfo": true, "orderlist": true, "enc_host_uin": s.EncryptUin}, &data, nil, nil)
+		return data.playlistPage, err
 	}
-	firstPage, firstTracks, firstCount, err := fetchPage(context.Background(), 0)
+	first, err := fetchPage(context.Background(), 0)
 	if err != nil {
 		return nil, err
 	}
-	total := int(number(firstPage, "total_song_num"))
-	capHint := len(firstTracks)
+	total := int(first.total)
+	capHint := len(first.items)
 	if total > capHint && total <= 100000 {
 		capHint = total
 	}
 	var ids []int64
-	if capHint > len(firstTracks) {
+	if capHint > len(first.items) {
 		ids = make([]int64, 0, capHint)
 	}
 	seen := make(map[int64]bool, capHint)
-	appendUnique := func(tracks []Track) int {
+	appendUnique := func(page playlistPage[int64]) int {
 		fresh := 0
-		for _, track := range tracks {
-			if track.ID > 0 && !seen[track.ID] {
-				seen[track.ID] = true
-				ids = append(ids, track.ID)
+		for _, id := range page.items {
+			if !seen[id] {
+				seen[id] = true
+				ids = append(ids, id)
 				fresh++
 			}
 		}
 		return fresh
 	}
-	firstFresh := appendUnique(firstTracks)
-	if !libraryMore(firstPage) || total > 0 && len(ids) >= total {
+	done := func(page playlistPage[int64]) bool {
+		return !page.more || page.total > 0 && int64(len(ids)) >= page.total
+	}
+	firstFresh := appendUnique(first)
+	if done(first) {
 		return ids, nil
 	}
-	if firstCount == 0 || firstFresh == 0 {
+	if first.rawCount == 0 || firstFresh == 0 {
 		return nil, errors.New("QQ 音乐喜欢歌曲列表未能完整读取")
 	}
-	offset := firstCount
-	if firstCount == playlistPageSize && total > playlistPageSize && total <= 100000 {
+	offset := first.rawCount
+	if first.rawCount == playlistPageSize && total > playlistPageSize && total <= 100000 {
 		pages := (total - 1) / playlistPageSize
-		for _, res := range prefetchPlaylistPages(pages, fetchPage, libraryMore) {
+		for _, res := range prefetchPlaylistPages(pages, fetchPage) {
 			if res.err != nil {
 				return nil, res.err
 			}
-			fresh := appendUnique(res.tracks)
-			if !libraryMore(res.data) || number(res.data, "total_song_num") > 0 && int64(len(ids)) >= number(res.data, "total_song_num") {
+			fresh := appendUnique(res.playlistPage)
+			if done(res.playlistPage) {
 				return ids, nil
 			}
 			if res.rawCount == 0 || fresh == 0 {
@@ -209,18 +206,18 @@ func LikedIDs(uid int64) ([]int64, error) {
 		}
 	}
 	for offset < 100000 {
-		page, tracks, rawCount, err := fetchPage(context.Background(), offset)
+		page, err := fetchPage(context.Background(), offset)
 		if err != nil {
 			return nil, err
 		}
-		fresh := appendUnique(tracks)
-		if !libraryMore(page) || number(page, "total_song_num") > 0 && int64(len(ids)) >= number(page, "total_song_num") {
+		fresh := appendUnique(page)
+		if done(page) {
 			return ids, nil
 		}
-		if rawCount == 0 || fresh == 0 {
+		if page.rawCount == 0 || fresh == 0 {
 			return nil, errors.New("QQ 音乐喜欢歌曲列表未能完整读取")
 		}
-		offset += rawCount
+		offset += page.rawCount
 	}
 	return nil, errors.New("QQ 音乐喜欢歌曲列表过多，未能完整读取")
 }

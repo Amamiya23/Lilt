@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -16,7 +18,10 @@ func isolateLoudnessCache(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "loudness.json")
 	loudnessCacheFile = func() (string, error) { return path, nil }
 	songLoudnessCache = &loudnessCache{}
-	t.Cleanup(func() { songLoudnessCache, loudnessCacheFile = oldCache, oldPath })
+	t.Cleanup(func() {
+		songLoudnessCache.flush()
+		songLoudnessCache, loudnessCacheFile = oldCache, oldPath
+	})
 }
 
 // A long queue must split at QQ's 30-song limit and reuse measurements after restarting.
@@ -72,6 +77,7 @@ func TestLoudnessBatchLimitAndPersistence(t *testing.T) {
 	if volumes[tracks[0].MID] != want {
 		t.Fatalf("standard-master measurement lost or replaced by vf: %+v", volumes[tracks[0].MID])
 	}
+	songLoudnessCache.flush()
 	songLoudnessCache = &loudnessCache{}
 	volume, err := SongLoudness(tracks[0])
 	if err != nil || volume != want || calls != 3 {
@@ -84,6 +90,7 @@ func TestLoudnessCacheExpiry(t *testing.T) {
 	isolateLoudnessCache(t)
 	now := time.Date(2026, time.October, 1, 0, 0, 0, 0, time.UTC)
 	songLoudnessCache.put(map[string]Loudness{"unmeasured": {}}, now)
+	songLoudnessCache.flush()
 	reopened := &loudnessCache{}
 	if volume, ok := reopened.get("unmeasured", now.Add(loudnessLifetime-time.Second)); !ok || volume != (Loudness{}) {
 		t.Fatalf("zero measurement not retained: %+v, %v", volume, ok)
@@ -91,6 +98,33 @@ func TestLoudnessCacheExpiry(t *testing.T) {
 	if _, ok := reopened.get("unmeasured", now.Add(loudnessLifetime)); ok {
 		t.Fatal("expired measurement used")
 	}
+}
+
+// Measurements become readable immediately and quick updates land together in a single background snapshot.
+func TestLoudnessCoalescesPersistence(t *testing.T) {
+	isolateLoudnessCache(t)
+	path, _ := loudnessCacheFile()
+	synctest.Test(t, func(t *testing.T) {
+		c := songLoudnessCache
+		want := Loudness{Gain: -8, Peak: 1}
+		c.put(map[string]Loudness{"first": {}}, time.Now())
+		c.put(map[string]Loudness{"first": want, "second": {}}, time.Now())
+		if got, ok := c.get("first", time.Now()); !ok || got != want {
+			t.Fatalf("updated measurement = %v, %v", got, ok)
+		}
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("cache touched disk during insertion: %v", err)
+		}
+		time.Sleep(loudnessSaveDelay)
+		synctest.Wait()
+		reopened := &loudnessCache{}
+		if got, ok := reopened.get("first", time.Now()); !ok || got != want {
+			t.Fatalf("persisted measurement = %v, %v", got, ok)
+		}
+		if _, ok := reopened.get("second", time.Now()); !ok {
+			t.Fatal("second insertion missed the background write")
+		}
+	})
 }
 
 // One failed detail must not discard the other songs or cache an invalid measurement.
@@ -126,16 +160,16 @@ func TestLoudnessNumericID(t *testing.T) {
 	isolateLoudnessCache(t)
 	// This case needs an unknown MID; an earlier -count run may have learned it.
 	mediaRegistry.Lock()
-	previous, existed := mediaRegistry.tracks[901337]
-	delete(mediaRegistry.tracks, 901337)
+	previous, existed := mediaRegistry.tracks.get(901337)
+	forgetTestTrack(901337)
 	mediaRegistry.Unlock()
 	t.Cleanup(func() {
 		mediaRegistry.Lock()
 		defer mediaRegistry.Unlock()
 		if existed {
-			mediaRegistry.tracks[901337] = previous
+			mediaRegistry.tracks.put(901337, previous)
 		} else {
-			delete(mediaRegistry.tracks, 901337)
+			forgetTestTrack(901337)
 		}
 	})
 	withQQServer(t, func(w http.ResponseWriter, r *http.Request) {

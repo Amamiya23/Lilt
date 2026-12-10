@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"testing"
 )
@@ -212,6 +213,45 @@ func TestLikedIDsRejectsIncompletePaging(t *testing.T) {
 	}
 	if reads != 2 {
 		t.Fatalf("reads=%d; expected first page and one continuation", reads)
+	}
+}
+
+// Liked-song reads preserve the first occurrence and advance by the number of rows received, without registering playback metadata.
+func TestLikedIDsPaginatesIdentities(t *testing.T) {
+	fakeLibraryRPC(t, func(method string, param map[string]json.RawMessage) any {
+		if method != "CgiGetDiss" || string(param["enc_host_uin"]) != `"fake-encrypted"` || string(param["dirid"]) != "201" {
+			t.Errorf("unexpected liked song request: %s %v", method, param)
+		}
+		switch string(param["song_begin"]) {
+		case "0":
+			return json.RawMessage(`{"hasmore":true,"total_song_num":"3","songlist":[
+				{"id":936111,"mid":"liked-only","singer":[{"id":6,"mid":"artist"}]},
+				{"musicData":{"songInfo":{"track_info":{"songid":"936112","songMid":"nested"}}}},
+				{"songId":936111,"songmid":"duplicate"}, {"id":936114}
+			]}`)
+		case "4":
+			return json.RawMessage(`{"code":0,"subcode":0,"hasmore":0,"total_song_num":3,"songlist":[{"id":936113,"mid":"last"}]}`)
+		default:
+			t.Errorf("unexpected offset %s", param["song_begin"])
+			return nil
+		}
+	})
+	ids, err := LikedIDs(10001)
+	if err != nil || !slices.Equal(ids, []int64{936111, 936112, 936113}) {
+		t.Fatalf("LikedIDs = %v, %v", ids, err)
+	}
+	if _, found := knownTrack(936111); found {
+		t.Fatal("liked-song reads retained playback metadata")
+	}
+}
+
+// Liked-song reads must reject a data-level failure even if the gateway reports success.
+func TestLikedIDsRejectsPageSubcode(t *testing.T) {
+	fakeLibraryRPC(t, func(string, map[string]json.RawMessage) any {
+		return json.RawMessage(`{"code":0,"subcode":10,"songlist":[],"hasmore":false}`)
+	})
+	if ids, err := LikedIDs(10001); err == nil || ids != nil {
+		t.Fatalf("liked IDs from rejected page = %v, %v", ids, err)
 	}
 }
 

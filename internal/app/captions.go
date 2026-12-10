@@ -42,8 +42,11 @@ type transcriber interface {
 // the one it replaces to stop.
 var recognizer struct {
 	sync.Mutex
-	t transcriber
+	owner uint64
+	t     transcriber
 }
+
+var nextRecognizerOwner atomic.Uint64
 
 // transcriptWrites serializes disk writes and drops stale snapshots that finish out of order.
 var transcriptWrites struct {
@@ -55,6 +58,7 @@ var transcriptWrites struct {
 // captionLead is how far ahead of the listener the transcription may be
 // for a seek to wait for it, rather than start another from there.
 const captionLead = 30 * time.Second
+const captionModelIdle = 30 * time.Second
 
 // captionState is what the app has of captions: the model, and the
 // episode playing's transcript.
@@ -67,6 +71,8 @@ type captionState struct {
 	work    *captionWork  // the transcription running, or nil
 	failed  int64         // the episode the transcription failed for
 	saved   time.Duration // how far the transcript on disk is written down
+	owner   uint64        // the model lease, shared by work on this episode
+	idle    *time.Timer
 }
 
 // modelState is the model's: whether it is installed, or downloading.
@@ -199,18 +205,17 @@ func (a *app) deleteModel() {
 	if !m.installed {
 		return
 	}
-	a.stopCaptions()
-	m.installed = false
 	dir, err := modelDir()
 	if err != nil {
+		a.stopCaptions()
+		m.installed = false
 		return
 	}
+	owner := a.detachRecognizer()
+	m.installed = false
 	go func() {
 		recognizer.Lock()
-		if recognizer.t != nil {
-			recognizer.t.Close()
-			recognizer.t = nil
-		}
+		closeRecognizer(owner)
 		removeModel(dir)
 		recognizer.Unlock()
 	}()
@@ -227,17 +232,23 @@ func (a *app) syncCaptions() {
 		program = tr.ProgramID
 	}
 	if program != cs.program {
-		a.pauseCaptions()
+		a.stopCaptions()
 		a.saveTranscript()
 		cs.program, cs.tr, cs.lines = program, nil, nil
+		cs.failed, cs.saved = 0, 0
 		if program != 0 && a.captionsShown() {
 			a.loadTranscript(program)
 		}
 	}
-	if program == 0 || !a.captionsOn() || cs.failed == program {
+	if a.quitting || program == 0 || !a.captionsOn() || cs.failed == program {
 		a.stopCaptions()
 		return
 	}
+	if !a.pl.Playing() {
+		a.idleCaptions()
+		return
+	}
+	cs.cancelIdle()
 	if cs.tr == nil || !a.pl.Ready() {
 		// The model stays for once the episode or its transcript loads.
 		a.pauseCaptions()
@@ -252,7 +263,7 @@ func (a *app) syncCaptions() {
 		cs.work = nil
 	}
 	if !ok {
-		releaseRecognizer()
+		a.stopCaptions()
 		return
 	}
 	a.transcribe(program, from, until)
@@ -261,8 +272,53 @@ func (a *app) syncCaptions() {
 // stopCaptions stops the transcription, if one runs, and lets the model
 // go once it has.
 func (a *app) stopCaptions() {
+	owner := a.detachRecognizer()
+	if a.quitting {
+		recognizer.Lock()
+		defer recognizer.Unlock()
+		closeRecognizer(recognizer.owner)
+	} else if owner != 0 {
+		go func() {
+			recognizer.Lock()
+			defer recognizer.Unlock()
+			closeRecognizer(owner)
+		}()
+	}
+}
+
+func (a *app) detachRecognizer() uint64 {
 	a.pauseCaptions()
-	releaseRecognizer()
+	cs := &a.captions
+	cs.cancelIdle()
+	owner := cs.owner
+	cs.owner = 0
+	return owner
+}
+
+func (cs *captionState) cancelIdle() {
+	if cs.idle != nil {
+		cs.idle.Stop()
+		cs.idle = nil
+	}
+}
+
+// A pause stops decoding immediately. Keep the model warm briefly for resume.
+func (a *app) idleCaptions() {
+	a.pauseCaptions()
+	cs := &a.captions
+	if cs.owner == 0 || cs.idle != nil {
+		return
+	}
+	a.saveTranscript()
+	var idle *time.Timer
+	idle = time.AfterFunc(captionModelIdle, func() {
+		a.post(func() {
+			if cs.idle == idle {
+				a.stopCaptions()
+			}
+		})
+	})
+	cs.idle = idle
 }
 
 // pauseCaptions stops the transcription, if one runs, keeping the model.
@@ -273,16 +329,12 @@ func (a *app) pauseCaptions() {
 	}
 }
 
-// releaseRecognizer lets the model go, once no transcription holds it.
-func releaseRecognizer() {
-	go func() {
-		recognizer.Lock()
-		defer recognizer.Unlock()
-		if recognizer.t != nil {
-			recognizer.t.Close()
-			recognizer.t = nil
-		}
-	}()
+// closeRecognizer runs under the lock and releases only the specified lease.
+func closeRecognizer(owner uint64) {
+	if recognizer.owner == owner && recognizer.t != nil {
+		recognizer.t.Close()
+		recognizer.t = nil
+	}
 }
 
 // transcribe writes down the episode playing from from up to until, on a
@@ -299,7 +351,12 @@ func (a *app) transcribe(program int64, from, until time.Duration) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	w := &captionWork{program: program, from: from, until: until, at: from, cancel: cancel}
-	a.captions.work = w
+	cs := &a.captions
+	if cs.owner == 0 {
+		cs.owner = nextRecognizerOwner.Add(1)
+	}
+	owner := cs.owner
+	cs.work = w
 	go func() {
 		defer releaseAudio()
 		if ctx.Err() != nil {
@@ -307,20 +364,12 @@ func (a *app) transcribe(program int64, from, until time.Duration) {
 		}
 		src, err := openAudio(ctx)
 		if err != nil {
-			a.post(func() {
-				if a.captions.work == w {
-					a.captions.work = nil
-				}
-			})
+			a.post(func() { a.captionDone(w, err, ctx.Err() != nil) })
 			return
 		}
 		defer src.Close()
 		if err := src.SetPosition(int64(from.Seconds() * float64(src.SampleRate()))); err != nil {
-			a.post(func() {
-				if a.captions.work == w {
-					a.captions.work = nil
-				}
-			})
+			a.post(func() { a.captionDone(w, err, ctx.Err() != nil) })
 			return
 		}
 		recognizer.Lock()
@@ -328,15 +377,27 @@ func (a *app) transcribe(program int64, from, until time.Duration) {
 		if ctx.Err() != nil {
 			return
 		}
+		if recognizer.owner != owner {
+			closeRecognizer(recognizer.owner)
+			recognizer.owner = owner
+		}
 		if recognizer.t == nil {
-			recognizer.t, err = newTranscriber(dir)
+			var model transcriber
+			model, err = newTranscriber(dir)
+			if err == nil {
+				recognizer.t = model
+			}
 		}
 		if err == nil {
 			err = recognizer.t.Transcribe(ctx, src, from, until,
 				func(s speech.Segment) { a.post(func() { a.captionSaid(w, s) }) },
 				func(at time.Duration) { a.post(func() { a.captionHeard(w, at) }) })
 		}
-		a.post(func() { a.captionDone(w, err, ctx.Err() != nil) })
+		stopped := ctx.Err() != nil
+		if err != nil && !stopped {
+			closeRecognizer(owner)
+		}
+		a.post(func() { a.captionDone(w, err, stopped) })
 	}()
 }
 
@@ -378,14 +439,17 @@ func (a *app) captionHeard(w *captionWork, at time.Duration) {
 // or failed. Then the next of what is not written down follows.
 func (a *app) captionDone(w *captionWork, err error, stopped bool) {
 	cs := &a.captions
-	if cs.work == w {
-		cs.work = nil
+	if cs.work != w {
+		return
 	}
+	cs.work = nil
+	w.cancel()
 	if w.program != cs.program || cs.tr == nil || stopped {
 		return
 	}
 	if err != nil {
 		cs.failed = w.program
+		a.stopCaptions()
 		a.saveTranscript()
 		return
 	}

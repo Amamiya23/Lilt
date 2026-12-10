@@ -26,7 +26,10 @@ func (n *notch) lyric(tr *qqmusic.Track, align s.Alignment) ui.Element {
 	}
 	var cache externalLyricLayoutCache
 	frame := ui.NewSignalFunc(lyricFrame{}, nil)
-	watchExternalLyrics(c, n.observeView, func() time.Duration {
+	watchLyricPresentation(c, func() externalLyricPlayback {
+		n.observeView()
+		return lyricPlaybackKey(pl, n.lyricRevision)
+	}, func() time.Duration {
 		position := pl.Position()
 		lines, loaded := pl.Lyrics()
 		content := lyricAt(lines, loaded, position, false, false)

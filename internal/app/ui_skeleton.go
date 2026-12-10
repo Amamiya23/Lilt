@@ -40,8 +40,8 @@ func npShimmer() shimmer {
 
 func (s shimmer) in() shimmer {
 	c := ui.Current()
-	s.span = c.Size().Get().Width
-	s.still = c.Preferences().ReduceMotion
+	s.span = c.Size().Peek().Width
+	s.still = ui.Untrack(func() bool { return c.Preferences().ReduceMotion })
 	return s
 }
 

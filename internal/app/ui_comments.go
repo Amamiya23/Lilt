@@ -24,6 +24,8 @@ type commentState struct {
 	thread  string // whose comments they are, as NetEase names it
 	hot     []qqmusic.Comment
 	latest  []qqmusic.Comment
+	seen    map[int64]struct{}
+	offset  int
 	total   int
 	more    bool
 	loaded  bool
@@ -53,7 +55,7 @@ func (a *app) loadComments() {
 	if cs.loading {
 		return
 	}
-	thread, offset := cs.thread, len(cs.latest)
+	thread, offset := cs.thread, max(cs.offset, len(cs.latest))
 	cs.loading, cs.err = true, ""
 	go func() {
 		page, err := threadComments(thread, offset, commentPage)
@@ -71,15 +73,19 @@ func (a *app) loadComments() {
 				cs.hot = page.Hot
 			}
 			// New comments shift the pages: those already shown come again.
-			seen := make(map[int64]bool, len(cs.latest))
-			for _, cm := range cs.latest {
-				seen[cm.ID] = true
+			if cs.seen == nil {
+				cs.seen = make(map[int64]struct{}, len(cs.latest)+len(page.Latest))
+				for _, cm := range cs.latest {
+					cs.seen[cm.ID] = struct{}{}
+				}
 			}
 			for _, cm := range page.Latest {
-				if !seen[cm.ID] {
+				if _, seen := cs.seen[cm.ID]; !seen {
+					cs.seen[cm.ID] = struct{}{}
 					cs.latest = append(cs.latest, cm)
 				}
 			}
+			cs.offset = offset + len(page.Latest)
 			cs.total, cs.more = page.Total, page.More && len(page.Latest) > 0
 		})
 	}()

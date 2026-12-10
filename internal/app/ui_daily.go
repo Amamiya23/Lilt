@@ -314,6 +314,22 @@ type dailyBackdropCache struct {
 	last   time.Time
 	at     time.Time
 	sheen  dailySheenState
+	day    dailyDayLayout
+}
+
+type dailyDayLayout struct {
+	day    int
+	font   string
+	layout *ui.TextLayout
+}
+
+func (d *dailyDayLayout) get(day int, font string) *ui.TextLayout {
+	if d.layout == nil || d.day != day || d.font != font {
+		d.day, d.font = day, font
+		d.layout = ui.ShapeRichText([]ui.Span{{Text: fmt.Sprint(day)}},
+			style.Of(style.Font(font), style.FontSize(224), style.FontWeight(800), style.LetterSpacing(-12), style.FontFeatures("tnum")), 0)
+	}
+	return d.layout
 }
 
 // dailySheenState survives view rebuilds and lets a departing highlight fade in place.
@@ -456,8 +472,8 @@ func (a *app) drawDailyBackdrop(p *ui.Painter, r ui.Rect, now time.Time, still, 
 		p.Image(bd.canvas.Bitmap(), r, ui.FillBox)
 		drawDailyRipples(p, r, cx, cy, angle, c2.Mix(white, 0.55), 0.045)
 		if showDay {
-			day := ui.Span{Text: fmt.Sprint(now.Day()), Style: style.Of(style.FontSize(224), style.FontWeight(800), style.LetterSpacing(-12), style.FontFeatures("tnum"), style.TextColor(white.Alpha(0.048)))}
-			p.RichText(r.X+dailyPadX+292, r.Y+r.H*0.23, 0, day)
+			day := bd.day.get(now.Day(), p.Theme().Font)
+			p.Text(day, r.X+dailyPadX+292, r.Y+r.H*0.23, white.Alpha(0.048))
 		}
 		if sheening {
 			dailySheenShader().Draw(p, r, shader.Options{Uniforms: map[string]any{"Position": float32(bd.sheen.pos), "Opacity": float32(bd.sheen.alpha)}})

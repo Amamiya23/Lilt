@@ -286,6 +286,7 @@ func (a *app) ensureSquareCategoryLoaded(key squareTabKey, titleID int64) {
 		cat = &squareCategoryData{titleID: titleID, seen: map[int64]bool{}}
 		a.square.cats[key] = cat
 	}
+	a.touchSquareCategoryCache(key)
 	if !cat.page.loaded && !cat.page.loading {
 		a.loadMoreSquareCategory(key)
 	}

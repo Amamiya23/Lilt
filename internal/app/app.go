@@ -68,7 +68,9 @@ func (a *app) pageState() *pageScrollState {
 type app struct {
 	viewChanges   *ui.Signal[uint64]
 	artChanges    *ui.Signal[uint64]
+	volumeChanges *ui.Signal[float64]
 	win           *mygo.Window
+	mainHidden    bool
 	notch         *notch
 	desktopLyrics *desktopLyrics
 	taskbarLyrics *taskbarLyrics
@@ -145,6 +147,7 @@ type app struct {
 	purchasedWrites [2]purchasedCacheWriter
 	// Each page keeps its place when navigating or while Now Playing covers it.
 	pageStates map[route]*pageScrollState
+	pageLRU    visitedPageLRU
 	navScroll  *ui.ScrollState
 
 	mineCollapsed, savedCollapsed bool
@@ -240,9 +243,19 @@ func (a *app) viewRevision() uint64 {
 }
 
 func (a *app) refreshView() {
+	if a.volumeChanges != nil && a.volumeChanges.Peek() != a.volume {
+		a.volumeChanges.Set(a.volume)
+	}
 	if a.viewChanges != nil {
 		a.viewChanges.Set(a.viewChanges.Peek() + 1)
 	}
+}
+
+func (a *app) volumeSignal() *ui.Signal[float64] {
+	if a.volumeChanges == nil {
+		a.volumeChanges = ui.NewSignal(a.volume)
+	}
+	return a.volumeChanges
 }
 
 func (a *app) artRevision() uint64 {
@@ -371,6 +384,7 @@ var invalidateWindow = (*mygo.Window).Invalidate
 
 // Remember following before a hidden window can discard its scroll layout.
 func (a *app) suspendMainWindow() {
+	a.mainHidden = true
 	if !a.lyricBrowse {
 		a.lyricResume = true
 	}
@@ -380,6 +394,7 @@ func (a *app) suspendMainWindow() {
 // presenting the frame cached before minimization. Focus is also a resume
 // signal: Wayland does not consistently report iconified/restored states.
 func (a *app) resumeMainWindow() {
+	a.mainHidden = false
 	if a.win != nil {
 		if !a.lyricBrowse {
 			a.lyricResume = true
@@ -392,6 +407,9 @@ func (a *app) resumeMainWindow() {
 // playerChanged keeps every window in sync, including seeks while paused.
 func (a *app) playerChanged() {
 	a.syncThumbnailBar()
+	if a.notch != nil {
+		a.notch.lyricRevision++
+	}
 	if a.desktopLyrics != nil {
 		a.desktopLyrics.revision++
 	}
@@ -497,7 +515,7 @@ func Run() error {
 		if runtime.GOOS == "windows" {
 			a.thumbnailBar.set = a.win.SetThumbBar
 			a.thumbnailBar.dark = taskbarUsesDarkTheme
-			a.thumbnailBar.offTheme = mygo.Theme.OnUpdated(a.syncThumbnailBar)
+			a.thumbnailBar.offTheme = mygo.Theme.OnUpdated(a.syncThumbnailTheme)
 			a.syncThumbnailBar()
 		}
 		if solidSidebar {
@@ -540,6 +558,7 @@ func Run() error {
 	})
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
 		a.quitting = true
+		a.stopCaptions()
 		if a.thumbnailBar.offTheme != nil {
 			a.thumbnailBar.offTheme()
 			a.thumbnailBar.offTheme = nil
@@ -553,6 +572,7 @@ func Run() error {
 		a.settings.Volume = a.volume
 		a.settings.save()
 		a.saveSession()
+		qqmusic.FlushLoudnessCache()
 		if write := a.transcriptWrite(); write != nil {
 			write()
 		}

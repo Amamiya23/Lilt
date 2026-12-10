@@ -2,6 +2,7 @@ package qqmusic
 
 import (
 	"bytes"
+	"container/list"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -37,13 +39,69 @@ type rememberedTrack struct {
 	NeedsDetails                          bool
 }
 
-var mediaRegistry = struct {
-	sync.RWMutex
-	tracks         map[int64]rememberedTrack
-	artists        map[int64]Artist
-	albums         map[int64]Album
+const (
+	rememberedTrackLimit  = 20000
+	rememberedAlbumLimit  = 10000
+	rememberedArtistLimit = 5000
+	registrationBatch     = 256
+)
+
+type mediaLRU[T any] struct {
+	limit   int
+	entries map[int64]*list.Element
+	order   list.List
+}
+
+type mediaEntry[T any] struct {
+	id    int64
+	value T
+}
+
+func (c *mediaLRU[T]) put(id int64, value T) {
+	if c.entries == nil {
+		c.entries = make(map[int64]*list.Element)
+	}
+	if elem := c.entries[id]; elem != nil {
+		elem.Value.(*mediaEntry[T]).value = value
+		c.order.MoveToFront(elem)
+		return
+	}
+	if c.order.Len() == c.limit {
+		elem := c.order.Back()
+		entry := elem.Value.(*mediaEntry[T])
+		delete(c.entries, entry.id)
+		*entry = mediaEntry[T]{id, value}
+		c.entries[id] = elem
+		c.order.MoveToFront(elem)
+		return
+	}
+	c.entries[id] = c.order.PushFront(&mediaEntry[T]{id, value})
+}
+
+func (c *mediaLRU[T]) get(id int64) (T, bool) {
+	if elem := c.entries[id]; elem != nil {
+		c.order.MoveToFront(elem)
+		return elem.Value.(*mediaEntry[T]).value, true
+	}
+	var zero T
+	return zero, false
+}
+
+type registry struct {
+	sync.Mutex
+	tracks         mediaLRU[rememberedTrack]
+	artists        mediaLRU[Artist]
+	albums         mediaLRU[Album]
+	ownedMu        sync.RWMutex
 	ownedPlaylists map[int64]string
-}{tracks: map[int64]rememberedTrack{}, artists: map[int64]Artist{}, albums: map[int64]Album{}, ownedPlaylists: map[int64]string{}}
+}
+
+var mediaRegistry = &registry{
+	tracks:         mediaLRU[rememberedTrack]{limit: rememberedTrackLimit},
+	artists:        mediaLRU[Artist]{limit: rememberedArtistLimit},
+	albums:         mediaLRU[Album]{limit: rememberedAlbumLimit},
+	ownedPlaylists: make(map[int64]string),
+}
 
 // RememberOwnedPlaylist routes the account's private lists through QQ's owner API.
 func RememberOwnedPlaylist(id int64) {
@@ -51,38 +109,44 @@ func RememberOwnedPlaylist(id int64) {
 	if id <= 0 || s.MusicID == "" {
 		return
 	}
-	mediaRegistry.Lock()
+	mediaRegistry.ownedMu.Lock()
 	mediaRegistry.ownedPlaylists[id] = s.MusicID
-	mediaRegistry.Unlock()
+	mediaRegistry.ownedMu.Unlock()
 }
 func isOwnedPlaylist(id int64) bool {
 	s := sessionSnapshot()
 	if s.MusicKey == "" || s.EncryptUin == "" {
 		return false
 	}
-	mediaRegistry.RLock()
-	defer mediaRegistry.RUnlock()
+	mediaRegistry.ownedMu.RLock()
+	defer mediaRegistry.ownedMu.RUnlock()
 	return mediaRegistry.ownedPlaylists[id] == s.MusicID
 }
 
 // RememberTracks restores QQ's MID values alongside the numeric IDs used by the player.
 func RememberTracks(tracks []Track) {
+	for batch := range slices.Chunk(tracks, registrationBatch) {
+		rememberTracks(batch)
+	}
+}
+
+func rememberTracks(tracks []Track) {
 	mediaRegistry.Lock()
 	defer mediaRegistry.Unlock()
 	for _, t := range tracks {
 		if t.ID > 0 && t.MID != "" {
-			mediaRegistry.tracks[t.ID] = rememberedTrack{
+			mediaRegistry.tracks.put(t.ID, rememberedTrack{
 				MID: t.MID, MediaMID: t.MediaMID, Name: t.Name, Artists: t.Artists, Album: t.Album,
 				Duration: t.Duration, Size128: t.Size128, Size320: t.Size320,
 				SizeHiRes: t.SizeHiRes, SizeFLAC: t.SizeFLAC, Volume: t.Volume, NeedsDetails: t.NeedsDetails,
-			}
+			})
 		}
 		if t.Album.ID > 0 && t.Album.MID != "" {
-			mediaRegistry.albums[t.Album.ID] = t.Album
+			mediaRegistry.albums.put(t.Album.ID, t.Album)
 		}
 		for _, a := range t.Artists {
 			if a.ID > 0 && a.MID != "" {
-				mediaRegistry.artists[a.ID] = a
+				mediaRegistry.artists.put(a.ID, a)
 			}
 		}
 	}
@@ -90,26 +154,33 @@ func RememberTracks(tracks []Track) {
 
 // RememberAlbums restores QQ's album and artist MIDs when loading cached album lists.
 func RememberAlbums(albums []AlbumProfile) {
+	for batch := range slices.Chunk(albums, registrationBatch) {
+		rememberAlbums(batch)
+	}
+}
+
+func rememberAlbums(albums []AlbumProfile) {
 	mediaRegistry.Lock()
 	defer mediaRegistry.Unlock()
 	for _, al := range albums {
 		if al.ID > 0 && al.MID != "" {
-			mediaRegistry.albums[al.ID] = al.Album
+			mediaRegistry.albums.put(al.ID, al.Album)
 		}
 		for _, a := range al.Artists {
 			if a.ID > 0 && a.MID != "" {
-				mediaRegistry.artists[a.ID] = a
+				mediaRegistry.artists.put(a.ID, a)
 			}
 		}
 	}
 }
+
 // knownTrack returns the subset of Track fields remembered for playback
 // resolution and sparse search completion; fields such as Fee, Privilege,
 // Alias, and ProgramID are intentionally omitted.
 func knownTrack(id int64) (Track, bool) {
-	mediaRegistry.RLock()
-	defer mediaRegistry.RUnlock()
-	t, ok := mediaRegistry.tracks[id]
+	mediaRegistry.Lock()
+	t, ok := mediaRegistry.tracks.get(id)
+	mediaRegistry.Unlock()
 	if !ok {
 		return Track{}, false
 	}
@@ -120,14 +191,19 @@ func knownTrack(id int64) (Track, bool) {
 	}, true
 }
 func artistMID(id int64) string {
-	mediaRegistry.RLock()
-	defer mediaRegistry.RUnlock()
-	return mediaRegistry.artists[id].MID
+	return knownArtist(id).MID
+}
+func knownArtist(id int64) Artist {
+	mediaRegistry.Lock()
+	defer mediaRegistry.Unlock()
+	a, _ := mediaRegistry.artists.get(id)
+	return a
 }
 func albumMID(id int64) string {
-	mediaRegistry.RLock()
-	defer mediaRegistry.RUnlock()
-	return mediaRegistry.albums[id].MID
+	mediaRegistry.Lock()
+	defer mediaRegistry.Unlock()
+	a, _ := mediaRegistry.albums.get(id)
+	return a.MID
 }
 
 type ProtocolError struct {
@@ -156,6 +232,12 @@ func rpcWithCommContext(ctx context.Context, module, method string, param any, o
 		if err != nil {
 			return err
 		}
+	}
+	return rpcWithSession(ctx, s, module, method, param, out, comm, headers)
+}
+
+func rpcWithSession(ctx context.Context, s Session, module, method string, param any, out any, comm map[string]any, headers map[string]string) error {
+	if comm == nil {
 		comm = map[string]any{"ct": 24, "cv": 0}
 		if s.MusicKey != "" {
 			comm = authenticatedComm(s)
@@ -227,18 +309,22 @@ func readHTTP(req *http.Request) ([]byte, error) {
 var jsonpPattern = regexp.MustCompile(`(?s)^\w+\((.*)\);?\s*$`)
 
 func cgi(path string, q url.Values, out any) error {
+	return cgiContext(context.Background(), path, q, out)
+}
+
+func cgiContext(ctx context.Context, path string, q url.Values, out any) error {
 	if q == nil {
 		q = url.Values{}
 	}
 	q.Set("format", "json")
 	q.Set("outCharset", "utf-8")
-	req, err := http.NewRequest(http.MethodGet, "https://c.y.qq.com"+path+"?"+q.Encode(), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://c.y.qq.com"+path+"?"+q.Encode(), nil)
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Referer", "https://y.qq.com/")
 	req.Header.Set("User-Agent", UserAgent)
-	s, err := activeSession()
+	s, err := activeSessionContext(ctx)
 	if err != nil {
 		return err
 	}
@@ -280,7 +366,12 @@ func cgi(path string, q url.Values, out any) error {
 }
 
 func Fetch(rawURL string) ([]byte, error) {
-	req, err := http.NewRequest(http.MethodGet, rawURL, nil)
+	return FetchContext(context.Background(), rawURL)
+}
+
+// FetchContext requests an asset with the caller's cancellation scope.
+func FetchContext(ctx context.Context, rawURL string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -411,24 +502,39 @@ func text(o object, keys ...string) string {
 }
 func number(o object, keys ...string) int64 {
 	for _, k := range keys {
-		raw := o[k]
-		if !hasRaw(raw) {
-			continue
-		}
-		var n json.Number
-		if json.Unmarshal(raw, &n) == nil {
-			if i, err := strconv.ParseInt(n.String(), 10, 64); err == nil {
-				return i
-			}
-		}
-		var s string
-		if json.Unmarshal(raw, &s) == nil {
-			if i, err := strconv.ParseInt(s, 10, 64); err == nil {
-				return i
-			}
+		if n, ok := parseNumber(o[k]); ok {
+			return n
 		}
 	}
 	return 0
+}
+
+func rawNumber(values ...json.RawMessage) int64 {
+	for _, raw := range values {
+		if n, ok := parseNumber(raw); ok {
+			return n
+		}
+	}
+	return 0
+}
+
+func parseNumber(raw json.RawMessage) (int64, bool) {
+	if !hasRaw(raw) {
+		return 0, false
+	}
+	var n json.Number
+	if json.Unmarshal(raw, &n) == nil {
+		if i, err := strconv.ParseInt(n.String(), 10, 64); err == nil {
+			return i, true
+		}
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		if i, err := strconv.ParseInt(s, 10, 64); err == nil {
+			return i, true
+		}
+	}
+	return 0, false
 }
 func objects(o object, keys ...string) []object {
 	for _, k := range keys {
@@ -450,7 +556,7 @@ func convertArtist(o object) Artist {
 	a := parseArtist(o)
 	if a.ID > 0 && a.MID != "" {
 		mediaRegistry.Lock()
-		mediaRegistry.artists[a.ID] = a
+		mediaRegistry.artists.put(a.ID, a)
 		mediaRegistry.Unlock()
 	}
 	return a
@@ -464,7 +570,7 @@ func convertAlbum(o object) Album {
 	a := parseAlbum(o)
 	if a.ID > 0 && a.MID != "" {
 		mediaRegistry.Lock()
-		mediaRegistry.albums[a.ID] = a
+		mediaRegistry.albums.put(a.ID, a)
 		mediaRegistry.Unlock()
 	}
 	return a

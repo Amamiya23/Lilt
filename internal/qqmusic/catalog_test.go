@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 )
@@ -42,6 +43,74 @@ func withQQServer(t *testing.T, handler http.HandlerFunc) {
 func rpcReply(w http.ResponseWriter, data any) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "req_0": map[string]any{"code": 0, "data": data}})
+}
+
+// Playback resolution and direct detail lookups share a request only when they use the same account.
+func TestSongDetailsCoalesceByAccount(t *testing.T) {
+	previous, session := httpClient, sessionSnapshot()
+	t.Cleanup(func() { httpClient = previous; setSession(session) })
+	const id = 935712
+	mediaRegistry.Lock()
+	forgetTestTrack(id)
+	mediaRegistry.Unlock()
+	synctest.Test(t, func(t *testing.T) {
+		calls := make(chan string, 4)
+		release := make(chan struct{})
+		releaseRequests := sync.OnceFunc(func() { close(release) })
+		defer releaseRequests()
+		httpClient = &http.Client{Transport: authRoundTripper(func(r *http.Request) (*http.Response, error) {
+			cookie, err := r.Cookie("uin")
+			if err != nil {
+				return nil, err
+			}
+			calls <- cookie.Value
+			<-release
+			body := fmt.Sprintf(`{"code":0,"req_0":{"code":0,"data":{"track_info":{"id":%d,"mid":"song-%s"}}}}`, id, cookie.Value)
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+		})}
+		setSession(Session{MusicID: "10001", MusicKey: "first", LoginType: 2})
+		first, cancelFirst := context.WithCancel(t.Context())
+		defer cancelFirst()
+		canceled := make(chan error, 1)
+		go func() {
+			_, err := trackForPlayback(first, id)
+			canceled <- err
+		}()
+		synctest.Wait()
+		if len(calls) != 1 || <-calls != "10001" {
+			t.Fatal("playback did not start the first account's detail request")
+		}
+		got := make(chan string, 2)
+		lookup := func() {
+			tracks, err := SongDetails([]int64{id})
+			if err != nil || len(tracks) != 1 {
+				t.Errorf("SongDetails() = %v, %v", tracks, err)
+				got <- ""
+				return
+			}
+			got <- tracks[0].MID
+		}
+		go lookup()
+		synctest.Wait()
+		if len(calls) != 0 {
+			t.Fatal("same account and song started a duplicate request")
+		}
+		setSession(Session{MusicID: "10002", MusicKey: "second", LoginType: 2})
+		go lookup()
+		synctest.Wait()
+		if len(calls) != 1 || <-calls != "10002" {
+			t.Fatal("another account did not start its own detail request")
+		}
+		cancelFirst()
+		if err := <-canceled; !errors.Is(err, context.Canceled) {
+			t.Fatalf("canceled playback returned %v", err)
+		}
+		releaseRequests()
+		mids := map[string]bool{<-got: true, <-got: true}
+		if !mids["song-10001"] || !mids["song-10002"] {
+			t.Fatalf("details crossed accounts: %v", mids)
+		}
+	})
 }
 
 // Anonymous Lite search retains the IDs needed by later playback.

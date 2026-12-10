@@ -51,6 +51,7 @@ func (a *app) loadUser(id int64) {
 		d = &userData{}
 		a.users[id] = d
 	}
+	a.touchUserCache(id)
 	if a.profile != nil && a.profile.UserID == id {
 		a.loadSubscriptions(d)
 		a.loadMembership(id, d)

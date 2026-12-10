@@ -13,8 +13,8 @@ import (
 )
 
 // Now Playing paints the softened cover through a frosted glass treatment.
-// It caches the result at the window's pixel resolution. Dither and grain
-// are applied before the canvas rounds the colors to eight bits.
+// It caches the result at native physical pixel resolution so triangular dither
+// and 1px grain stay 1:1 with the display before the canvas rounds to 8 bits.
 //
 // The experimental fog makes it alive, as NetEase's mobile
 // player's is: fog of the cover's color, billowing as it rises slowly
@@ -254,8 +254,8 @@ const backdropFrame = time.Second / 30
 // backdropFade is how long another song's backdrop takes to fade in.
 const backdropFade = 700 * time.Millisecond
 
-// Keep at most four outgoing full-window canvases during rapid skips.
-const maxBackdropTrails = 4
+// Two outgoing canvases preserve an interrupted fade while bounding rapid skips.
+const maxBackdropTrails = 2
 
 type backdropTrail struct {
 	canvas *ui.Canvas
@@ -286,6 +286,13 @@ type backdropCache struct {
 
 func (bd *backdropCache) clearFade() {
 	bd.before, bd.trails = nil, nil
+}
+
+// release drops cached backdrop canvases when Now Playing is no longer shown.
+func (bd *backdropCache) release() {
+	bd.canvas = nil
+	bd.art = nil
+	bd.clearFade()
 }
 
 func (bd *backdropCache) pruneFade(now time.Time) {
@@ -353,6 +360,19 @@ func paintBackdropLayers(p *ui.Painter, layers []backdropLayer, src, dst ui.Rect
 	}
 }
 
+func backdropCanvasSize(r ui.Rect, scale float32, mode string, gpu bool) (int, int) {
+	if mode == backdropFog {
+		div := float32(8)
+		if gpu {
+			div = 2
+		}
+		return int(r.W/div) + 1, int(r.H/div) + 1
+	}
+	w := int(math.Ceil(float64(r.W * scale)))
+	h := int(math.Ceil(float64(r.H * scale)))
+	return max(1, w), max(1, h)
+}
+
 // backdrop paints the selected backdrop behind Now Playing.
 func (a *app) backdrop(art *artwork, tint mygostyle.Color) {
 	c := ui.Current()
@@ -373,16 +393,7 @@ func (a *app) backdrop(art *artwork, tint mygostyle.Color) {
 		prefs := settings.Peek()
 		style, still := prefs.style, prefs.still
 		gpu := p.Accelerated()
-		scale := p.Scale()
-		cw := max(1, int(math.Ceil(float64(r.W*scale))))
-		ch := max(1, int(math.Ceil(float64(r.H*scale))))
-		if style == backdropFog {
-			div := float32(8)
-			if gpu {
-				div = 2
-			}
-			cw, ch = int(r.W/div)+1, int(r.H/div)+1
-		}
+		cw, ch := backdropCanvasSize(r, p.Scale(), style, gpu)
 		bd := &a.backdropCache
 		if bd.style != style {
 			*bd = backdropCache{style: style}

@@ -44,6 +44,7 @@ func (a *app) loadPodcast(id int64) {
 		d = &podcastData{}
 		a.podcasts[id] = d
 	}
+	a.touchPodcastCache(id)
 	if !d.page.loaded {
 		a.loadPrograms(id)
 	}

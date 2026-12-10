@@ -180,7 +180,9 @@ type Cache struct {
 	pruneAgain   bool
 	pruneKeep    string
 	pruneDone    chan struct{}
-	pruneMu      sync.Mutex
+	scanMu       sync.Mutex          // serializes scans without blocking song finalization
+	pruneMu      sync.Mutex          // serializes each deletion with close, rename and reopen
+	published    map[string]struct{} // songs published during the current scan
 }
 
 // NewCache returns a cache in dir of limit bytes.
@@ -596,9 +598,13 @@ func (c *Cache) download(ctx context.Context, id int64, st *qqmusic.Stream) *dow
 		part, _ = temporaryDownloadFile()
 		return startDownload(ctx, st.URL, st.Size, part, nil, nil)
 	}
-	return startDownloadWith(ctx, st.URL, st.Size, part, nil, func(path string, n int64) (*os.File, string, bool, error) {
-		return c.keepOpen(id, st, path, n)
-	}, c.prune)
+	return startDownloadWith(ctx, st.URL, st.Size, part, nil, func(file *os.File, n int64) (*os.File, string, bool, error) {
+		f, path, kept, err := c.keepOpen(id, st, file, n)
+		if kept {
+			c.queuePrune(path, n, true)
+		}
+		return f, path, kept, err
+	}, nil)
 }
 
 // part makes a file for a song of the stream st to come into, or returns
@@ -632,11 +638,15 @@ func (c *Cache) keep(id int64, st *qqmusic.Stream, part string, n int64) (string
 	return c.keepLocked(id, st, part, n)
 }
 
-// keepOpen renames and reopens the kept file under pruneMu so concurrent prune
-// or Clear calls cannot delete it before the active download reopens it.
-func (c *Cache) keepOpen(id int64, st *qqmusic.Stream, part string, n int64) (*os.File, string, bool, error) {
+// keepOpen closes, renames and reopens the file under pruneMu so a concurrent
+// prune or Clear cannot delete it before the download reopens it.
+func (c *Cache) keepOpen(id int64, st *qqmusic.Stream, file *os.File, n int64) (*os.File, string, bool, error) {
 	c.pruneMu.Lock()
 	defer c.pruneMu.Unlock()
+	part := file.Name()
+	if err := file.Close(); err != nil {
+		return nil, part, false, err
+	}
 	path, ok := c.keepLocked(id, st, part, n)
 	f, err := os.Open(path)
 	return f, path, ok, err
@@ -663,6 +673,9 @@ func (c *Cache) keepLocked(id int64, st *qqmusic.Stream, part string, n int64) (
 	path := filepath.Join(c.dir, key+"."+kept.Type)
 	if os.Rename(part, path) != nil {
 		return part, false
+	}
+	if c.published != nil {
+		c.published[path] = struct{}{}
 	}
 	writeAtomicFile(filepath.Join(c.dir, key+".json"), meta)
 	return path, true
@@ -716,10 +729,10 @@ func (c *Cache) Clear() {
 	if done != nil {
 		<-done
 	}
-	c.pruneMu.Lock()
-	defer c.pruneMu.Unlock()
+	c.beginScan()
+	defer c.endScan()
 	for _, f := range c.items() {
-		c.remove(f)
+		c.removeScanned(f, false)
 	}
 }
 
@@ -753,9 +766,7 @@ func (c *Cache) scanSongs(dropOldParts bool) []cachedItem {
 	for _, e := range entries {
 		ext := filepath.Ext(e.Name())
 		if dropOldParts && ext == ".part" {
-			if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > time.Hour {
-				os.Remove(filepath.Join(c.dir, e.Name()))
-			}
+			c.dropOldPart(e, c.dir)
 			continue
 		}
 		if ext != ".mp3" && ext != ".flac" {
@@ -776,22 +787,20 @@ func (c *Cache) items() []cachedItem {
 
 func (c *Cache) scanItems(dropOldParts bool) []cachedItem {
 	out := c.scanSongs(dropOldParts)
-	out = appendDirItems(out, filepath.Join(c.dir, coversSubdir), coverExt, dropOldParts)
-	out = appendDirItems(out, filepath.Join(c.dir, lyricsSubdir), lyricExt, dropOldParts)
-	out = appendDirItems(out, filepath.Join(c.dir, playlistsSubdir), playlistExt, dropOldParts)
-	out = appendDirItems(out, filepath.Join(c.dir, purchasedSubdir), purchasedExt, dropOldParts)
-	out = appendDirItems(out, filepath.Join(c.dir, homeSubdir), homeExt, dropOldParts)
+	out = c.appendDirItems(out, filepath.Join(c.dir, coversSubdir), coverExt, dropOldParts)
+	out = c.appendDirItems(out, filepath.Join(c.dir, lyricsSubdir), lyricExt, dropOldParts)
+	out = c.appendDirItems(out, filepath.Join(c.dir, playlistsSubdir), playlistExt, dropOldParts)
+	out = c.appendDirItems(out, filepath.Join(c.dir, purchasedSubdir), purchasedExt, dropOldParts)
+	out = c.appendDirItems(out, filepath.Join(c.dir, homeSubdir), homeExt, dropOldParts)
 	return out
 }
 
-func appendDirItems(out []cachedItem, dir, wantExt string, dropOldParts bool) []cachedItem {
+func (c *Cache) appendDirItems(out []cachedItem, dir, wantExt string, dropOldParts bool) []cachedItem {
 	entries, _ := os.ReadDir(dir)
 	for _, e := range entries {
 		ext := filepath.Ext(e.Name())
 		if dropOldParts && ext == ".part" {
-			if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > time.Hour {
-				os.Remove(filepath.Join(dir, e.Name()))
-			}
+			c.dropOldPart(e, dir)
 			continue
 		}
 		if ext != wantExt {
@@ -804,6 +813,42 @@ func appendDirItems(out []cachedItem, dir, wantExt string, dropOldParts bool) []
 		out = append(out, cachedItem{filepath.Join(dir, e.Name()), info.Size(), info.ModTime(), false})
 	}
 	return out
+}
+
+func (c *Cache) dropOldPart(e os.DirEntry, dir string) {
+	if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > time.Hour {
+		c.pruneMu.Lock()
+		os.Remove(filepath.Join(dir, e.Name()))
+		c.pruneMu.Unlock()
+	}
+}
+
+func (c *Cache) beginScan() {
+	c.scanMu.Lock()
+	c.pruneMu.Lock()
+	c.published = make(map[string]struct{})
+	c.pruneMu.Unlock()
+}
+
+func (c *Cache) endScan() {
+	c.pruneMu.Lock()
+	c.published = nil
+	c.pruneMu.Unlock()
+	c.scanMu.Unlock()
+}
+
+func (c *Cache) removeScanned(item cachedItem, checkUsage bool) bool {
+	c.pruneMu.Lock()
+	defer c.pruneMu.Unlock()
+	if _, replaced := c.published[item.path]; replaced {
+		return false
+	}
+	if checkUsage {
+		if info, err := os.Stat(item.path); err == nil && (!item.used.Equal(info.ModTime()) || item.size != info.Size()) {
+			return false
+		}
+	}
+	return c.remove(item)
 }
 
 func (c *Cache) remove(item cachedItem) bool {
@@ -861,6 +906,10 @@ func readFileWithModTime(path string) ([]byte, time.Time, error) {
 // schedulePrune coalesces small-asset writes into one background prune once
 // enough bytes have been written or enough time has passed.
 func (c *Cache) schedulePrune(keep string, added int64) {
+	c.queuePrune(keep, added, false)
+}
+
+func (c *Cache) queuePrune(keep string, added int64, force bool) {
 	if c == nil {
 		return
 	}
@@ -874,7 +923,7 @@ func (c *Cache) schedulePrune(keep string, added int64) {
 	if c.limit > 0 {
 		batch = min(max(c.limit/8, min(minPruneBatch, max(c.limit/4, 1))), maxPruneBatch)
 	}
-	due := c.pendingBytes >= batch || c.lastPrune.IsZero() || now.Sub(c.lastPrune) >= pruneInterval
+	due := force || c.pendingBytes >= batch || c.lastPrune.IsZero() || now.Sub(c.lastPrune) >= pruneInterval
 	if !due {
 		c.mu.Unlock()
 		return
@@ -917,8 +966,8 @@ func (c *Cache) prune(keep string) {
 	if c == nil {
 		return
 	}
-	c.pruneMu.Lock()
-	defer c.pruneMu.Unlock()
+	c.beginScan()
+	defer c.endScan()
 	c.mu.Lock()
 	limit := c.limit
 	now := time.Now()
@@ -940,7 +989,7 @@ func (c *Cache) prune(keep string) {
 		if total <= limit {
 			return
 		}
-		if f.path != keep && c.remove(f) {
+		if f.path != keep && c.removeScanned(f, true) {
 			total -= f.size
 		}
 	}

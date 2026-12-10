@@ -13,6 +13,7 @@ import (
 	"os"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/egoist/mygo/audio"
 	gomp3 "github.com/hajimehoshi/go-mp3"
@@ -28,22 +29,22 @@ import (
 // app's memory, as much again as the song. Songs the cache would not keep
 // use temporary files; memory is the fallback when a file cannot be used.
 type download struct {
-	mu     sync.Mutex
-	cond   sync.Cond
-	file   *os.File // where the song is, or nil: then data
-	data   []byte
+	mu         sync.Mutex
+	cond       sync.Cond
+	file       *os.File // where the song is, or nil: then data
+	data       []byte
 	n          int64 // the bytes in so far
 	size       int64 // expected, or 0 if unknown
 	done       bool
 	err        error
 	atomicN    atomic.Int64
 	atomicDone atomic.Int32 // 0: running, 1: done without error, 2: done with error
-	cancel context.CancelFunc
+	cancel     context.CancelFunc
 	// part is the file's path until the cache keeps it, which keep does
 	// once the song has all come in: the path it is at then.
 	part      string
 	keep      func(part string, n int64) (string, bool)
-	keepOpen  func(part string, n int64) (*os.File, string, bool, error)
+	keepOpen  func(part *os.File, n int64) (*os.File, string, bool, error)
 	afterKeep func(string)
 	// users counts what reads or writes the song: the stream decoding it,
 	// until it closes, and the goroutine fetching it. The last to go
@@ -53,7 +54,22 @@ type download struct {
 	released chan struct{}
 }
 
-var streamHTTP = &http.Client{Transport: network.DefaultTransport()}
+const (
+	streamHeaderTimeout = 15 * time.Second
+	streamReadTimeout   = 25 * time.Second
+	maxMemoryDownload   = 64 << 20
+)
+
+var streamHTTP = func() *http.Client {
+	transport := network.DefaultTransport().Clone()
+	transport.ResponseHeaderTimeout = streamHeaderTimeout
+	return &http.Client{Transport: transport}
+}()
+
+var (
+	errStreamStalled       = errors.New("player: audio download stalled")
+	errDownloadMemoryLimit = errors.New("player: audio exceeds the in-memory download limit")
+)
 
 // startDownload fetches url, of size bytes if known, into part, a file
 // that keep keeps once it has all come in: or into memory, without one.
@@ -61,7 +77,7 @@ func startDownload(ctx context.Context, url string, size int64, part *os.File, k
 	return startDownloadWith(ctx, url, size, part, keep, nil, afterKeep)
 }
 
-func startDownloadWith(ctx context.Context, url string, size int64, part *os.File, keep func(string, int64) (string, bool), keepOpen func(string, int64) (*os.File, string, bool, error), afterKeep func(string)) *download {
+func startDownloadWith(ctx context.Context, url string, size int64, part *os.File, keep func(string, int64) (string, bool), keepOpen func(*os.File, int64) (*os.File, string, bool, error), afterKeep func(string)) *download {
 	ctx, cancel := context.WithCancel(ctx)
 	d := &download{size: size, cancel: cancel, users: 2, released: make(chan struct{})}
 	d.cond.L = &d.mu
@@ -114,6 +130,8 @@ func (d *download) markDoneLocked(err error) {
 
 func (d *download) run(ctx context.Context, url string) {
 	defer d.release()
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
 	finish := func(err error) {
 		d.mu.Lock()
 		d.markDoneLocked(err)
@@ -136,11 +154,32 @@ func (d *download) run(ctx context.Context, url string) {
 		finish(errors.New(res.Status))
 		return
 	}
+	if d.file == nil && res.ContentLength > maxMemoryDownload {
+		finish(errDownloadMemoryLimit)
+		return
+	}
 	buf := make([]byte, 64<<10)
+	// Only time the body while waiting for bytes, so a healthy download has
+	// no overall deadline and a slow disk cannot trip the read timer.
+	timer := time.AfterFunc(streamReadTimeout, func() { cancel(errStreamStalled) })
+	defer timer.Stop()
 	for {
 		n, err := res.Body.Read(buf)
+		if n == 0 && err == nil {
+			continue
+		}
+		if !timer.Stop() {
+			cancel(errStreamStalled)
+		}
+		if cause := context.Cause(ctx); cause != nil {
+			finish(cause)
+			return
+		}
 		if n > 0 {
-			d.write(buf[:n])
+			if writeErr := d.write(buf[:n]); writeErr != nil {
+				finish(writeErr)
+				return
+			}
 		}
 		if err == io.EOF {
 			// Whole if as long as promised: the cache's.
@@ -159,40 +198,60 @@ func (d *download) run(ctx context.Context, url string) {
 			finish(err)
 			return
 		}
+		timer.Reset(streamReadTimeout)
 	}
 }
 
 // write adds b to what is in. Only run writes, so it reads the file and
 // what is in without the lock, which guards them from readers.
-func (d *download) write(b []byte) {
+func (d *download) write(b []byte) error {
+	end := d.n + int64(len(b))
 	if d.file != nil {
 		if _, err := d.file.Write(b); err != nil {
-			d.toMemory()
+			if end > maxMemoryDownload {
+				return errors.Join(errDownloadMemoryLimit, err)
+			}
+			if err := d.toMemory(); err != nil {
+				return err
+			}
 		}
 	}
 	d.mu.Lock()
+	defer d.mu.Unlock()
 	if d.file == nil {
+		if end > maxMemoryDownload {
+			return errDownloadMemoryLimit
+		}
+		if end > int64(cap(d.data)) {
+			capacity := min(maxMemoryDownload, max(int(end), 2*cap(d.data)))
+			data := make([]byte, len(d.data), capacity)
+			copy(data, d.data)
+			d.data = data
+		}
 		d.data = append(d.data, b...)
 	}
-	d.n += int64(len(b))
+	d.n = end
 	d.atomicN.Store(d.n)
 	d.cond.Broadcast()
-	d.mu.Unlock()
+	return nil
 }
 
 // toMemory moves the song into memory from a file that takes no more, as
 // on a full disk: it plays on, but is not kept.
-func (d *download) toMemory() {
+func (d *download) toMemory() error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.data = make([]byte, d.n, max(prealloc(d.size), d.n))
-	got, _ := d.file.ReadAt(d.data, 0)
-	d.data = d.data[:got]
-	d.n = int64(got)
-	d.atomicN.Store(d.n)
+	data := make([]byte, d.n, max(prealloc(d.size), d.n))
+	if d.n > 0 {
+		if _, err := d.file.ReadAt(data, 0); err != nil {
+			return err
+		}
+	}
 	d.file.Close()
 	os.Remove(d.part)
+	d.data = data
 	d.file, d.part = nil, ""
+	return nil
 }
 
 // hand gives the song, all in, to the cache, and reads it from where it
@@ -201,7 +260,6 @@ func (d *download) toMemory() {
 func (d *download) hand() (string, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.file.Close()
 	var (
 		f    *os.File
 		path string
@@ -209,8 +267,9 @@ func (d *download) hand() (string, error) {
 		err  error
 	)
 	if d.keepOpen != nil {
-		f, path, ok, err = d.keepOpen(d.part, d.n)
+		f, path, ok, err = d.keepOpen(d.file, d.n)
 	} else {
+		d.file.Close()
 		path, ok = d.keep(d.part, d.n)
 		f, err = os.Open(path)
 	}
@@ -685,7 +744,7 @@ func findFrameCtx(ctx context.Context, dl *download, off int64) int64 {
 		}
 		size := frameSize(w.at(off, 4))
 		if size > 0 {
-			if !w.ensure(off + int64(size) + 4) && ctx != nil && ctx.Err() != nil {
+			if !w.ensure(off+int64(size)+4) && ctx != nil && ctx.Err() != nil {
 				return off
 			}
 			next := w.at(off+int64(size), 4)

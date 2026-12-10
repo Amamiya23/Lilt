@@ -188,13 +188,25 @@ func pillButton(icon *ui.SVG, label string, bg, fg style.Color) ui.Element {
 	return b
 }
 
+// coverBitmap subscribes a mounted cover view to its sized URL only so
+// completing one cover does not fan out across every other mounted cover.
+func (a *app) coverBitmap(url string, px int) *ui.Memo[*ui.Bitmap] {
+	sized := qqmusic.Sized(url, px)
+	if sized == "" {
+		return ui.NewMemo(func() *ui.Bitmap { return nil })
+	}
+	rev, release := a.art.watchURL(sized)
+	ui.OnCleanup(release)
+	return ui.NewMemo(func() *ui.Bitmap {
+		rev.Get()
+		return bitmap(a.art.get(sized, artCover))
+	})
+}
+
 // cover shows an artwork, or a placeholder of the same size while it loads.
 func (a *app) cover(url string, px int, size, radius float32) ui.Element {
 	p := a.pal
-	bmp := ui.NewMemo(func() *ui.Bitmap {
-		a.artRevision()
-		return bitmap(a.art.get(qqmusic.Sized(url, px), artCover))
-	})
+	bmp := a.coverBitmap(url, px)
 	in := ui.AnimateTo(func() float32 {
 		if bmp.Get() == nil {
 			return 0

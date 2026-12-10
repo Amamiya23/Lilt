@@ -301,7 +301,21 @@ func (a *app) wallGrid(y, w, h, top, foot, frost float32, queue []qqmusic.Track)
 			}))
 		// Widen the retained range by the sway so a tile can move into
 		// view without needing to mount midway through that animation.
-		type visibleRows struct{ first, last int }
+		type visibleRange struct{ first, last int }
+		rows := ui.NewMemo(func() visibleRange {
+			y := position().Y
+			return visibleRange{
+				max(0, int(math.Floor(float64((-y+frost*0.1)/wallPitch)))),
+				min(l.rows-1, int(math.Floor(float64((h-y)/wallPitch)))),
+			}
+		})
+		columns := ui.NewMemo(func() visibleRange {
+			x := position().X
+			return visibleRange{
+				max(0, int(math.Floor(float64((-x-wallSway)/wallPitch)))),
+				min(l.cols-1, int(math.Floor(float64((w-x+wallSway)/wallPitch)))),
+			}
+		})
 		now := ui.NewSignal(c.Now())
 		var stop func()
 		var swayTick func()
@@ -327,11 +341,7 @@ func (a *app) wallGrid(y, w, h, top, foot, frost float32, queue []qqmusic.Track)
 		})
 		plane.Children(func() {
 			rowNumbers := func() []int {
-				pos := position()
-				v := visibleRows{
-					max(0, int(math.Floor(float64((-pos.Y+frost*0.1)/wallPitch)))),
-					min(l.rows-1, int(math.Floor(float64((h-pos.Y)/wallPitch)))),
-				}
+				v := rows.Get()
 				rows := make([]int, 0, max(0, v.last-v.first+1))
 				for i := v.first; i <= v.last; i++ {
 					rows = append(rows, i)
@@ -352,11 +362,10 @@ func (a *app) wallGrid(y, w, h, top, foot, frost float32, queue []qqmusic.Track)
 				ui.OnCleanup(func() { delete(rowOffsets, r) })
 				row.Children(func() {
 					ui.For(func() []int {
-						pos := position()
-						c0 := max(0, int(math.Floor(float64((-pos.X-wallSway)/wallPitch))))
-						c1 := min(l.cols-1, int(math.Floor(float64((w-pos.X+wallSway)/wallPitch))))
+						v := columns.Get()
+						c0, c1 := v.first, min(v.last, len(queue)-1-r*l.cols)
 						cols := make([]int, 0, max(0, c1-c0+1))
-						for col := c0; col <= c1 && r*l.cols+col < len(queue); col++ {
+						for col := c0; col <= c1; col++ {
 							cols = append(cols, col)
 						}
 						return cols

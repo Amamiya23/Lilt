@@ -13,6 +13,24 @@ import (
 	"lilt/internal/qqmusic"
 )
 
+// The stage sleeps through a settled line, then wakes at the next line or stays idle at the end.
+func TestStageSleepsAfterWordsSettle(t *testing.T) {
+	lines := []lyrics.Line{
+		{At: time.Second, End: 20 * time.Second, Words: []lyrics.Word{{Start: time.Second, End: 2 * time.Second}}},
+		{At: 22 * time.Second, End: 23 * time.Second, Words: []lyrics.Word{{Start: 22 * time.Second, End: 23 * time.Second}}},
+	}
+	lead := 80 * time.Millisecond
+	if got := stageDelay(lines, 0, 10*time.Second, lead); got != 12*time.Second {
+		t.Errorf("settled line wakes in %v, want 12s until the next sentence", got)
+	}
+	if got := stageDelay(lines, 1, 27*time.Second+950*time.Millisecond, lead); got != 50*time.Millisecond {
+		t.Errorf("last drift wake is in %v, want 50ms until it settles", got)
+	}
+	if got := stageDelay(lines, 1, 28*time.Second, lead); got != 0 {
+		t.Errorf("settled stage still wakes in %v", got)
+	}
+}
+
 // Choosing a style from the stage's menu sets its lyrics in it, and
 // choosing 流光 goes back to the classic.
 func TestStageStyleMenu(t *testing.T) {

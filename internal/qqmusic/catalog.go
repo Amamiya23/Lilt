@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -114,65 +115,74 @@ func PlaylistDetail(id int64) (*Playlist, error) {
 // Private owned playlists can return a successful empty shell from the public CGI.
 func ownedPlaylist(id int64) (*Playlist, error) {
 	s := sessionSnapshot()
-	fetchPage := func(ctx context.Context, begin int) (object, []Track, int, error) {
+	p := &Playlist{ID: id}
+	fetchPage := func(ctx context.Context, begin int) (playlistPage[Track], error) {
 		var data object
 		if err := rpcWithCommContext(ctx, "music.srfDissInfo.DissInfo", "CgiGetDiss", map[string]any{"disstid": id, "dirid": 0, "tag": true, "song_begin": begin, "song_num": playlistPageSize, "userinfo": true, "orderlist": true, "enc_host_uin": s.EncryptUin}, &data, nil, nil); err != nil {
-			return nil, nil, 0, err
+			return playlistPage[Track]{}, err
 		}
 		entries, err := playlistSongEntries(data, "music.srfDissInfo.DissInfo", "CgiGetDiss")
 		if err != nil {
-			return nil, nil, 0, err
+			return playlistPage[Track]{}, err
 		}
-		return data, convertTracks(entries), len(entries), nil
+		if begin == 0 {
+			setPlaylistInfo(p, obj(data["dirinfo"]))
+		}
+		return playlistPage[Track]{items: convertTracks(entries), rawCount: len(entries), total: number(data, "total_song_num"), more: playlistHasMore(data), hasMore: data["hasmore"] != nil}, nil
 	}
-	first, firstTracks, firstCount, err := fetchPage(context.Background(), 0)
+	first, err := fetchPage(context.Background(), 0)
 	if err != nil {
 		return nil, err
 	}
-	total := int(number(first, "total_song_num"))
-	capHint := len(firstTracks)
+	total := int(first.total)
+	capHint := len(first.items)
 	if total > capHint && total <= 10000 {
 		capHint = total
 	}
-	tracks := append(make([]Track, 0, capHint), firstTracks...)
-	endsPlaylist := func(data object, rawCount int) bool {
+	tracks := append(make([]Track, 0, capHint), first.items...)
+	endsPlaylist := func(page playlistPage[Track]) bool {
 		// A full page can still have successors when the server omits hasmore.
-		return rawCount == 0 || !playlistHasMore(data) && (rawCount < playlistPageSize || data["hasmore"] != nil)
+		return page.rawCount == 0 || !page.more && (page.rawCount < playlistPageSize || page.hasMore)
 	}
-	offset := firstCount
-	done := endsPlaylist(first, firstCount) || total > 0 && offset >= total
+	offset := first.rawCount
+	done := endsPlaylist(first) || total > 0 && offset >= total
 	nextPage := 1
-	if !done && firstCount == playlistPageSize && total > playlistPageSize {
+	if !done && first.rawCount == playlistPageSize && total > playlistPageSize {
 		pages := min((total-1)/playlistPageSize, 99)
-		for _, res := range prefetchPlaylistPages(pages, fetchPage, playlistHasMore) {
+		for _, res := range prefetchPlaylistPages(pages, fetchPage) {
 			if res.err != nil {
 				return nil, res.err
 			}
 			nextPage++
-			tracks = append(tracks, res.tracks...)
+			tracks = append(tracks, res.items...)
 			offset += res.rawCount
-			done = endsPlaylist(res.data, res.rawCount) || total > 0 && offset >= total
+			done = endsPlaylist(res.playlistPage) || total > 0 && offset >= total
 			if done || res.rawCount < playlistPageSize {
 				break
 			}
 		}
 	}
 	for page := nextPage; !done && page < 100; page++ {
-		data, next, rawCount, err := fetchPage(context.Background(), offset)
+		next, err := fetchPage(context.Background(), offset)
 		if err != nil {
 			return nil, err
 		}
-		tracks = append(tracks, next...)
-		offset += rawCount
-		done = endsPlaylist(data, rawCount) || total > 0 && offset >= total
+		tracks = append(tracks, next.items...)
+		offset += next.rawCount
+		done = endsPlaylist(next) || total > 0 && offset >= total
 	}
-	info := obj(first["dirinfo"])
-	p := &Playlist{ID: id, Name: text(info, "title"), CoverURL: text(info, "picurl"), Description: text(info, "desc"), TrackCount: total, Tracks: tracks}
-	p.Creator.Nickname = text(info, "host_nick")
+	p.TrackCount, p.Tracks = total, tracks
 	if p.TrackCount == 0 {
 		p.TrackCount = len(tracks)
 	}
 	return p, nil
+}
+
+func setPlaylistInfo(p *Playlist, info object) {
+	p.Name = text(info, "title")
+	p.CoverURL = text(info, "picurl")
+	p.Description = text(info, "desc")
+	p.Creator.Nickname = text(info, "host_nick")
 }
 
 func playlistHasMore(data object) bool {
@@ -203,7 +213,7 @@ func playlistSongEntries(data object, module, method string) ([]object, error) {
 }
 
 func authenticatedPlaylist(id int64) (*Playlist, error) {
-	var first object
+	p := &Playlist{ID: id}
 	var tracks []Track
 	var total int
 	for page := 0; page < 10; page++ {
@@ -216,7 +226,7 @@ func authenticatedPlaylist(id int64) (*Playlist, error) {
 			return nil, err
 		}
 		if page == 0 {
-			first = data
+			setPlaylistInfo(p, obj(data["dirinfo"]))
 			total = int(number(data, "total_song_num"))
 		}
 		next := convertTracks(entries)
@@ -231,9 +241,7 @@ func authenticatedPlaylist(id int64) (*Playlist, error) {
 			break
 		}
 	}
-	info := obj(first["dirinfo"])
-	p := &Playlist{ID: id, Name: text(info, "title"), CoverURL: text(info, "picurl"), Description: text(info, "desc"), TrackCount: total, Tracks: tracks}
-	p.Creator.Nickname = text(info, "host_nick")
+	p.TrackCount, p.Tracks = total, tracks
 	if p.TrackCount == 0 {
 		p.TrackCount = len(tracks)
 	}
@@ -247,21 +255,46 @@ func SongDetails(ids []int64) ([]Track, error) {
 func songDetails(ctx context.Context, ids []int64) ([]Track, error) {
 	out := make([]Track, 0, len(ids))
 	for _, id := range ids {
-		var data object
-		t, _ := knownTrack(id)
-		if err := rpcWithCommContext(ctx, "music.pf_song_detail_svr", "get_song_detail_yqq", map[string]any{"song_type": 0, "song_mid": t.MID, "song_id": strconv.FormatInt(id, 10)}, &data, nil, nil); err != nil {
+		track, err := songDetail(ctx, id)
+		if err != nil {
 			return out, err
-		}
-		track := convertTrack(obj(data["track_info"]))
-		if track.ID <= 0 || track.MID == "" {
-			return out, fmt.Errorf("qqmusic: song %d not found", id)
-		}
-		if track.Volume != nil {
-			songLoudnessCache.put(map[string]Loudness{track.MID: *track.Volume}, time.Now())
 		}
 		out = append(out, track)
 	}
 	return out, nil
+}
+
+var songDetailRequests requestGroup[Track]
+
+func songDetail(ctx context.Context, id int64) (Track, error) {
+	session, err := activeSessionContext(ctx)
+	if err != nil {
+		return Track{}, err
+	}
+	numericID := strconv.FormatInt(id, 10)
+	key := strconv.Itoa(session.LoginType) + ":" + session.MusicID + ":" + numericID
+	track, err := songDetailRequests.do(ctx, key, func(ctx context.Context) (Track, error) {
+		var data object
+		t, _ := knownTrack(id)
+		param := map[string]any{"song_type": 0, "song_mid": t.MID, "song_id": numericID}
+		if err := rpcWithSession(ctx, session, "music.pf_song_detail_svr", "get_song_detail_yqq", param, &data, nil, nil); err != nil {
+			return Track{}, err
+		}
+		track := convertTrack(obj(data["track_info"]))
+		if track.ID <= 0 || track.MID == "" {
+			return Track{}, fmt.Errorf("qqmusic: song %d not found", id)
+		}
+		if track.Volume != nil {
+			songLoudnessCache.put(map[string]Loudness{track.MID: *track.Volume}, time.Now())
+		}
+		return track, nil
+	})
+	track.Artists = slices.Clone(track.Artists)
+	if track.Volume != nil {
+		volume := *track.Volume
+		track.Volume = &volume
+	}
+	return track, err
 }
 
 func artistSongs(id int64, sort, limit int) (object, []Track, error) {
@@ -281,9 +314,7 @@ func ArtistDetail(id int64) (*ArtistProfile, error) {
 	info := obj(data["singer_info"])
 	a := convertArtist(info)
 	if a.ID == 0 {
-		mediaRegistry.RLock()
-		a = mediaRegistry.artists[id]
-		mediaRegistry.RUnlock()
+		a = knownArtist(id)
 	}
 	p := &ArtistProfile{Artist: a, Avatar: artistCover(a.MID), PicURL: artistCover(a.MID), BriefDesc: text(info, "desc", "description"), MusicSize: int(number(data, "total_song")), AlbumSize: int(number(data, "total_album")), Songs: songs}
 	return p, nil

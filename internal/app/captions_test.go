@@ -3,11 +3,13 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -18,6 +20,100 @@ import (
 )
 
 const sec = time.Second
+
+type captionModelProbe struct {
+	transcriber
+	closed chan struct{}
+}
+
+func (p *captionModelProbe) Close() { close(p.closed) }
+
+func installCaptionModelProbe(a *app) *captionModelProbe {
+	probe := &captionModelProbe{closed: make(chan struct{})}
+	recognizer.Lock()
+	defer recognizer.Unlock()
+	a.captions.owner = nextRecognizerOwner.Add(1)
+	recognizer.owner, recognizer.t = a.captions.owner, probe
+	return probe
+}
+
+// A failed transcription releases the loaded recognizer even if the player never changes again.
+func TestCaptionFailureReleasesModel(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a := newTestApp()
+		a.captions.program, a.captions.tr = 42, &transcript{}
+		model := installCaptionModelProbe(a)
+		ctx, cancel := context.WithCancel(context.Background())
+		work := &captionWork{program: 42, cancel: cancel}
+		a.captions.work = work
+		a.captionDone(work, errors.New("transcription failed"), false)
+		synctest.Wait()
+		select {
+		case <-model.closed:
+		default:
+			t.Fatal("failed transcription retained the native model")
+		}
+		if a.captions.failed != 42 || a.captions.work != nil || ctx.Err() == nil {
+			t.Fatal("failure did not finish the active caption work")
+		}
+	})
+}
+
+// A pause cancels transcription immediately and releases the retained model after the idle window.
+func TestCaptionPauseReleasesIdleModel(t *testing.T) {
+	for _, resume := range []bool{false, true} {
+		name := "idle"
+		if resume {
+			name = "resume"
+		}
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				a := captionsTestApp(t, true)
+				a.settings.Captions = true
+				a.captions.program, a.captions.tr = 42, &transcript{}
+				model := installCaptionModelProbe(a)
+				ctx, cancel := context.WithCancel(context.Background())
+				a.captions.work = &captionWork{program: 42, cancel: cancel}
+				posted := make(chan func(), 1)
+				a.postFn = func(fn func()) { posted <- fn }
+				a.syncCaptions()
+				if ctx.Err() == nil || a.captions.work != nil {
+					t.Fatal("paused playback left a transcription running")
+				}
+				time.Sleep(captionModelIdle / 2)
+				select {
+				case <-model.closed:
+					t.Fatal("a brief pause dropped the model")
+				default:
+				}
+				if resume {
+					a.pl.Hold(0)
+					a.syncCaptions()
+					time.Sleep(captionModelIdle)
+					if a.captions.owner == 0 || len(posted) != 0 {
+						t.Fatal("resuming didn't cancel the idle release")
+					}
+					a.stopCaptions()
+				} else {
+					time.Sleep(captionModelIdle / 2)
+					synctest.Wait()
+					select {
+					case apply := <-posted:
+						apply()
+					default:
+						t.Fatal("long pause did not schedule native model release")
+					}
+				}
+				synctest.Wait()
+				select {
+				case <-model.closed:
+				default:
+					t.Error("the detached model was not closed")
+				}
+			})
+		})
+	}
+}
 
 // Transcribing starts where the listener is, or past what is written down
 // there already, and stops where what was written down before begins.

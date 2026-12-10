@@ -10,6 +10,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"lilt/internal/lyrics"
+	"lilt/internal/player"
+	"lilt/internal/qqmusic"
 )
 
 const desktopLyricsToolbarHeight float32 = 44
@@ -255,6 +257,17 @@ func (rev *externalLyricsRevision) refresh() {
 // Follow lyric boundaries and word advances without requesting idle frames.
 // Replacing the playback snapshot cancels the old clock wakeup.
 func watchExternalLyrics(c *ui.Context, observe func(), render func() time.Duration) {
+	watchExternalLyricsFunc(c, func() struct{} {
+		observe()
+		return struct{}{}
+	}, render, nil)
+}
+
+func watchLyricPresentation[K comparable](c *ui.Context, key func() K, render func() time.Duration) {
+	watchExternalLyricsFunc(c, key, render, func(a, b K) bool { return a == b })
+}
+
+func watchExternalLyricsFunc[K any](c *ui.Context, key func() K, render func() time.Duration, equal func(K, K) bool) {
 	var stop func()
 	var update func()
 	update = func() {
@@ -266,19 +279,53 @@ func watchExternalLyrics(c *ui.Context, observe func(), render func() time.Durat
 			stop = c.After(next, update)
 		}
 	}
-	ui.WatchFunc(func() struct{} {
-		observe()
-		c.Size().Get()
-		c.WindowHidden().Get()
-		c.Preferences()
-		c.Theme()
-		return struct{}{}
-	}, func(_, _ struct{}) { update() }, nil)
+	type windowState struct {
+		size    ui.Size
+		hidden  bool
+		reduced bool
+		font    string
+	}
+	type inputs struct {
+		view   K
+		window windowState
+	}
+	ui.WatchFunc(func() inputs {
+		return inputs{key(), windowState{
+			c.Size().Get(), c.WindowHidden().Get(), c.Preferences().ReduceMotion, c.Theme().Font,
+		}}
+	}, func(_, _ inputs) { update() }, func(a, b inputs) bool {
+		return equal != nil && a.window == b.window && equal(a.view, b.view)
+	})
 	ui.OnCleanup(func() {
 		if stop != nil {
 			stop()
 		}
 	})
+}
+
+type externalLyricPlayback struct {
+	track                 *qqmusic.Track
+	first                 *lyrics.Line
+	length                int
+	pos                   time.Duration
+	revision              uint64
+	loaded, playing       bool
+	loading, instrumental bool
+}
+
+func lyricPlaybackKey(pl *player.Player, revision uint64) externalLyricPlayback {
+	lines, loaded := pl.Lyrics()
+	key := externalLyricPlayback{
+		track: pl.Current(), first: firstLine(lines), length: len(lines),
+		loaded: loaded, playing: pl.Playing(), loading: pl.Loading(), instrumental: pl.Instrumental(),
+	}
+	if key.playing {
+		key.revision = revision
+	}
+	if !key.playing || !pl.Ready() {
+		key.pos = pl.Position()
+	}
+	return key
 }
 
 type desktopLyricPresentation struct {
@@ -308,10 +355,10 @@ func (d *desktopLyrics) lyricPanel(c *ui.Context) {
 	var cache externalLyricLayoutCache
 	presentation := ui.NewSignalFunc(desktopLyricPresentation{}, nil)
 	hovered := ui.NewSignal(false)
-	unlocked := func() bool {
+	unlocked := ui.NewMemo(func() bool {
 		d.observeView()
 		return !d.a.settings.DesktopLyricsLocked
-	}
+	}).Get
 	showTools := func() bool { return unlocked() && hovered.Get() }
 	root := ui.Box().Key("desktop-lyrics").Style(style.Width(style.Fill), style.Height(style.Fill), style.TextColor(radixWhite(12)),
 		style.Dynamic(func() style.Attr {
@@ -344,7 +391,18 @@ func (d *desktopLyrics) lyricPanel(c *ui.Context) {
 		})
 		ui.Show(unlocked, func() { d.widthGrips(showTools) })
 	})
-	watchExternalLyrics(c, d.observeView, func() time.Duration {
+	type desktopLyricKey struct {
+		playback externalLyricPlayback
+		size     float32
+		color    style.Color
+		font     string
+		doubled  bool
+	}
+	watchLyricPresentation(c, func() desktopLyricKey {
+		d.observeView()
+		return desktopLyricKey{lyricPlaybackKey(d.a.pl, d.revision), d.fontSize(),
+			d.a.settings.desktopLyricsColor(), d.a.settings.LyricsFont, d.a.settings.DesktopLyricsDoubleLine}
+	}, func() time.Duration {
 		var track int64
 		var mid string
 		content := desktopLyricContent{index: -1}

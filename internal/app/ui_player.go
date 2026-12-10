@@ -36,6 +36,10 @@ func (a *app) scrubber(st *scrubState, track, fill style.Color, height float32, 
 }
 
 func (a *app) scrubberWithPosition(st *scrubState, track, fill style.Color, height float32, smoke style.Color) (ui.Element, func() time.Duration) {
+	return a.scrubberWithClock(st, track, fill, height, smoke, nil)
+}
+
+func (a *app) scrubberWithClock(st *scrubState, track, fill style.Color, height float32, smoke style.Color, position *ui.Signal[time.Duration]) (ui.Element, func() time.Duration) {
 	c := ui.Current()
 	pl := a.pl
 	value := ui.NewSignal(pl.Position().Seconds())
@@ -97,7 +101,9 @@ func (a *app) scrubberWithPosition(st *scrubState, track, fill style.Color, heig
 		a.viewRevision()
 		return b2f(smoke.A > 0 && effect.Get() == progressSmoke && pl.Playing() && !pl.Loading() && !dragging.Get())
 	}, ui.Animation{Duration: 600 * time.Millisecond})
-	position := a.playbackPosition()
+	if position == nil {
+		position = a.playbackPosition()
+	}
 	type playhead struct {
 		seconds  float64
 		dragging bool
@@ -239,7 +245,7 @@ func (a *app) playbackPosition() *ui.Signal[time.Duration] {
 		}
 		pos := a.pl.Position()
 		position.Set(pos)
-		if a.pl.Playing() && a.pl.Ready() {
+		if !a.mainHidden && a.pl.Playing() && a.pl.Ready() {
 			delay := time.Second - pos%time.Second + 10*time.Millisecond
 			cancel = c.After(delay, tick)
 		}
@@ -260,9 +266,10 @@ func (a *app) playbackPosition() *ui.Signal[time.Duration] {
 func (a *app) volumeButton(color style.Color) {
 	open := ui.NewSignal(a.volumeOpen)
 	ui.Watch(open.Get, func(now, _ bool) { a.volumeOpen = now })
+	vol := a.volumeSignal()
 	b := roundButton(16, color, "音量", playerSurface)
 	b.Children(func() {
-		ui.Icon(func() *ui.SVG { a.viewRevision(); return volumeIcon(a.volume) }).
+		ui.Icon(func() *ui.SVG { return volumeIcon(vol.Get()) }).
 			Style(style.Width(16), style.Height(16))
 	})
 	b.OnClick(func() { open.Set(!open.Peek()) }).OnScroll(a.scrollVolume)
@@ -284,7 +291,7 @@ func (a *app) volumeButton(color style.Color) {
 				QuadTo(cx, foot+arrow, cx+1.2, foot+arrow-1.2).LineTo(cx+arrow+1, foot)
 			p.StrokePath(edge, 0.5, pop.edge)
 		})
-		ui.Text(func() string { a.viewRevision(); return strconv.Itoa(int(a.volume*100+0.5)) + "%" }).
+		ui.Text(func() string { return strconv.Itoa(int(vol.Get()*100+0.5)) + "%" }).
 			Style(style.FontSize(11), style.FontWeight(500), style.FontFeatures("tnum"), style.TextColor(a.pal.muted))
 		a.nativeVolumeSlider(pop)
 	}, ui.Placement{Side: ui.SideTop, Align: style.Center, Offset: arrow + 3})
@@ -347,12 +354,13 @@ func (a *app) scrollVolume(ev ui.ScrollEvent) bool {
 func (a *app) setVolume(value float64) {
 	a.volume = value
 	a.pl.SetVolume(value)
-	a.refreshView()
+	a.volumeSignal().Set(value)
 }
 
 func (a *app) volumeValue() *ui.Signal[float64] {
-	v := ui.NewSignal(a.volume)
-	ui.Watch(func() float64 { a.viewRevision(); return a.volume }, func(volume, _ float64) { v.Set(volume) })
+	vol := a.volumeSignal()
+	v := ui.NewSignal(vol.Peek())
+	ui.Watch(vol.Get, func(volume, _ float64) { v.Set(volume) })
 	return v
 }
 
@@ -370,11 +378,11 @@ func volumeIcon(v float64) *ui.SVG {
 
 // muteButton is the speaker, which mutes and unmutes.
 func (a *app) muteButton(color style.Color, surface ...buttonSurface) {
+	vol := a.volumeSignal()
 	b := roundButton(16, color, "静音", surface...)
 	b.Children(func() {
 		ui.Icon(func() *ui.SVG {
-			a.viewRevision()
-			if a.volume == 0 {
+			if vol.Get() == 0 {
 				return iconMute
 			}
 			return iconVolume
@@ -585,7 +593,8 @@ func (a *app) playerBar() {
 			a.transport(p.text, p.muted, p.accent, 18, playerSurface)
 			ui.Row().Style(style.Gap(10), style.Align(style.Center), style.Margin(-4, 0, 0, 0)).Children(func() {
 				ui.Text(func() string { return clock(position.Get()) }).Style(style.FontSize(10.5), style.FontFeatures("tnum"), style.TextColor(p.faint), style.Width(34), style.TextAlign(style.End))
-				a.scrubber(&a.barScrub, p.press, p.text.Alpha(0.75), 14, p.accent).Style(style.Grow(1))
+				bar, _ := a.scrubberWithClock(&a.barScrub, p.press, p.text.Alpha(0.75), 14, p.accent, position)
+				bar.Style(style.Grow(1))
 				ui.Text(func() string { a.viewRevision(); return clock(pl.Duration()) }).Style(style.FontSize(10.5), style.FontFeatures("tnum"), style.TextColor(p.faint), style.Width(34))
 			})
 		})

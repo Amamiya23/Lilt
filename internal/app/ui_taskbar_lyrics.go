@@ -51,7 +51,16 @@ func (d *taskbarLyrics) lyricCanvas(c *ui.Context) {
 			}
 			current.draw(p, viewport, dark, offset, rightAligned)
 		})
-	watchExternalLyrics(c, d.observeView, func() time.Duration {
+	type taskbarLyricKey struct {
+		playback           externalLyricPlayback
+		cover, font        string
+		rightAligned, dark bool
+	}
+	watchLyricPresentation(c, func() taskbarLyricKey {
+		d.observeView()
+		return taskbarLyricKey{lyricPlaybackKey(d.a.pl, d.revision), d.coverURL(),
+			d.a.settings.LyricsFont, d.placement.rightAligned, d.dark}
+	}, func() time.Duration {
 		track := d.a.pl.Current()
 		if track == nil {
 			current, previous = taskbarLyricLayout{}, taskbarLyricLayout{}

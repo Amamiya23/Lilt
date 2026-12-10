@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/egoist/mygo/audio"
@@ -24,6 +25,85 @@ func TestPlayEmptyQueue(t *testing.T) {
 	p.PlayQueue(nil, 0) // an empty playlist's play button
 	if p.Current() != nil {
 		t.Error("playing from an empty queue")
+	}
+}
+
+// Skipping cancels the previous song's in-flight cover, lyric and loudness requests.
+func TestPlayerSkipCancelsTrackTasks(t *testing.T) {
+	cover, lyric, loudness, url := fetchCover, songLyrics, songLoudness, songURL
+	t.Cleanup(func() { fetchCover, songLyrics, songLoudness, songURL = cover, lyric, loudness, url })
+	synctest.Test(t, func(t *testing.T) {
+		started, canceled := make(chan string, 3), make(chan string, 3)
+		release := make(chan struct{})
+		defer close(release)
+		wait := func(ctx context.Context, name string) error {
+			started <- name
+			select {
+			case <-ctx.Done():
+				canceled <- name
+				return ctx.Err()
+			case <-release:
+				return errors.New("released by test")
+			}
+		}
+		fetchCover = func(ctx context.Context, _ string) ([]byte, error) {
+			return nil, wait(ctx, "cover")
+		}
+		songLyrics = func(ctx context.Context, id int64) (string, string, string, error) {
+			if id == 1 {
+				return "", "", "", wait(ctx, "lyrics")
+			}
+			return "", "", "", nil
+		}
+		songLoudness = func(ctx context.Context, track qqmusic.Track) (qqmusic.Loudness, error) {
+			if track.ID == 1 {
+				return qqmusic.Loudness{}, wait(ctx, "loudness")
+			}
+			return qqmusic.Loudness{}, nil
+		}
+		songURL = func(ctx context.Context, _ int64, _ string) (*qqmusic.Stream, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		p := &Player{post: func(func()) {}, Normalize: func() string { return NormalizeStandard }}
+		defer p.stop()
+		p.PlayQueue([]qqmusic.Track{{ID: 1, Album: qqmusic.Album{PicURL: "https://cover.test/first"}}, {ID: 2}}, 0)
+		synctest.Wait()
+		if len(started) != 3 {
+			t.Fatalf("started %d track tasks, want 3", len(started))
+		}
+		p.Next()
+		synctest.Wait()
+		if len(canceled) != 3 || p.Current().ID != 2 {
+			t.Fatalf("skipped to %v with %d of 3 old tasks canceled", p.Current(), len(canceled))
+		}
+	})
+}
+
+// A radio refill preserves its anchor and admits a manually queued song again only after its last occurrence is removed.
+func TestRadioRefillTracksQueueMembership(t *testing.T) {
+	anchor, repeat, newTrack := qqmusic.Track{ID: 1}, qqmusic.Track{ID: 2}, qqmusic.Track{ID: 3}
+	p := &Player{}
+	p.Cue([]qqmusic.Track{anchor})
+	var deliver func([]qqmusic.Track)
+	p.RadioFrom("Heart Radio", []qqmusic.Track{anchor, repeat}, func(got func([]qqmusic.Track)) { deliver = got })
+	p.PlayNext(repeat)
+	p.Remove(1)
+	deliver([]qqmusic.Track{anchor, repeat, newTrack, newTrack})
+	ids := func() []int64 {
+		var ids []int64
+		for _, track := range p.Queue() {
+			ids = append(ids, track.ID)
+		}
+		return ids
+	}
+	if got := ids(); !slices.Equal(got, []int64{1, 2, 3}) || p.Current().ID != 1 {
+		t.Fatalf("refill queue = %v, current = %v", got, p.Current())
+	}
+	p.Remove(1)
+	deliver([]qqmusic.Track{repeat})
+	if got := ids(); !slices.Equal(got, []int64{1, 3, 2}) {
+		t.Fatalf("queue after removing the final duplicate = %v", got)
 	}
 }
 
@@ -625,11 +705,11 @@ func TestPlayerLoadsCachedCoverAndLyrics(t *testing.T) {
 
 	coverCalls, lyricCalls := 0, 0
 	coverBytes := []byte("fake-jpeg-bytes")
-	fetchCover = func(url string) ([]byte, error) {
+	fetchCover = func(_ context.Context, url string) ([]byte, error) {
 		coverCalls++
 		return coverBytes, nil
 	}
-	songLyrics = func(id int64) (string, string, string, error) {
+	songLyrics = func(_ context.Context, id int64) (string, string, string, error) {
 		lyricCalls++
 		return "[00:01.00]line one", "[00:01.00]第一行", "", nil
 	}
@@ -669,11 +749,11 @@ func TestPlayerLoadsCachedCoverAndLyrics(t *testing.T) {
 	}
 
 	// Second play in a new Player with failing network functions must reuse cached cover & lyrics.
-	fetchCover = func(url string) ([]byte, error) {
+	fetchCover = func(_ context.Context, url string) ([]byte, error) {
 		coverCalls++
 		return nil, errors.New("offline")
 	}
-	songLyrics = func(id int64) (string, string, string, error) {
+	songLyrics = func(_ context.Context, id int64) (string, string, string, error) {
 		lyricCalls++
 		return "", "", "", errors.New("offline")
 	}
@@ -835,7 +915,7 @@ func TestLoadSkippingPausedAndErrorClassification(t *testing.T) {
 
 	origLyrics, origSongURL := songLyrics, songURL
 	t.Cleanup(func() { songLyrics, songURL = origLyrics, origSongURL })
-	songLyrics = func(int64) (string, string, string, error) { return "", "", "", nil }
+	songLyrics = func(_ context.Context, _ int64) (string, string, string, error) { return "", "", "", nil }
 
 	tracks := []qqmusic.Track{
 		{ID: 1, MID: "m1", Name: "一", Duration: 100000},

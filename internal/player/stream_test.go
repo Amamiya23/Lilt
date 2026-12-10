@@ -468,6 +468,129 @@ func downloadBody(t *testing.T, body func(*http.Request) io.ReadCloser) {
 	t.Cleanup(func() { streamHTTP = previous })
 }
 
+type streamTestReader func([]byte) (int, error)
+
+func (f streamTestReader) Read(p []byte) (int, error) { return f(p) }
+
+// A stalled response wakes the decoder with a timeout, while a stream making progress can exceed the stall interval.
+func TestStreamReadTimeoutOnlyWhenStalled(t *testing.T) {
+	t.Run("stalled", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			downloadBody(t, func(r *http.Request) io.ReadCloser {
+				return io.NopCloser(io.MultiReader(strings.NewReader("audio"), canceledDownloadReader{r.Context()}))
+			})
+			dl := startDownload(t.Context(), "https://audio.test/song", 0, nil, nil, nil)
+			defer dl.Close()
+			start := time.Now()
+			data, err := io.ReadAll(&downloadReader{d: dl})
+			if string(data) != "audio" || !errors.Is(err, errStreamStalled) || time.Since(start) != streamReadTimeout {
+				t.Fatalf("stalled download returned %q, %v after %v", data, err, time.Since(start))
+			}
+		})
+	})
+	t.Run("healthy", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			downloadBody(t, func(r *http.Request) io.ReadCloser {
+				parts := 3
+				return io.NopCloser(streamTestReader(func(p []byte) (int, error) {
+					if parts == 0 {
+						return 0, io.EOF
+					}
+					select {
+					case <-r.Context().Done():
+						return 0, r.Context().Err()
+					case <-time.After(streamReadTimeout / 2):
+						parts--
+						return copy(p, "audio"), nil
+					}
+				}))
+			})
+			dl := startDownload(t.Context(), "https://audio.test/podcast", 0, nil, nil, nil)
+			defer dl.Close()
+			data, err := io.ReadAll(&downloadReader{d: dl})
+			if string(data) != "audioaudioaudio" || err != nil {
+				t.Fatalf("healthy download returned %q, %v", data, err)
+			}
+		})
+	})
+}
+
+// A disk failure after a large download preserves the readable prefix without allocating a song-sized memory buffer.
+func TestDownloadBoundsDiskFailureFallback(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "existing.part")
+	if err := os.WriteFile(path, []byte("audio"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(path, maxMemoryDownload); err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.Open(path) // read-only to force the next write to fail
+	if err != nil {
+		t.Fatal(err)
+	}
+	dl := opened(file, maxMemoryDownload)
+	defer dl.Close()
+	if err := dl.write([]byte("more")); !errors.Is(err, errDownloadMemoryLimit) {
+		t.Fatalf("write after disk failure returned %v", err)
+	}
+	if dl.file != file || cap(dl.data) != 0 || string(dl.peek(0, 5)) != "audio" {
+		t.Fatal("disk failure discarded readable data or moved the song into memory")
+	}
+}
+
+// A song can close, replace and reopen its cache file while a prune scan is in progress.
+func TestCacheFinalizesDuringPruneScan(t *testing.T) {
+	c := NewCache(t.TempDir(), 1<<20)
+	data := "updated song"
+	st := &qqmusic.Stream{URL: "https://audio.test/song", Size: int64(len(data)), Type: "mp3", Level: "exhigh"}
+	old := c.part(st)
+	if old == nil {
+		t.Fatal("no cache part")
+	}
+	if _, err := old.WriteString("old song"); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+	path, kept := c.keep(1, st, old.Name(), int64(len("old song")))
+	if !kept {
+		t.Fatal("could not cache the earlier version")
+	}
+
+	c.beginScan()
+	downloadBody(t, func(*http.Request) io.ReadCloser { return io.NopCloser(strings.NewReader(data)) })
+	dl := c.download(t.Context(), 1, st)
+	defer func() {
+		c.endScan()
+		dl.Close()
+		c.Wait()
+	}()
+	type result struct {
+		data []byte
+		err  error
+	}
+	completed := make(chan result, 1)
+	go func() {
+		b, err := io.ReadAll(&downloadReader{d: dl})
+		completed <- result{b, err}
+	}()
+	select {
+	case got := <-completed:
+		if got.err != nil || string(got.data) != data {
+			t.Fatalf("finalized download = %q, %v", got.data, got.err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("song finalization waited for the prune scan")
+	}
+	if c.removeScanned(cachedItem{path: path, isSong: true}, false) {
+		t.Fatal("the scan removed the replacement file")
+	}
+	if cached, err := os.ReadFile(path); err != nil || string(cached) != data {
+		t.Fatalf("cache file = %q, %v", cached, err)
+	}
+}
+
 // Uncached audio used to retain the whole song in memory; temporary files keep seeks and shared decoding intact until the last reader closes.
 func TestUncachedStreamUsesTemporaryFile(t *testing.T) {
 	data, err := os.ReadFile("testdata/seek.flac")

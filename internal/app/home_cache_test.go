@@ -2,7 +2,9 @@ package app
 
 import (
 	"errors"
+	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -10,6 +12,34 @@ import (
 	"lilt/internal/player"
 	"lilt/internal/qqmusic"
 )
+
+// Pending catalog and feed writes keep only the latest snapshot for each destination.
+func TestHomeCacheWriterCoalescesByDestination(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var writer homeCacheWriter
+		release := make(chan struct{})
+		writer.submit(func() { <-release })
+		synctest.Wait()
+
+		catalog := homeCacheDestination{dir: "cache"}
+		feedA := homeCacheDestination{dir: "cache", uid: 10, feed: true}
+		feedB := homeCacheDestination{dir: "cache", uid: 20, feed: true}
+		var wrote []string
+		record := func(key homeCacheDestination, value string) {
+			writer.submitTo(key, func() { wrote = append(wrote, value) })
+		}
+		record(catalog, "old catalog")
+		record(feedA, "old A")
+		record(feedB, "B")
+		record(catalog, "new catalog")
+		record(feedA, "new A")
+		close(release)
+		synctest.Wait()
+		if want := []string{"new catalog", "new A", "B"}; !slices.Equal(wrote, want) {
+			t.Fatalf("wrote %q, want %q", wrote, want)
+		}
+	})
+}
 
 // Home publishes the complete cached snapshot in one update and skips fresh requests.
 func TestHomeCacheHydration(t *testing.T) {

@@ -21,6 +21,60 @@ func backdropTestView(art *artwork, tint s.Color, style string) *ui.Tester {
 	return ui.NewTester(func() { a.backdrop(art, tint) }, 160, 80)
 }
 
+// HiDPI backdrops keep native 1:1 physical pixel size for dither/grain fidelity while capping outgoing trails on rapid skips.
+func TestBackdropCapsTexturesDuringRapidSkips(t *testing.T) {
+	for _, mode := range []string{backdropFrosted, backdropFlow} {
+		t.Run(mode, func(t *testing.T) {
+			a := newTestApp()
+			a.settings.setBackdropStyle(mode)
+			tint := ui.NewSignal(radixGray(true, 3))
+			tt := ui.NewTester(func() {
+				ui.DynamicOn(tint.Get, func(color s.Color) { a.backdrop(nil, color) })
+			}, 800, 120)
+			tt.SetScale(2)
+			tt.Frame()
+			if w, h := a.backdropCache.canvas.Size(); w != 1600 || h != 240 {
+				t.Errorf("canvas is %d×%d, want native 1600×240", w, h)
+			}
+			for step := range maxBackdropTrails + 3 {
+				tint.Set(radixAmber(true, 3+step))
+				tt.Frame()
+			}
+			if n := len(a.backdropCache.trails); n > maxBackdropTrails {
+				t.Errorf("rapid skips retained %d outgoing textures", n)
+			}
+			img := tt.Image()
+			for _, at := range []image.Point{img.Bounds().Min, img.Bounds().Max.Sub(image.Pt(1, 1))} {
+				if p := img.RGBAAt(at.X, at.Y); p.A != 255 {
+					t.Errorf("backdrop left pixel %v uncovered: %v", at, p)
+				}
+			}
+		})
+	}
+}
+
+// Closing Now Playing releases cached backdrop canvases once its exit transition finishes.
+func TestBackdropReleasesOnNowPlayingClose(t *testing.T) {
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.nowPlaying = true
+	a.pl.Cue([]qqmusic.Track{{ID: 1, Name: "Song", Duration: 180000}})
+
+	tt := ui.NewTester(a.view, 920, 620)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	tt.Advance(time.Second)
+	if a.backdropCache.canvas == nil {
+		t.Fatal("expected backdrop canvas while Now Playing is open")
+	}
+
+	a.nowPlaying = false
+	a.refreshView()
+	tt.Advance(time.Second)
+	if a.backdropCache.canvas != nil || a.backdropCache.before != nil || len(a.backdropCache.trails) != 0 {
+		t.Fatal("backdrop canvases were not released after closing Now Playing")
+	}
+}
+
 func backdropTestArt(tint color.Color) *artwork {
 	cover := image.NewRGBA(image.Rect(0, 0, 32, 32))
 	draw.Draw(cover, cover.Bounds(), image.NewUniform(tint), image.Point{}, draw.Src)

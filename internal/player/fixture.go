@@ -15,12 +15,16 @@ import (
 // Cue makes tracks the queue, in order, with the first current.
 func (p *Player) Cue(tracks []qqmusic.Track) {
 	p.queue = tracks
+	if p.radioIDs != nil {
+		p.indexRadioQueue()
+	}
 	p.order = make([]int, len(tracks))
 	for i := range p.order {
 		p.order[i] = i
 	}
 	p.at = 0
 	p.track = &p.queue[0]
+	p.markQueueChanged()
 }
 
 // SetLyrics gives the current track lines, as loaded.
@@ -53,4 +57,3 @@ func (p *Player) SetStream(st *qqmusic.Stream) { p.info = st }
 
 // SetErr sets a pending playback error message for app-level tests.
 func (p *Player) SetErr(err string) { p.err = err }
-

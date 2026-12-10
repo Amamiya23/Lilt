@@ -207,7 +207,7 @@ func decodeSuggestions(b []byte) (Suggestions, error) {
 			case "artists":
 				artist := Artist{ID: id, MID: mid, Name: name}
 				mediaRegistry.Lock()
-				mediaRegistry.artists[id] = artist
+				mediaRegistry.artists.put(id, artist)
 				mediaRegistry.Unlock()
 				result.Artists = append(result.Artists, artist)
 			case "albums":
@@ -217,7 +217,7 @@ func decodeSuggestions(b []byte) (Suggestions, error) {
 				}
 				album := Album{ID: id, MID: mid, Name: name, PicURL: pic}
 				mediaRegistry.Lock()
-				mediaRegistry.albums[id] = album
+				mediaRegistry.albums.put(id, album)
 				mediaRegistry.Unlock()
 				result.Albums = append(result.Albums, AlbumProfile{Album: album, Artists: artists})
 			}
