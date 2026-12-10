@@ -175,8 +175,8 @@ func rememberAlbums(albums []AlbumProfile) {
 }
 
 // knownTrack returns the subset of Track fields remembered for playback
-// resolution and sparse search completion; fields such as Fee, Privilege,
-// Alias, and ProgramID are intentionally omitted.
+// resolution and sparse search completion, omitting fields such as Fee,
+// Privilege, and Alias.
 func knownTrack(id int64) (Track, bool) {
 	mediaRegistry.Lock()
 	t, ok := mediaRegistry.tracks.get(id)

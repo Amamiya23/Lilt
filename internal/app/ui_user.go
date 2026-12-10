@@ -7,42 +7,36 @@ import (
 	"lilt/internal/qqmusic"
 )
 
-// userDetail and userPlaylists load a user and their playlists from
-// NetEase, and followedArtists and subscribedPodcasts what the listener
-// follows; tests replace them.
+// Tests replace the user, playlist, artist, and membership requests.
 var (
 	userDetail           = qqmusic.UserDetail
 	userPlaylists        = qqmusic.UserPlaylists
 	followedArtists      = qqmusic.FollowedArtists
-	subscribedPodcasts   = qqmusic.SubscribedPodcasts
 	userMembership       = qqmusic.UserMembership
 	userMembershipExpiry = qqmusic.UserMembershipExpiry
 	userMembershipDates  = qqmusic.UserMembershipDates
 )
 
 // userData is what the app has of a user: who they are, and the playlists
-// they made that anyone may see. Of the listener's own page, it has the
-// artists they follow and the podcasts they subscribe to too, which
-// NetEase shows no one else.
+// they made that anyone may see. The listener's own page also shows the
+// artists they follow and their membership.
 type userData struct {
 	user      *qqmusic.User
 	playlists []qqmusic.Playlist
 	loading   int // how many of the two are on their way
 	err       string
 
-	artists       []qqmusic.ArtistProfile
-	podcasts      []qqmusic.Podcast
-	artistsShown  bool // whether artists has loaded once
-	podcastsShown bool
-	subsLoading   int
-	membership    qqmusic.Membership
-	memberLoading bool
-	memberErr     bool
-	memberExpiry  string
-	expiryLoading bool
-	expiryErr     bool
-	greenExpiry   string
-	superExpiry   string
+	artists        []qqmusic.ArtistProfile
+	artistsShown   bool // whether artists has loaded once
+	artistsLoading bool
+	membership     qqmusic.Membership
+	memberLoading  bool
+	memberErr      bool
+	memberExpiry   string
+	expiryLoading  bool
+	expiryErr      bool
+	greenExpiry    string
+	superExpiry    string
 }
 
 func (a *app) loadUser(id int64) {
@@ -53,7 +47,7 @@ func (a *app) loadUser(id int64) {
 	}
 	a.touchUserCache(id)
 	if a.profile != nil && a.profile.UserID == id {
-		a.loadSubscriptions(d)
+		a.loadFollowedArtists(d)
 		a.loadMembership(id, d)
 	}
 	if d.user != nil || d.loading > 0 {
@@ -219,30 +213,18 @@ func (a *app) membershipBadge(id int64, d *userData) {
 	})
 }
 
-// loadSubscriptions loads the artists the listener follows and the
-// podcasts they subscribe to, each time their page shows: they follow and
-// subscribe on other pages, and these keep up. What they had shows while
-// the lists are on their way.
-func (a *app) loadSubscriptions(d *userData) {
-	if d.subsLoading > 0 {
+// loadFollowedArtists refreshes the list each time the listener's page opens.
+func (a *app) loadFollowedArtists(d *userData) {
+	if d.artistsLoading {
 		return
 	}
-	d.subsLoading = 2
+	d.artistsLoading = true
 	go func() {
 		ars, err := followedArtists()
 		a.post(func() {
-			d.subsLoading--
+			d.artistsLoading = false
 			if err == nil {
 				d.artists, d.artistsShown = ars, true
-			}
-		})
-	}()
-	go func() {
-		pods, err := subscribedPodcasts()
-		a.post(func() {
-			d.subsLoading--
-			if err == nil {
-				d.podcasts, d.podcastsShown = pods, true
 			}
 		})
 	}()
@@ -279,7 +261,7 @@ func (a *app) userPage() {
 	}
 	u := d.user
 	own := a.profile != nil && a.profile.UserID == id
-	a.scrollPageRows(func(allowHover func() bool, glide *hoverGlideTarget) {
+	a.scrollPageRows(func(allowHover func() bool, _ *hoverGlideTarget) {
 		ui.Row().Style(style.Gap(28), style.Align(style.Center)).Children(func() {
 			ui.Box().Style(style.Width(artistPhotoSize), style.Height(artistPhotoSize)).Style(style.Radius(artistPhotoSize/2), style.Shadow(style.BoxShadow{X: 0, Y: 18, Blur: 40, Spread: -10, Color: p.cardShade})).Children(func() {
 				a.coverFill(u.AvatarURL, 600, artistPhotoSize/2)
@@ -304,22 +286,6 @@ func (a *app) userPage() {
 			ui.Box().Style(style.Columns(style.Repeat(a.columns(168), style.Fr(1))), style.GapX(20), style.GapY(28)).Children(func() {
 				for i := range d.playlists {
 					a.playlistCard(&d.playlists[i], allowHover)
-				}
-			})
-		}
-		if own && d.podcastsShown {
-			a.section("订阅的播客")
-			if len(d.podcasts) == 0 {
-				a.empty("还没有订阅播客")
-			}
-			columns := a.columns(340)
-			var podcastGlide *hoverGlideTarget
-			if columns == 1 {
-				podcastGlide = glide
-			}
-			ui.Box().Style(style.Columns(style.Repeat(columns, style.Fr(1))), style.GapX(8), style.GapY(4), style.Margin(0, -12)).Children(func() {
-				for i := range d.podcasts {
-					a.podcastRow(&d.podcasts[i], allowHover, podcastGlide)
 				}
 			})
 		}

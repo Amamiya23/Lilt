@@ -23,8 +23,6 @@ const (
 	pageArtist
 	pageAlbum
 	pageUser
-	pagePodcast
-	pagePodcasts
 	pagePurchased
 	pageSettings
 	pageSongShelf
@@ -33,7 +31,7 @@ const (
 
 type route struct {
 	page pageKind
-	// id is the playlist, artist, album, user or podcast the page shows.
+	// id is the playlist, artist, album or user the page shows.
 	id int64
 	// query and kind are what a search page searched for.
 	query string
@@ -104,11 +102,6 @@ type app struct {
 	toast          string   // a message to show once
 	picked         pickedUp // the song a login picked up, waiting to play
 
-	// The episodes the listener likes, and doesn't, as far as NetEase has
-	// answered, and those asked about: see ui_like.go.
-	likedPrograms, askedPrograms map[int64]bool
-	programLikeGen               map[int64]int
-
 	daily         []qqmusic.Track
 	dailySpin     spinState          // the record on the daily card
 	dailyBars     barState           // the bars on its play button
@@ -139,8 +132,6 @@ type app struct {
 	artistTab       int // what an artist's page lists: artistHot, artistLatest, artistAlbums or artistEvents
 	albums          map[int64]*albumData
 	users           map[int64]*userData
-	podcasts        map[int64]*podcastData
-	podcastTab      *podcastTab // the podcasts tab's lists
 	purchased       [2]*purchasedData
 	purchasedScroll [2]listScrollState
 	purchasedEpoch  int
@@ -169,7 +160,7 @@ type app struct {
 	npHeld      bool    // whether the pointer is pulling it
 	npStill     bool    // reduced motion: fade in place
 	npFrom      ui.Rect // the player bar's cover, which it grows out of
-	npPane      int     // paneLyrics, paneQueue, paneStage, paneComments, paneProgram or paneCaptions
+	npPane      int
 	npPaneTop   float32 // how far the cover beside the pane starts below its top
 	lyricScroll *ui.ScrollState
 	lyricAt     int
@@ -212,7 +203,6 @@ type app struct {
 	npCoverState     coverState    // the cover of Now Playing, as it is tilted and flicked
 	wallState        wallState     // the wall of the queue's covers, as it is dragged
 	quiet            quietState    // the quiet parts of the song playing, for its hot comments
-	captions         captionState  // the episode playing's captions, and the model that writes them
 	sig              playerSig
 	quitting         bool
 
@@ -418,7 +408,6 @@ func (a *app) playerChanged() {
 		a.taskbarLyrics.syncCoverWindow()
 	}
 	a.keepSession()
-	a.syncCaptions()
 	a.redraw()
 }
 
@@ -462,8 +451,6 @@ func Run() error {
 		artists:     map[int64]*artistData{},
 		albums:      map[int64]*albumData{},
 		users:       map[int64]*userData{},
-		podcasts:    map[int64]*podcastData{},
-		podcastTab:  &podcastTab{},
 		searches:    map[route]*searchData{},
 		lyricAt:     -1,
 		queueAt:     -1,
@@ -558,7 +545,6 @@ func Run() error {
 	})
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
 		a.quitting = true
-		a.stopCaptions()
 		if a.thumbnailBar.offTheme != nil {
 			a.thumbnailBar.offTheme()
 			a.thumbnailBar.offTheme = nil
@@ -573,9 +559,6 @@ func Run() error {
 		a.settings.save()
 		a.saveSession()
 		qqmusic.FlushLoudnessCache()
-		if write := a.transcriptWrite(); write != nil {
-			write()
-		}
 	})
 	// Windows leaves an icon in the notification area after its app until
 	// the pointer passes over it.

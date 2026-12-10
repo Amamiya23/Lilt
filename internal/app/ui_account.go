@@ -122,16 +122,14 @@ func (a *app) signedIn(prof *qqmusic.Profile) {
 	a.daily = nil
 	a.homeAt = time.Time{}
 	a.homeCache = homeCacheState{}
-	a.likeGen, a.programLikeGen = nil, nil
+	a.likeGen = nil
 	a.clearSongShelves()
-	a.likedPrograms, a.askedPrograms = nil, nil
 	a.likedAlbums = nil
 	a.likedScroll = likedScrollState{}
 	// What the listener may play, and follows, changed: load the pages
 	// again.
 	a.resetPlaylistCacheState()
-	a.artists, a.albums, a.users, a.podcasts = map[int64]*artistData{}, map[int64]*albumData{}, map[int64]*userData{}, map[int64]*podcastData{}
-	a.podcastTab = &podcastTab{}
+	a.artists, a.albums, a.users = map[int64]*artistData{}, map[int64]*albumData{}, map[int64]*userData{}
 	a.purchasedEpoch++
 	a.purchased = [2]*purchasedData{}
 	a.purchasedScroll = [2]listScrollState{}

@@ -22,7 +22,10 @@ func TestCommentPaginationSkipsDuplicateIDs(t *testing.T) {
 		{{ID: 2}, {ID: 3}, {ID: 3}},
 		{{ID: 4}},
 	}
-	threadComments = func(_ string, offset, _ int) (*qqmusic.Comments, error) {
+	threadComments = func(thread string, offset, _ int) (*qqmusic.Comments, error) {
+		if thread != "17" {
+			t.Errorf("requested comments for %q, want song 17", thread)
+		}
 		i := len(offsets)
 		offsets = append(offsets, offset)
 		return &qqmusic.Comments{Latest: pages[i], More: i+1 < len(pages)}, nil

@@ -6,7 +6,6 @@ import (
 	"math"
 	"math/rand/v2"
 	"slices"
-	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -581,58 +580,6 @@ func (p *Player) Downloaded() (float64, bool) {
 	return dl.Progress(), true
 }
 
-// Audio is the current track's sound decoded apart from what plays, as
-// OpenAudio opens it: interleaved stereo at its rate, read as it
-// downloads.
-type Audio interface {
-	SampleRate() int
-	Channels() int
-	Read(dst []float32) (int, error)
-	// SetPosition goes to a frame, of SampleRate a second.
-	SetPosition(frame int64) error
-	Close() error
-}
-
-// OpenAudio opens the current track's sound again, for decoding apart
-// from what plays, as for transcribing an episode. It reads the same
-// download, waiting for what has not come in, and fails once the track
-// changes. It works on any goroutine once opened; close it when done.
-func (p *Player) OpenAudio() (Audio, error) {
-	if p.stream == nil || p.track == nil {
-		return nil, errors.New("player: nothing loaded")
-	}
-	dl, _ := p.stream.source()
-	return openShared(dl, p.track.Duration)
-}
-
-// ShareAudio reserves the current track's download immediately without
-// blocking on stream header I/O, returning an opener to call on a worker
-// goroutine and a release func to cancel if the opener is never called.
-// Canceling ctx aborts waits in the shared stream without interrupting playback.
-func (p *Player) ShareAudio() (open func(context.Context) (Audio, error), release func(), err error) {
-	if p.stream == nil || p.track == nil {
-		return nil, nil, errors.New("player: nothing loaded")
-	}
-	dl, _ := p.stream.source()
-	if !dl.share() {
-		return nil, nil, errors.New("player: the song is gone")
-	}
-	duration := p.track.Duration
-	var once sync.Once
-	drop := func() { once.Do(dl.release) }
-	return func(ctx context.Context) (Audio, error) {
-		var opened Audio
-		var openErr error
-		once.Do(func() {
-			opened, openErr = openSharedReserved(ctx, dl, duration)
-		})
-		if opened == nil && openErr == nil {
-			return nil, errors.New("player: audio handle already consumed")
-		}
-		return opened, openErr
-	}, drop, nil
-}
-
 // PlayOrder returns the queue's indices in play order, and where the
 // current track is among them, -1 for none.
 func (p *Player) PlayOrder() ([]int, int) { return p.order, p.at }
@@ -1017,11 +964,7 @@ func (p *Player) loadSkipping(at, skipped int, play bool, from time.Duration) {
 				p.err = err.Error()
 				unavailable := errors.Is(err, qqmusic.ErrUnavailable)
 				if unavailable {
-					if t.ProgramID != 0 {
-						p.err = "这期节目需要购买才能收听"
-					} else {
-						p.err = "这首歌需要 VIP 才能播放"
-					}
+					p.err = "这首歌需要 VIP 才能播放"
 				}
 				// Skip only per-track unplayable errors while actively trying to play.
 				if p.playing && unavailable && skipped+1 < len(p.order) {

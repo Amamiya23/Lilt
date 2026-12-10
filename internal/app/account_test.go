@@ -96,19 +96,17 @@ func TestAccountMenuOpensOwnPage(t *testing.T) {
 	}
 }
 
-// fakeSubscriptions answers for the artists and podcasts the listener
-// follows, and tells on each time they are asked for.
+// fakeSubscriptions stubs followed artists and membership requests.
 func fakeSubscriptions(t *testing.T) chan struct{} {
 	asked := make(chan struct{}, 8)
-	ars, pods := followedArtists, subscribedPodcasts
+	ars := followedArtists
 	membership := userMembership
 	expiry := userMembershipExpiry
 	dates := userMembershipDates
 	t.Cleanup(func() {
-		followedArtists, subscribedPodcasts, userMembership, userMembershipExpiry, userMembershipDates = ars, pods, membership, expiry, dates
+		followedArtists, userMembership, userMembershipExpiry, userMembershipDates = ars, membership, expiry, dates
 	})
 	followedArtists = func() ([]qqmusic.ArtistProfile, error) { asked <- struct{}{}; return nil, nil }
-	subscribedPodcasts = func() ([]qqmusic.Podcast, error) { return nil, nil }
 	userMembership = func() (qqmusic.Membership, error) { return qqmusic.MembershipGreen, nil }
 	userMembershipExpiry = func(qqmusic.Membership) (string, error) { return "2027-06-30", nil }
 	userMembershipDates = func() (string, string, error) { return "2027-06-30", "", nil }
@@ -122,14 +120,10 @@ func ownPageApp() *app {
 	a.profile = &qqmusic.Profile{UserID: 9, Nickname: "听歌的人"}
 	user := qqmusic.User{UserID: 9, Nickname: "听歌的人", Signature: "在音乐里，寻找同路的人。", Follows: 12, Followeds: 24}
 	a.users[9] = &userData{
-		user:      &user,
-		playlists: []qqmusic.Playlist{{ID: 30, Name: "通勤路上", TrackCount: 40}},
-		artists:   []qqmusic.ArtistProfile{{Artist: qqmusic.Artist{ID: 7, Name: "MyGO!!!!!"}}, {Artist: qqmusic.Artist{ID: 10, Name: "Ave Mujica"}}},
-		podcasts: []qqmusic.Podcast{
-			{ID: 5, Name: "夜航电台", DJ: qqmusic.User{Nickname: "主播"}, ProgramCount: 120, Description: "每晚陪你说说话。"},
-			{ID: 6, Name: "通勤十分钟", ProgramCount: 48},
-		},
-		artistsShown: true, podcastsShown: true,
+		user:         &user,
+		playlists:    []qqmusic.Playlist{{ID: 30, Name: "通勤路上", TrackCount: 40}},
+		artists:      []qqmusic.ArtistProfile{{Artist: qqmusic.Artist{ID: 7, Name: "MyGO!!!!!"}}, {Artist: qqmusic.Artist{ID: 10, Name: "Ave Mujica"}}},
+		artistsShown: true,
 		membership:   qqmusic.MembershipGreen,
 		memberExpiry: "2027-06-30",
 	}
@@ -152,7 +146,7 @@ func TestOwnPageFollows(t *testing.T) {
 	if a.route.page != pageArtist || a.route.id != 10 {
 		t.Fatalf("route = %+v, want the page of artist 10", a.route)
 	}
-	a.users[9].subsLoading = 0 // what was asked for has landed
+	a.users[9].artistsLoading = false // what was asked for has landed
 	a.back()
 	wait(t, asked, "the artists followed, again")
 }

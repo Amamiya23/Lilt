@@ -191,38 +191,6 @@ func TestHomeSongShelfShowsPendingRefresh(t *testing.T) {
 	}
 }
 
-// A podcast subscription updates on click and rolls back only when the request fails.
-func TestPodcastSubscriptionShowsOptimisticState(t *testing.T) {
-	old := subscribePodcast
-	req := make(chan bool, 1)
-	reply := make(chan struct{}, 1)
-	posted := make(chan func(), 1)
-	subscribePodcast = func(_ int64, sub bool) error { req <- sub; <-reply; return errors.New("offline") }
-	t.Cleanup(func() { subscribePodcast = old; close(reply) })
-	a := newTestApp()
-	a.settings = defaultSettings()
-	a.profile = &qqmusic.Profile{UserID: 1}
-	a.route = route{page: pagePodcast, id: 1}
-	a.postFn = func(fn func()) { posted <- fn }
-	pod := &qqmusic.Podcast{ID: 1, Name: "Podcast", SubCount: 2}
-	d := &podcastData{podcast: pod, page: paged{loaded: true}}
-	a.podcasts[1] = d
-	tt := ui.NewTester(a.view, 1200, 800)
-	defer tt.Close()
-	if err := tt.Click("订阅"); err != nil {
-		t.Fatal(err)
-	}
-	if !wait(t, req, "subscribe request") || !d.subscribing || pod.SubCount != 3 || !tt.HasExactText("已订阅") {
-		t.Fatal("optimistic subscription was hidden while the request was pending")
-	}
-	reply <- struct{}{}
-	wait(t, posted, "subscription response")()
-	tt.Frame()
-	if d.subscribing || pod.Subed || pod.SubCount != 2 || !tt.HasExactText("订阅") {
-		t.Fatal("the failed subscription did not restore the original button and count")
-	}
-}
-
 // Native scrollbar and keyboard scrolling hold browsed lyrics in place across lyric changes.
 func TestLyricsNativeScrollEntersBrowse(t *testing.T) {
 	for _, method := range []string{"thumb", "page-down", "arrow"} {

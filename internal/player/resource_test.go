@@ -19,7 +19,7 @@ func flacPCMBlock(t testing.TB) (*flacStream, *frame.Frame) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := openFLACStream(downloaded(data), false)
+	s, err := openFLACStream(downloaded(data), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +39,7 @@ func TestFLACSubframeSamplesReuse(t *testing.T) {
 		t.Fatal(err)
 	}
 	open := func() *flacStream {
-		s, err := openFLACStream(downloaded(data), false)
+		s, err := openFLACStream(downloaded(data), 0)
 		if err != nil {
 			t.Fatal(err)
 		}

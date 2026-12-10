@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/egoist/mygo/style"
@@ -10,18 +11,15 @@ import (
 	"lilt/internal/qqmusic"
 )
 
-// These load a page of a thread's comments, and like a comment or unlike
-// it, with NetEase; tests replace them.
+// Tests replace the request functions for loading and liking comments.
 var (
 	threadComments = qqmusic.ThreadComments
 	likeComment    = qqmusic.LikeComment
 )
 
-// commentState is the comments of the song or episode Now Playing shows:
-// the hot ones, and the latest, loaded a page at a time as they scroll.
+// commentState tracks the current song's hot and latest comments.
 type commentState struct {
 	track   int64
-	thread  string // whose comments they are, as NetEase names it
 	hot     []qqmusic.Comment
 	latest  []qqmusic.Comment
 	seen    map[int64]struct{}
@@ -43,7 +41,7 @@ const commentPage = 30
 func (a *app) commentsFor(tr *qqmusic.Track) *commentState {
 	cs := &a.comments
 	if cs.track != tr.ID {
-		*cs = commentState{track: tr.ID, thread: tr.Thread()}
+		*cs = commentState{track: tr.ID}
 		a.loadComments()
 	}
 	return cs
@@ -55,12 +53,12 @@ func (a *app) loadComments() {
 	if cs.loading {
 		return
 	}
-	thread, offset := cs.thread, max(cs.offset, len(cs.latest))
+	track, offset := cs.track, max(cs.offset, len(cs.latest))
 	cs.loading, cs.err = true, ""
 	go func() {
-		page, err := threadComments(thread, offset, commentPage)
+		page, err := threadComments(strconv.FormatInt(track, 10), offset, commentPage)
 		a.post(func() {
-			if cs.thread != thread {
+			if cs.track != track {
 				return
 			}
 			cs.loading = false
@@ -301,15 +299,15 @@ func (a *app) toggleCommentLike(id int64) {
 		return
 	}
 	cs := &a.comments
-	thread, like := cs.thread, true
+	track, like := cs.track, true
 	if cm := cs.find(id); cm != nil {
 		like = !cm.Liked
 	}
 	cs.setLiked(id, like)
 	go func() {
-		err := likeComment(thread, id, like)
+		err := likeComment(strconv.FormatInt(track, 10), id, like)
 		a.post(func() {
-			if err != nil && cs.thread == thread {
+			if err != nil && cs.track == track {
 				cs.setLiked(id, !like)
 				a.toast = "操作失败，请稍后再试"
 			}

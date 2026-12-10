@@ -7,7 +7,6 @@ const (
 	maxCachedArtists    = 24
 	maxCachedAlbums     = 32
 	maxCachedUsers      = 16
-	maxCachedPodcasts   = 16
 	maxCachedSquareCats = 12
 )
 
@@ -16,7 +15,6 @@ type visitedPageLRU struct {
 	artists  []int64
 	albums   []int64
 	users    []int64
-	podcasts []int64
 	square   []squareTabKey
 }
 
@@ -82,13 +80,6 @@ func (a *app) touchUserCache(id int64) {
 	touchLRU(&a.pageLRU.users, id)
 	trimCacheMap(a.users, &a.pageLRU.users, maxCachedUsers, func(k int64) bool {
 		return k == id || (a.route.page == pageUser && a.route.id == k) || (a.profile != nil && a.profile.UserID == k)
-	})
-}
-
-func (a *app) touchPodcastCache(id int64) {
-	touchLRU(&a.pageLRU.podcasts, id)
-	trimCacheMap(a.podcasts, &a.pageLRU.podcasts, maxCachedPodcasts, func(k int64) bool {
-		return k == id || (a.route.page == pagePodcast && a.route.id == k)
 	})
 }
 

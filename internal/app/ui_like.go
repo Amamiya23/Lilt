@@ -12,15 +12,9 @@ import (
 	"lilt/internal/qqmusic"
 )
 
-// likes are the songs and episodes the listener likes, which hearts show
-// filled.
-
-// These like or unlike a song or an episode with NetEase, and ask which
-// episodes the listener likes; tests replace them.
+// Tests replace the requests for liking songs and albums.
 var (
 	likeSong        = qqmusic.Like
-	likeProgram     = qqmusic.LikeProgram
-	programsLiked   = qqmusic.ProgramsLiked
 	readLikedAlbums = qqmusic.LikedAlbums
 	readAlbumLiked  = qqmusic.AlbumLiked
 	likeAlbum       = qqmusic.LikeAlbum
@@ -312,17 +306,12 @@ func (a *app) loadLiked(uid int64) {
 	}()
 }
 
-// toggleLike likes a song or an episode, or unlikes it, at once in the app
-// and then with NetEase, which may refuse: the heart goes back then. Signed
-// out, it asks the listener to sign in.
+// toggleLike updates the song's heart immediately and rolls it back if
+// the request fails. Signed out, it asks the listener to sign in.
 func (a *app) toggleLike(tr *qqmusic.Track) {
 	if a.profile == nil {
 		a.showMain()
 		a.openLogin()
-		return
-	}
-	if tr.ProgramID != 0 {
-		a.toggleProgramLike(tr.ProgramID)
 		return
 	}
 	if a.liked == nil {
@@ -370,39 +359,12 @@ func (a *app) toggleLike(tr *qqmusic.Track) {
 	}()
 }
 
-func (a *app) toggleProgramLike(id int64) {
-	if a.programLikeGen == nil {
-		a.programLikeGen = map[int64]int{}
-	}
-	uid := a.profile.UserID
-	like := !a.likedPrograms[id]
-	gen := a.programLikeGen[id] + 1
-	a.programLikeGen[id] = gen
-	a.setProgramLiked(id, like)
-	go func() {
-		err := likeProgram(id, like)
-		a.post(func() {
-			if a.profile == nil || a.profile.UserID != uid || a.programLikeGen[id] != gen {
-				return
-			}
-			if err != nil {
-				a.setProgramLiked(id, !like)
-				a.toast = "操作失败，请稍后再试"
-			}
-		})
-	}()
-}
-
-// isLiked reports whether the listener likes tr, a song or an episode.
+// isLiked reports whether the listener likes the song.
 func (a *app) isLiked(tr *qqmusic.Track) bool {
-	if tr.ProgramID != 0 {
-		return a.likedPrograms[tr.ProgramID]
-	}
 	return a.liked[tr.ID]
 }
 
-// likeCurrent likes the song or episode playing, or unlikes it, from the
-// keyboard (⌘D), which shows no heart: a toast says which it did.
+// likeCurrent toggles the current song's like from the keyboard (⌘D).
 func (a *app) likeCurrent() {
 	tr := a.pl.Current()
 	if tr == nil {
@@ -414,8 +376,6 @@ func (a *app) likeCurrent() {
 		return // asked to sign in
 	case !a.isLiked(tr):
 		a.toast = "已取消喜欢"
-	case tr.ProgramID != 0:
-		a.toast = "已喜欢这期节目"
 	default:
 		a.toast = "已添加到我喜欢的音乐"
 	}
@@ -429,59 +389,6 @@ func (a *app) setLiked(id int64, like bool) {
 		a.liked[id] = true
 	} else {
 		delete(a.liked, id)
-	}
-}
-
-// setProgramLiked says the listener likes an episode, or doesn't, over
-// what NetEase may still answer of it.
-func (a *app) setProgramLiked(id int64, like bool) {
-	if a.likedPrograms == nil {
-		a.likedPrograms = map[int64]bool{}
-	}
-	a.likedPrograms[id] = like
-	delete(a.askedPrograms, id)
-}
-
-// askProgramLikes asks NetEase whether the listener likes the episodes
-// ids, those not asked about yet: NetEase lists no episodes they like.
-// An episode it doesn't answer of shows not liked, and isn't asked again.
-func (a *app) askProgramLikes(ids []int64) {
-	if a.profile == nil {
-		return
-	}
-	var ask []int64
-	for _, id := range ids {
-		if _, known := a.likedPrograms[id]; !known && !a.askedPrograms[id] {
-			ask = append(ask, id)
-		}
-	}
-	if len(ask) == 0 {
-		return
-	}
-	if a.askedPrograms == nil {
-		a.askedPrograms = map[int64]bool{}
-	}
-	for _, id := range ask {
-		a.askedPrograms[id] = true
-	}
-	uid := a.profile.UserID
-	go func() {
-		liked, _ := programsLiked(ask)
-		a.post(func() { a.programLikesAnswered(uid, ask, liked) })
-	}()
-}
-
-// programLikesAnswered takes NetEase's answer of whether uid likes the
-// episodes asked about.
-func (a *app) programLikesAnswered(uid int64, asked []int64, liked map[int64]bool) {
-	if a.profile == nil || a.profile.UserID != uid {
-		return
-	}
-	for _, id := range asked {
-		// A heart clicked meanwhile knows better.
-		if a.askedPrograms[id] {
-			a.setProgramLiked(id, liked[id])
-		}
 	}
 }
 
@@ -506,9 +413,6 @@ func (a *app) rowLikeButton(tr *qqmusic.Track, size float32, color s.Color, reve
 // out; unliking lets it give a little.
 func (a *app) likeButton(tr *qqmusic.Track, size float32, color s.Color, surface ...buttonSurface) ui.Element {
 	c := ui.Current()
-	if tr.ProgramID != 0 {
-		a.askProgramLikes([]int64{tr.ProgramID})
-	}
 	liked := func() bool {
 		a.viewRevision()
 		return a.isLiked(tr)

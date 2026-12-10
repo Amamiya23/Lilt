@@ -145,14 +145,6 @@ func (a *app) chartsPage() {
 // playlistCard is a square cover with the playlist's name below: it lifts
 // under the pointer, where a play button shows on it.
 func (a *app) playlistCard(pl *qqmusic.Playlist, allowHover ...func() bool) {
-	a.coverCard(pl.Name, pl.Cover(), pl.PlayCount, pl.UpdateFreq, func() { a.loadPlaylist(pl.ID, true) }, allowHover...).
-		OnClick(func() { a.open(route{page: pagePlaylist, id: pl.ID}) })
-}
-
-// coverCard is a playlist's card, or a podcast's: its cover, with how many
-// times it was played on it, over its name and a line under that. The
-// button on the cover calls play; it reports whether the rest was clicked.
-func (a *app) coverCard(name, cover string, playCount float64, sub string, play func(), allowHover ...func() bool) ui.Element {
 	p := a.pal
 	hover := ui.NewSignal(false)
 	var allow func() bool
@@ -166,26 +158,26 @@ func (a *app) coverCard(name, cover string, playCount float64, sub string, play 
 		return allow == nil || allow()
 	}
 	card := ui.ButtonBase().Style(style.Direction(style.Vertical), style.Gap(10), style.Align(style.Stretch), style.Justify(style.Start)).
-		FocusRing(false).Label(name).OnHover(hover.Set)
+		FocusRing(false).Label(pl.Name).OnHover(hover.Set)
 	card.Children(func() {
 		art := a.liftingCover(hovered)
 		art.Children(func() {
-			a.coverFill(cover, 400, 10)
-			if playCount > 0 {
+			a.coverFill(pl.Cover(), 400, 10)
+			if pl.PlayCount > 0 {
 				ui.Row().Style(style.Position(style.Absolute), style.Top(8), style.Right(8), style.Padding(2, 7), style.Radius(999),
 					style.Gap(3), style.Align(style.Center), style.Background(radixInk.Alpha(0.35)), style.TextColor(radixPaper)).Children(func() {
 					ui.Icon(iconHeadset).Style(style.Width(10), style.Height(10))
-					ui.Text(plays(playCount)).Style(style.FontSize(10.5), style.FontWeight(600))
+					ui.Text(plays(pl.PlayCount)).Style(style.FontSize(10.5), style.FontWeight(600))
 				})
 			}
-			a.coverPlayButton(hovered, play)
+			a.coverPlayButton(hovered, func() { a.loadPlaylist(pl.ID, true) })
 		})
-		ui.Text(name).Style(style.FontSize(13), style.FontWeight(500), style.MaxLines(2), style.LineHeight(1.35))
-		if sub != "" {
-			ui.Text(sub).Style(style.FontSize(12), style.TextColor(p.muted), style.SingleLine(true), style.Margin(-6, 0, 0, 0))
+		ui.Text(pl.Name).Style(style.FontSize(13), style.FontWeight(500), style.MaxLines(2), style.LineHeight(1.35))
+		if pl.UpdateFreq != "" {
+			ui.Text(pl.UpdateFreq).Style(style.FontSize(12), style.TextColor(p.muted), style.SingleLine(true), style.Margin(-6, 0, 0, 0))
 		}
 	})
-	return card
+	card.OnClick(func() { a.open(route{page: pagePlaylist, id: pl.ID}) })
 }
 
 // coverFill fills its parent with a cover, its corners rounded by radius.
@@ -200,8 +192,7 @@ func (a *app) coverFill(url string, px int, radius float32) {
 	})
 }
 
-// coverPlayButton plays a playlist or a podcast from its card, without
-// opening it.
+// coverPlayButton plays a collection directly from its cover.
 func (a *app) coverPlayButton(shown func() bool, play func()) {
 	ui.Show(shown, func() {
 		button := ui.ButtonBase().Key("play").Style(style.Position(style.Absolute), style.Bottom(10), style.Right(10),

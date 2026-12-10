@@ -346,10 +346,6 @@ func (a *app) searchPage() {
 			for i := range res.Users {
 				a.userRow(&res.Users[i], allowHover, glide)
 			}
-		case qqmusic.SearchPodcasts:
-			for i := range res.Podcasts {
-				a.podcastRow(&res.Podcasts[i], allowHover, glide)
-			}
 		}
 		if !d.page.loaded && d.page.loading {
 			a.playlistCardsSkeleton(a.pageShimmer(), a.columns(156), 156, false)

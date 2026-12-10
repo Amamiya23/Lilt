@@ -155,13 +155,10 @@ func (a *app) shortcuts() {
 	ui.Shortcut(0, ui.KeyEscape, guard(func() {
 		a.nowPlaying = false
 	}))
-	for i := range 9 {
+	for i, tab := range npTabs {
 		ui.Shortcut(ui.Cmd, ui.Key1+ui.Key(i), guard(func() {
 			if a.nowPlaying && a.pl.Current() != nil {
-				tabs := a.npTabs()
-				if i < len(tabs) {
-					a.choosePane(tabs[i].pane)
-				}
+				a.choosePane(tab.pane)
 			}
 		}))
 	}
@@ -247,10 +244,6 @@ func (a *app) load(r route) {
 		a.loadAlbum(r.id)
 	case pageUser:
 		a.loadUser(r.id)
-	case pagePodcast:
-		a.loadPodcast(r.id)
-	case pagePodcasts:
-		a.loadPodcastTab()
 	case pagePurchased:
 		a.loadPurchased(r.tab, false)
 	case pageSettings:
@@ -705,10 +698,6 @@ func (a *app) renderContent() {
 		a.albumPage()
 	case pageUser:
 		a.userPage()
-	case pagePodcast:
-		a.podcastPage()
-	case pagePodcasts:
-		a.podcastsPage()
 	case pagePurchased:
 		a.purchasedPage()
 	case pageSettings:

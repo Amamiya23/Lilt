@@ -362,7 +362,7 @@ func TestQueueRenameAndContextMenuRemove(t *testing.T) {
 			t.Fatalf("floating queue texts mismatch: %q", tt.Texts())
 		}
 
-		// Check Now Playing tabs for both song and episode.
+		// Check the Now Playing queue tab.
 		a.queueOpen = false
 		a.nowPlaying = true
 		a.refreshView()
@@ -372,13 +372,6 @@ func TestQueueRenameAndContextMenuRemove(t *testing.T) {
 			t.Fatalf("now playing song tabs mismatch: %q", tt.Texts())
 		}
 
-		a.pl.Cue([]qqmusic.Track{{ID: 901, ProgramID: 55, Name: "测试播客单集", Duration: 180000}})
-		a.pl.SetLyrics(nil)
-		a.refreshView()
-		tt.Frame()
-		if tt.HasText("待播清单") || !tt.HasText("播放列表") {
-			t.Fatalf("now playing episode tabs mismatch: %q", tt.Texts())
-		}
 	})
 
 	for _, surface := range []string{"popover", "nowplaying"} {
@@ -390,7 +383,6 @@ func TestQueueRenameAndContextMenuRemove(t *testing.T) {
 				{ID: 1, Name: "第一首", Duration: 200000},
 				{ID: 2, Name: "第二首", Duration: 200000},
 				{ID: 2, Name: "第二首重复", Duration: 200000},
-				{ID: 3, ProgramID: 88, PodcastID: 9, Name: "播客节目", Duration: 200000},
 			})
 			a.pl.SetLyrics(nil)
 			a.pl.Hold(18 * time.Second)
@@ -424,21 +416,11 @@ func TestQueueRenameAndContextMenuRemove(t *testing.T) {
 				t.Fatalf("%v; menu=%q", err, tt.Menu())
 			}
 			tt.Frame()
-			if a.pl.Current() == nil || a.pl.Current().ID != 1 || len(a.pl.Queue()) != 3 || !a.pl.Playing() {
+			if a.pl.Current() == nil || a.pl.Current().ID != 1 || len(a.pl.Queue()) != 2 || !a.pl.Playing() {
 				t.Fatalf("removing duplicate track disrupted playback: cur=%v len=%d playing=%v", a.pl.Current(), len(a.pl.Queue()), a.pl.Playing())
 			}
 			if a.pl.Queue()[1].Name != "第二首" {
 				t.Fatalf("removed wrong duplicate track: queue=%+v", a.pl.Queue())
-			}
-
-			// Remove podcast episode (ProgramID != 0) via right-click menu.
-			rightClickRow("播客节目")
-			if err := tt.ChooseMenuItem("移除歌曲"); err != nil {
-				t.Fatalf("podcast episode missing 移除歌曲: %v; menu=%q", err, tt.Menu())
-			}
-			tt.Frame()
-			if len(a.pl.Queue()) != 2 || a.pl.Current().ID != 1 {
-				t.Fatalf("removing podcast episode failed: cur=%v len=%d", a.pl.Current(), len(a.pl.Queue()))
 			}
 
 			// Remove the current track: advances to "第二首".

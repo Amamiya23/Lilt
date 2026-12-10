@@ -220,7 +220,7 @@ func (a *app) nowPlayingView() {
 		if tr == nil {
 			return composition{}
 		}
-		return composition{tr, a.art.get(qqmusic.Sized(tr.Album.PicURL, 600), artBackdrop), a.paneForTrack(tr)}
+		return composition{tr, a.art.get(qqmusic.Sized(tr.Album.PicURL, 600), artBackdrop), a.npPane}
 	})
 	track := func() *qqmusic.Track { return content.Get().track }
 	pane := func() int { return content.Get().pane }
@@ -328,30 +328,6 @@ func (a *app) nowPlayingView() {
 	})
 }
 
-func (a *app) paneForTrack(tr *qqmusic.Track) int {
-	pane := a.npPane
-	if tr.ProgramID == 0 {
-		if pane == paneProgram || pane == paneCaptions {
-			return a.lyricsPaneChosen()
-		}
-		return pane
-	}
-	switch pane {
-	case paneWall:
-		return paneQueue
-	case paneLyrics, paneStage:
-		if a.captionsOn() {
-			return paneCaptions
-		}
-		return paneProgram
-	case paneCaptions:
-		if !a.captionsShown() {
-			return paneProgram
-		}
-	}
-	return pane
-}
-
 func (a *app) nowPlayingBody(track func() *qqmusic.Track, selectedPane func() int, accent func() mygostyle.Color, w, h float32) {
 	pl := a.pl
 
@@ -416,8 +392,7 @@ func (a *app) nowPlayingBody(track func() *qqmusic.Track, selectedPane func() in
 			spriteTop := ui.NewSignal(float32(16))
 			coverCenter := ui.NewSignal(max(float32(120), (h-topBar())*0.36))
 			ui.Show(func() bool {
-				k := selectedPane()
-				return k != paneLyrics && k != paneCaptions
+				return selectedPane() != paneLyrics
 			}, func() {
 				ui.Box().Style(mygostyle.Height(spriteTop.Get))
 			})
@@ -454,10 +429,6 @@ func (a *app) nowPlayingBody(track func() *qqmusic.Track, selectedPane func() in
 					}
 				case paneComments:
 					a.commentsPane(parts.track)
-				case paneProgram:
-					a.programPane(parts.track)
-				case paneCaptions:
-					a.captionsPane(parts.track, h)
 				}
 			})
 		})
@@ -583,9 +554,7 @@ func reveal(e ui.Element, shown func() bool) ui.Element {
 	return e.Style(ui.LiveOpacity(fade))
 }
 
-// lyricsPaneChosen is the pane of lyrics the listener chose last: what
-// the app starts on, before the player is made. Now Playing shows an
-// episode's in place of either.
+// lyricsPaneChosen is the lyrics view the listener last chose.
 func (a *app) lyricsPaneChosen() int {
 	if a.settings.LyricsStage {
 		return paneStage
@@ -599,8 +568,6 @@ const (
 	paneQueue
 	paneStage
 	paneComments
-	paneProgram
-	paneCaptions
 	paneWall
 )
 
@@ -610,23 +577,19 @@ type npTab struct {
 	label string
 }
 
-// npTabs returns the tabs of Now Playing, in order, for what plays: ⌘1
-// chooses the first, ⌘2 the second, and on.
-func (a *app) npTabs() []npTab {
-	if tr := a.pl.Current(); tr != nil && tr.ProgramID != 0 {
-		tabs := []npTab{{paneProgram, "简介"}}
-		if a.captionsShown() {
-			tabs = append(tabs, npTab{paneCaptions, "字幕"})
-		}
-		return append(tabs, npTab{paneQueue, "播放列表"}, npTab{paneComments, "评论"})
-	}
-	return []npTab{{paneLyrics, "歌词"}, {paneStage, "律动"}, {paneQueue, "播放列表"}, {paneWall, "选歌"}, {paneComments, "评论"}}
+// npTabs lists the Now Playing panes in keyboard shortcut order.
+var npTabs = [...]npTab{
+	{paneLyrics, "歌词"},
+	{paneStage, "律动"},
+	{paneQueue, "播放列表"},
+	{paneWall, "选歌"},
+	{paneComments, "评论"},
 }
 
 func (a *app) paneTabs() {
-	ui.For(func() []npTab { a.viewRevision(); return a.npTabs() }, func(t npTab) int { return t.pane }, func(t npTab) {
+	for _, t := range npTabs {
 		a.paneTab(t.pane, t.label)
-	})
+	}
 }
 
 // choosePane shows pane i in Now Playing, remembering lyrics or the stage,

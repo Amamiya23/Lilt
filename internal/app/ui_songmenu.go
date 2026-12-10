@@ -42,10 +42,6 @@ func (a *app) queueSongItems(tr *qqmusic.Track, queueIndex int) func(m *ui.Menu)
 // it is listed in, if set.
 func (a *app) songItems(tr *qqmusic.Track, pid int64) func(m *ui.Menu) {
 	return func(m *ui.Menu) {
-		if tr.ProgramID != 0 {
-			a.programItems(m, tr)
-			return
-		}
 		m.Item("下一首播放").Disabled(!tr.Playable()).OnClick(a.action(func() {
 			a.pl.PlayNext(*tr)
 			a.toast = "已设为下一首播放"
@@ -91,19 +87,4 @@ func (a *app) songItems(tr *qqmusic.Track, pid int64) func(m *ui.Menu) {
 		}
 		a.playlistItems(m, tr, pid)
 	}
-}
-
-// programItems builds the menu of an episode: copying its title or the
-// link to its page, or opening its podcast's.
-func (a *app) programItems(m *ui.Menu, tr *qqmusic.Track) {
-	m.Item("复制节目名").OnClick(a.action(func() {
-		copyText(tr.Name)
-	}))
-	m.Item("复制链接").OnClick(a.action(func() {
-		copyText(tr.URL())
-	}))
-	m.Separator()
-	m.Item("查看播客").OnClick(a.action(func() {
-		a.openPage(route{page: pagePodcast, id: tr.PodcastID})
-	}))
 }

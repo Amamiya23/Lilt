@@ -263,16 +263,13 @@ func TestSongMenuPlayNextUnavailable(t *testing.T) {
 }
 
 // Clicking the current entry pauses and resumes without reloading its audio or
-// replacing the queue: song and episode rows used to start it over from zero.
+// replacing the queue. Song rows used to start playback over from zero.
 func TestCurrentEntryTogglesPlayback(t *testing.T) {
-	for _, page := range []string{"playlist", "daily picks", "song shelf", "queue", "podcast"} {
+	for _, page := range []string{"playlist", "daily picks", "song shelf", "queue"} {
 		t.Run(page, func(t *testing.T) {
 			a := newTestApp()
 			a.settings = defaultSettings()
 			tr := qqmusic.Track{ID: 7, Name: "宝船", Duration: 200000}
-			if page == "podcast" {
-				tr.ProgramID, tr.PodcastID = 70, 5
-			}
 			// The same song can be clicked in a list other than its queue.
 			listed := []qqmusic.Track{tr, {ID: 8, Name: "列表中的另一首", Duration: 200000}}
 			queued := []qqmusic.Track{tr, {ID: 9, Name: "原队列的下一首", Duration: 200000}}
@@ -289,10 +286,6 @@ func TestCurrentEntryTogglesPlayback(t *testing.T) {
 			a.pl.Attach(out)
 			defer out.Close()
 
-			pod := &qqmusic.Podcast{ID: 5, Name: "测试播客"}
-			pr := qqmusic.Program{ID: 70, Name: tr.Name, Duration: tr.Duration}
-			pr.MainSong.ID = tr.ID
-			d := &podcastData{podcast: pod, programs: []qqmusic.Program{pr}}
 			view := func() {
 				c := ui.Current()
 				a.pal = paletteFor(c.Theme())
@@ -308,8 +301,6 @@ func TestCurrentEntryTogglesPlayback(t *testing.T) {
 						a.songShelf(&qqmusic.SongShelf{Title: "歌曲推荐", Tracks: listed}, func() bool { return true })
 					case "queue":
 						a.queuePane()
-					case "podcast":
-						a.programRow(d, 0, a.pl.Current(), func() bool { return true }, nil)
 					}
 				})
 			}

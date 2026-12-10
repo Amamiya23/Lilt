@@ -218,6 +218,14 @@ func (a *app) cacheMigrationOverlay(inMain bool) {
 	})
 }
 
+// megabytes formats a cache size in MB or GB.
+func megabytes(n int64) string {
+	if n >= 1<<30 {
+		return fmt.Sprintf("%.2f GB", float64(n)/(1<<30))
+	}
+	return fmt.Sprintf("%d MB", n>>20)
+}
+
 func cacheMoveTargetLabel(target string) string {
 	if target == "" {
 		return "默认目录"

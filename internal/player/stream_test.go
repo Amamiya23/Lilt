@@ -168,7 +168,7 @@ func TestFLACMetadataLength(t *testing.T) {
 		t.Fatal(err)
 	}
 	ref := decodeAll(t, b)
-	start, err := flacDataStart(downloaded(b))
+	start, err := flacDataStart(downloaded(b), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -290,67 +290,6 @@ func TestStreamIntoCache(t *testing.T) {
 	}
 }
 
-// A second stream of the song, as transcribing an episode opens, decodes
-// it as the one that plays does. Closing it leaves the download to the
-// one that plays, and the one that plays closing leaves it what is in.
-func TestSharedStream(t *testing.T) {
-	b, err := os.ReadFile("testdata/seek.mp3")
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(b) }))
-	defer srv.Close()
-	c := NewCache(t.TempDir(), 1<<30)
-	ref := decodeAll(t, b)
-	ms := int64(len(ref)/2) * 1000 / 44100
-	readAll := func(s stream) []float32 {
-		var got []float32
-		buf := make([]float32, 4096)
-		for {
-			n, err := s.Read(buf)
-			got = append(got, buf[:n]...)
-			if err != nil || n == 0 {
-				return got
-			}
-		}
-	}
-
-	dl := c.download(t.Context(), 1, &qqmusic.Stream{URL: srv.URL, Size: int64(len(b)), Level: "exhigh", Type: "mp3"})
-	playing, err := openStream(dl, ms)
-	if err != nil {
-		t.Fatal(err)
-	}
-	shared, err := openShared(dl, ms)
-	if err != nil {
-		t.Fatal(err)
-	}
-	shared.Close()
-	if got := readAll(playing); len(got) != len(ref) || maxDiff(got, ref) != 0 {
-		t.Errorf("played %d of %d samples after the second stream closed", len(got), len(ref))
-	}
-	playing.Close()
-
-	kept, _, ok := c.lookup(1, "exhigh")
-	if !ok {
-		t.Fatal("not kept")
-	}
-	playing, _ = openStream(kept, ms)
-	shared, err = openShared(kept, ms)
-	if err != nil {
-		t.Fatal(err)
-	}
-	playing.Close()
-	if got := readAll(shared); len(got) != len(ref) || maxDiff(got, ref) != 0 {
-		t.Errorf("decoded %d of %d samples after the stream playing closed", len(got), len(ref))
-	}
-	shared.Close()
-	if _, err := openShared(kept, ms); err == nil {
-		t.Error("shared a song let go")
-	}
-}
-
-// A stream whose level would lead out of the cache's folder is played but
-// not kept. The level named the file, taken as the API sent it, so a level
 // of "/../../x" wrote the song and its JSON beside the cache instead.
 func TestCacheKeepsOnlyKnownLevels(t *testing.T) {
 	b, err := os.ReadFile("testdata/seek.mp3")
@@ -505,7 +444,7 @@ func TestStreamReadTimeoutOnlyWhenStalled(t *testing.T) {
 					}
 				}))
 			})
-			dl := startDownload(t.Context(), "https://audio.test/podcast", 0, nil, nil, nil)
+			dl := startDownload(t.Context(), "https://audio.test/song", 0, nil, nil, nil)
 			defer dl.Close()
 			data, err := io.ReadAll(&downloadReader{d: dl})
 			if string(data) != "audioaudioaudio" || err != nil {
@@ -591,7 +530,7 @@ func TestCacheFinalizesDuringPruneScan(t *testing.T) {
 	}
 }
 
-// Uncached audio used to retain the whole song in memory; temporary files keep seeks and shared decoding intact until the last reader closes.
+// Uncached audio uses a temporary file that supports seeking and is removed when playback closes.
 func TestUncachedStreamUsesTemporaryFile(t *testing.T) {
 	data, err := os.ReadFile("testdata/seek.flac")
 	if err != nil {
@@ -626,34 +565,22 @@ func TestUncachedStreamUsesTemporaryFile(t *testing.T) {
 					t.Fatal(err)
 				}
 				defer playing.Close()
-				shared, err := openShared(dl, 5000)
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer shared.Close()
 				buf := make([]float32, 4096)
-				checkSeek := func(s stream, at int64) {
-					t.Helper()
-					if err := s.SetPosition(at); err != nil {
+				for _, at := range []int64{123457, 50000} {
+					if err := playing.SetPosition(at); err != nil {
 						t.Fatal(err)
 					}
-					n, err := s.Read(buf)
+					n, err := playing.Read(buf)
 					if err != nil || n == 0 || maxDiff(buf[:n], ref[at*2:]) != 0 {
 						t.Fatalf("seek to %d did not return the original audio: %d samples, %v", at, n, err)
 					}
 				}
-				checkSeek(playing, 123457)
 				playing.Close()
-				if _, err := file.Stat(); err != nil {
-					t.Fatalf("closing playback removed the shared reader's file: %v", err)
-				}
-				checkSeek(shared, 50000)
-				shared.Close()
 				if _, err := file.Stat(); err == nil {
-					t.Fatalf("last reader left its temporary file open: %v", err)
+					t.Fatal("closing playback left its temporary file open")
 				}
 				if _, err := os.Stat(path); !os.IsNotExist(err) {
-					t.Fatalf("last reader left a temporary file: %v", err)
+					t.Fatalf("closing playback left a temporary file: %v", err)
 				}
 				if kept, _, ok := tc.cache.lookup(1, "lossless"); ok {
 					kept.Close()
@@ -671,7 +598,7 @@ func (r canceledDownloadReader) Read([]byte) (int, error) {
 	return 0, r.ctx.Err()
 }
 
-// Canceling an unfinished temporary download preserves bytes for a shared reader and removes its file after that reader leaves.
+// Aborting an unfinished fetch preserves buffered audio until playback closes.
 func TestTemporaryDownloadCancellation(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		data := []byte("already downloaded audio")
@@ -682,21 +609,22 @@ func TestTemporaryDownloadCancellation(t *testing.T) {
 		dl := cache.download(t.Context(), 1, &qqmusic.Stream{URL: "https://audio.test/song", Size: 1024})
 		defer dl.Close()
 		synctest.Wait()
-		if dl.file == nil || !dl.share() {
-			t.Fatal("temporary download could not be shared")
+		if dl.file == nil {
+			t.Fatal("temporary download has no file")
 		}
 		file, path := dl.file, dl.part
-		dl.Close()
+		dl.abort()
 		synctest.Wait()
 		if got := dl.peek(0, len(data)); !bytes.Equal(got, data) {
-			t.Fatalf("canceling playback lost downloaded audio: %q", got)
+			t.Fatalf("aborting the fetch lost downloaded audio: %q", got)
 		}
 		if _, err := file.Stat(); err != nil {
-			t.Fatalf("canceling playback removed the shared reader's file: %v", err)
+			t.Fatalf("aborting the fetch closed the playback file: %v", err)
 		}
-		dl.release()
+		dl.Close()
+		dl.waitReleased(t.Context())
 		if _, err := file.Stat(); err == nil {
-			t.Fatalf("canceled download left its temporary file open: %v", err)
+			t.Fatal("canceled download left its temporary file open")
 		}
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
 			t.Fatalf("canceled download left a temporary file: %v", err)
@@ -764,7 +692,7 @@ func TestTemporaryDownloadWriteFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dl := &download{file: f, part: path, n: int64(len(prefix)), size: 1024, cancel: func() {}, users: 1}
+	dl := &download{file: f, part: path, n: int64(len(prefix)), size: 1024, cancel: func() {}}
 	dl.cond.L = &dl.mu
 	defer dl.Close()
 	dl.write(tail)
@@ -782,7 +710,7 @@ func TestFLACNegativeSeekAndEmptyCacheRejected(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := openFLACStream(downloaded(b), false)
+	s, err := openFLACStream(downloaded(b), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -810,82 +738,5 @@ func TestFLACNegativeSeekAndEmptyCacheRejected(t *testing.T) {
 	if dl, _, ok := c.lookup(99, "exhigh"); ok {
 		dl.Close()
 		t.Fatal("cache lookup returned a 0-byte file")
-	}
-}
-
-func TestSharedStreamCancelsWaitWithoutAbortingDownload(t *testing.T) {
-	// 1. Stalled before header bytes arrive: canceling openSharedReserved unblocks and releases the ref without ending dl.
-	stalled := &download{size: 4096, cancel: func() {}, users: 1}
-	stalled.cond.L = &stalled.mu
-	defer stalled.Close()
-
-	if !stalled.share() {
-		t.Fatal("share failed")
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	openErr := make(chan error, 1)
-	go func() {
-		_, err := openSharedReserved(ctx, stalled, 60_000)
-		openErr <- err
-	}()
-	time.Sleep(20 * time.Millisecond)
-	cancel()
-	select {
-	case err := <-openErr:
-		if !errors.Is(err, context.Canceled) {
-			t.Fatalf("openSharedReserved err = %v, want context.Canceled", err)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("openSharedReserved stayed blocked after ctx cancel")
-	}
-	stalled.mu.Lock()
-	users, done := stalled.users, stalled.done
-	stalled.mu.Unlock()
-	if users != 1 || done {
-		t.Fatalf("stalled download state after shared cancel: users=%d done=%v, want users=1 done=false", users, done)
-	}
-
-	// 2. Stalled mid-file on FLAC: canceling ctx unblocks SetPosition and Read without aborting the shared download.
-	flacBytes, err := os.ReadFile("testdata/seek.flac")
-	if err != nil {
-		t.Fatal(err)
-	}
-	partial := &download{size: int64(len(flacBytes)), cancel: func() {}, users: 1}
-	partial.cond.L = &partial.mu
-	defer partial.Close()
-	// Provide header + initial audio bytes, leaving the tail undownloaded.
-	cut := min(len(flacBytes)/4, 16<<10)
-	partial.write(flacBytes[:cut])
-
-	if !partial.share() {
-		t.Fatal("share failed")
-	}
-	ctx2, cancel2 := context.WithCancel(context.Background())
-	s, err := openSharedReserved(ctx2, partial, 60_000)
-	if err != nil {
-		t.Fatalf("openSharedReserved on partial flac: %v", err)
-	}
-	defer s.Close()
-
-	seekErr := make(chan error, 1)
-	go func() {
-		// Seek into the undownloaded tail so SetPosition blocks waiting for future bytes.
-		seekErr <- s.SetPosition(s.Len() * 3 / 4)
-	}()
-	time.Sleep(20 * time.Millisecond)
-	cancel2()
-	select {
-	case err := <-seekErr:
-		if !errors.Is(err, context.Canceled) {
-			t.Fatalf("SetPosition err = %v, want context.Canceled", err)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("SetPosition stayed blocked after ctx cancel")
-	}
-	partial.mu.Lock()
-	done2 := partial.done
-	partial.mu.Unlock()
-	if done2 {
-		t.Fatal("canceling shared stream aborted the underlying download")
 	}
 }
