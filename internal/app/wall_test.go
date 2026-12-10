@@ -184,7 +184,7 @@ func TestWallHoverFollowsScrolledAndDraggedCovers(t *testing.T) {
 	}
 }
 
-// A short wall can still reveal the cover's caption during its entrance, when the wall sits below its layout box.
+// Both edges of a cover reveal its caption while the wall slides into place.
 func TestWallHoverDuringEntrance(t *testing.T) {
 	a := newTestApp()
 	a.settings = defaultSettings()
@@ -192,9 +192,12 @@ func TestWallHoverDuringEntrance(t *testing.T) {
 	a.pl.Cue([]qqmusic.Track{{ID: 1, Name: "Current"}, {ID: 2, Name: "Next", Artists: []qqmusic.Artist{{Name: "Next artist"}}}})
 	tt := ui.NewTester(func() { a.wall(220, 920, 400, 72, 112, 72) }, 920, 620)
 	cover := find(t, tt, "Next")
-	tt.MoveTo(ui.Point{X: cover.Center().X, Y: cover.Y + cover.H - 5})
-	if _, ok := tt.Find("Next artist"); !ok {
-		t.Fatal("the visible bottom of the entering cover did not reveal its caption")
+	for _, y := range []float32{cover.Y + 5, cover.Y + cover.H - 5} {
+		tt.MoveTo(ui.Point{X: 10, Y: cover.Center().Y})
+		tt.MoveTo(ui.Point{X: cover.Center().X, Y: y})
+		if _, ok := tt.Find("Next artist"); !ok {
+			t.Fatalf("hovering at y=%v on the entering cover %v did not reveal its caption", y, cover)
+		}
 	}
 	tt.MoveTo(ui.Point{X: 10, Y: cover.Center().Y})
 	if _, ok := tt.Find("Next artist"); ok {

@@ -260,11 +260,10 @@ func (a *app) wallGrid(y, w, h, top, foot, frost float32, queue []qqmusic.Track)
 			}
 			return -1
 		}
-		// OnPointerMove reports coordinates before poses, so map through the
-		// actual plane, including the entrance and Now Playing transforms.
+		// Map from the wall to the plane, whose scroll and drag offsets
+		// move the covers within the wall.
 		active.OnPointerMove(func(x, y float32) {
-			box := active.LayoutBounds()
-			px, py, ok := plane.WindowToLocal(box.X+x, box.Y+y)
+			px, py, ok := plane.WindowToLocal(active.LocalToWindow(x, y))
 			if !ok {
 				hover.Set(-1)
 				return

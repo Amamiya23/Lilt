@@ -19,8 +19,8 @@ func sidebarLooksOf() *sidebarLooks {
 		return &sidebarLooks{
 			sidebarStyle: style.Of(style.Overflow(style.Scroll), style.Padding(10), style.Gap(2), style.Background(style.Palette.Surface), style.NoShrink(true)),
 			sectionStyle: style.Of(style.Gap(2), style.NoShrink(true)),
-			sectionHead:  style.Of(style.Direction(style.Horizontal), style.Align(style.Center), style.Padding(4, 8), style.Radius(6), style.NoShrink(true)),
-			itemStyle: style.Of(style.Direction(style.Horizontal), style.Align(style.Center), style.Gap(8), style.Padding(6, 8), style.Radius(6), style.NoShrink(true),
+			sectionHead:  style.Of(style.Direction(style.Horizontal), style.Align(style.Center), style.Padding(4, 8), themedRadius(6), style.NoShrink(true)),
+			itemStyle: style.Of(style.Direction(style.Horizontal), style.Align(style.Center), style.Gap(8), style.Padding(6, 8), themedRadius(6), style.NoShrink(true),
 				style.NoWrap(true), style.Hover(style.Background(style.Palette.SurfaceHover))),
 			// An item chosen: in the accent while the sidebar has the focus, in
 			// gray otherwise, as AppKit's.

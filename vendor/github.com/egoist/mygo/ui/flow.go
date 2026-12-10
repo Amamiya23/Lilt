@@ -308,6 +308,17 @@ func (d *dynamic) run(fn func()) {
 	}
 }
 
+// kept returns the element that keeps what is made in id: the Dynamic's
+// own group for the group it builds a later run in aside, which goes once
+// the run went through, as a shortcut or a layer made in the run belongs
+// to it as it does in the first run.
+func (e *engine) kept(id nodeID) nodeID {
+	if id != 0 && id == e.building {
+		return e.replacing
+	}
+	return id
+}
+
 // replaced reports whether id is in what a Dynamic making its elements
 // anew replaces: it leaves once the run went through.
 func (e *engine) replaced(id nodeID) bool {

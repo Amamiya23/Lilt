@@ -128,7 +128,7 @@ func shortcutWhen(c *Context, mods Modifiers, key Key, when func() bool, fn func
 		panic(madeOutside())
 	}
 	e := c.e
-	s := &shortcut{mods: mods, key: key, fn: fn, at: c.parent, when: when}
+	s := &shortcut{mods: mods, key: key, fn: fn, at: e.kept(c.parent), when: when}
 	e.shortcuts = append(e.shortcuts, s)
 	reactive.OnCleanup(func() {
 		for i, o := range e.shortcuts {
@@ -694,8 +694,9 @@ func (e *engine) track(p Point) {
 	for id := e.hovered; id != 0; id = e.n(id).parent {
 		if xe := e.ext[id]; xe != nil && xe.onMove != nil {
 			r := e.absRect(id)
+			at := e.unpose(id, p)
 			fn := xe.onMove
-			e.handle(func() { fn(p.X-r.X, p.Y-r.Y) })
+			e.handle(func() { fn(at.X-r.X, at.Y-r.Y) })
 			break
 		}
 	}
@@ -1291,13 +1292,12 @@ func (e *engine) key(k KeyEvent) bool {
 		e.setFocus(0, false)
 		// An Escape nothing took is the window's too: a flyout closes on
 		// it (surface.Conn.Escape).
-		if k.Mods == 0 && e.escape != nil {
-			e.escape()
+		if k.Mods == 0 && e.escape != nil && e.escape() {
 			return true
 		}
 		// On a touch screen it is the system's back (Android's), which
-		// goes on to the Back key: letting go of the focus is not taking
-		// it.
+		// goes on to the Back key: letting go of the focus, or a window
+		// closing nothing, is not taking it.
 		return e.touch == nil
 	}
 	// What nothing took scrolls the container around the focus, or under

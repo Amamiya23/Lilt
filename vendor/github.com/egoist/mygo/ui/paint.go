@@ -188,8 +188,10 @@ type Painter struct {
 	// in device pixels, which every op it paints takes.
 	xf scene.Affine
 	// copying says the painter paints a copy of an element elsewhere, as
-	// one a drag shows under the pointer.
+	// one a drag shows under the pointer; copies are the layers it paints
+	// into in place of the elements' own (copyLayer).
 	copying bool
+	copies  map[*effectState]*effectState
 	// at is the element whose Draw function paints.
 	at nodeID
 	// ts is the text style of the text being painted, which painters of

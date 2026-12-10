@@ -414,8 +414,9 @@ type engine struct {
 	corners func() float64
 	cornerR float32
 	// escape does what an Escape nothing took does to the window
-	// (surface.Conn.Escape): a flyout closes.
-	escape func()
+	// (surface.Conn.Escape): a flyout closes. It reports whether it did
+	// anything.
+	escape func() bool
 	// web is the window's web views and views of the platform, a
 	// *webViews (webview.go); drop its drop targets, a *drops (drop.go);
 	// touches its fingers, a *touches (touches.go); glass its system's
@@ -1231,6 +1232,7 @@ func (e *engine) setTheme(t *Theme) {
 	if t = e.drawnTheme(t); t != e.theme {
 		text := t.Font != e.theme.Font || t.FontSize != e.theme.FontSize
 		spaced := t.Space(1) != e.theme.Space(1)
+		rounded := t.Radius != e.theme.Radius
 		old := e.theme
 		e.theme = t
 		e.bumpTextStyle()
@@ -1249,9 +1251,12 @@ func (e *engine) setTheme(t *Theme) {
 				}
 			}
 		}
-		if spaced {
-			// The widgets' metrics follow the Spacing (composeStyle).
+		if spaced || rounded {
+			// The widgets' metrics follow the Spacing, and their corners
+			// the Radius (composeStyle).
 			e.restyleAll()
+		}
+		if spaced {
 			bits |= dirtyLayout
 		}
 		e.markAll(bits)

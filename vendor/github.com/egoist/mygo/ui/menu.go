@@ -809,7 +809,7 @@ func (t *menuTrigger) close() {
 // its items, and menuHiStyle of the item highlighted.
 func menuStyle() style.Attr {
 	return style.Of(
-		style.Padding(4), style.Radius(8), style.MinWidth(160), style.Overflow(style.Scroll),
+		style.Padding(4), themedRadius(8), style.MinWidth(160), style.Overflow(style.Scroll),
 		style.Background(style.Palette.Background), style.BorderWidth(1), style.BorderColor(style.Palette.Border),
 		style.Shadow(style.BoxShadow{Y: 6, Blur: 20, Color: style.RGBA(0, 0, 0, 0.16)}),
 	)
@@ -820,7 +820,7 @@ func menuStyle() style.Attr {
 // leave it near 2:1 on the panel.
 func menuRowStyle() style.Attr {
 	return style.Of(
-		style.Direction(style.Horizontal), style.Align(style.Center), style.Gap(8), style.Padding(4, 8), style.MinHeight(24), style.Radius(5),
+		style.Direction(style.Horizontal), style.Align(style.Center), style.Gap(8), style.Padding(4, 8), style.MinHeight(24), themedRadius(5),
 	)
 }
 

@@ -449,15 +449,23 @@ func comboLooksOf() *comboLooks {
 // themedOptions makes the options of cb with the theme's look: those
 // that options returns, which it follows.
 func (cb *ComboboxParts) themedOptions(options func() []string) {
+	// The popup, its expanded state and the rows share the same options.
+	// Reopening computes them again even if the source is a plain slice.
+	items := NewMemoFunc(func() []string {
+		if !cb.open.Get() {
+			return nil
+		}
+		return options()
+	}, nil)
 	l := comboLooksOf()
 	cb.Popup(func(panel Element) {
 		panel.baseStyle(l.panel)
-		For(options, func(s string) string { return s }, func(o string) {
+		For(items, func(s string) string { return s }, func(o string) {
 			cb.Item(o).Label(o).baseStyle(l.option).Children(func() {
 				Text(o).Style(style.SingleLine(true))
 			})
 		})
 	})
 	// The options show only while there are some.
-	cb.has = func() bool { return len(options()) > 0 }
+	cb.has = func() bool { return len(items.Get()) > 0 }
 }

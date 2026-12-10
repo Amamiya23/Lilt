@@ -46,7 +46,7 @@ func NewSet[K comparable](keys ...K) *Set[K] { return reactive.NewSet(keys...) }
 // function makes, as wide as the list, rounded as it shows chosen.
 var (
 	listStyle    = &lazyStyle{make: func() style.Attr { return style.Overflow(style.Scroll) }}
-	listRowStyle = &lazyStyle{make: func() style.Attr { return style.Radius(6) }}
+	listRowStyle = &lazyStyle{make: func() style.Attr { return themedRadius(6) }}
 	// Chosen in a collection without the focus, and with it.
 	chosenDim   = &lazyStyle{make: func() style.Attr { return style.Background(style.Palette.SurfacePressed) }}
 	chosenFocus = &lazyStyle{make: func() style.Attr {
