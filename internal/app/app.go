@@ -78,6 +78,8 @@ type app struct {
 	pl            *player.Player
 	pal           palette
 
+	refreshWindowButtons func()
+
 	route   route
 	history []route
 	forward []route // the pages gone back from, the last first to go to
@@ -421,12 +423,8 @@ func (a *app) canHideOnClose() bool {
 	return runtime.GOOS == "darwin" || a.tray != nil
 }
 
-// Breeze can clip KDE's window decoration SVGs when GTK uses the theme's
-// fixed background size. Fit the images within MyGo's native buttons,
-// keeping the theme's icons and states as well as GTK's window actions.
-const linuxWindowButtonsCSS = `headerbar.mygo-window-controls button.titlebutton {
-	background-size: contain;
-}`
+// Linux installs the Breeze workaround after GTK starts and returns its refresh callback.
+var styleWindowButtons = func() func() { return nil }
 
 // Run runs the app until it quits.
 func Run() error {
@@ -436,8 +434,6 @@ func Run() error {
 	if !mygo.App.RequestSingleInstanceLock() {
 		return nil
 	}
-	// MyGo loads this sheet when GTK starts and reports any parse error.
-	mygo.Theme.SetGTKCSS(linuxWindowButtonsCSS)
 	moveOldData()
 	a := &app{
 		homeLoading: true,
@@ -458,6 +454,7 @@ func Run() error {
 		a.settings = loadSettings()
 		a.startUpdateChecks()
 		a.settings.applyAppearance()
+		a.refreshWindowButtons = styleWindowButtons()
 		a.npPane = a.lyricsPaneChosen()
 		// Before the window: on Windows it lays out its content as it is
 		// made, and the view asks the player what plays.
