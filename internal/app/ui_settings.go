@@ -66,6 +66,9 @@ func (a *app) openSettings() {
 func (a *app) changed() {
 	a.settings.save()
 	a.settings.applyAppearance()
+	if a.refreshWindowButtons != nil {
+		a.refreshWindowButtons()
+	}
 	if a.notch != nil {
 		a.notch.setEnabled(a.settings.Notch)
 	}

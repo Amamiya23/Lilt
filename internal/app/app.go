@@ -78,6 +78,8 @@ type app struct {
 	pl            *player.Player
 	pal           palette
 
+	refreshWindowButtons func()
+
 	route   route
 	history []route
 	forward []route // the pages gone back from, the last first to go to
@@ -421,31 +423,8 @@ func (a *app) canHideOnClose() bool {
 	return runtime.GOOS == "darwin" || a.tray != nil
 }
 
-// Use GTK's symbolic icons in every state so their position stays fixed.
-// Give the buttons the same compact, circular feedback as the page toolbar.
-const linuxWindowButtonsCSS = `headerbar.mygo-window-controls windowcontrols button {
-	min-width: 30px;
-	min-height: 30px;
-	margin: 0;
-	padding: 0;
-	border: none;
-	border-radius: 999px;
-	background: none;
-	box-shadow: none;
-	-gtk-icon-source: initial;
-}
-headerbar.mygo-window-controls windowcontrols button:hover {
-	background-color: alpha(currentColor, 0.07);
-}
-headerbar.mygo-window-controls windowcontrols button:active {
-	background-color: alpha(currentColor, 0.11);
-}
-headerbar.mygo-window-controls windowcontrols button image {
-	color: inherit;
-	padding: 0;
-	background: none;
-	box-shadow: none;
-}`
+// Linux installs the Breeze workaround after GTK starts and returns its refresh callback.
+var styleWindowButtons = func() func() { return nil }
 
 // Run runs the app until it quits.
 func Run() error {
@@ -455,8 +434,6 @@ func Run() error {
 	if !mygo.App.RequestSingleInstanceLock() {
 		return nil
 	}
-	// MyGo loads this sheet when GTK starts and reports any parse error.
-	mygo.Theme.SetGTKCSS(linuxWindowButtonsCSS)
 	moveOldData()
 	a := &app{
 		homeLoading: true,
@@ -477,6 +454,7 @@ func Run() error {
 		a.settings = loadSettings()
 		a.startUpdateChecks()
 		a.settings.applyAppearance()
+		a.refreshWindowButtons = styleWindowButtons()
 		a.npPane = a.lyricsPaneChosen()
 		// Before the window: on Windows it lays out its content as it is
 		// made, and the view asks the player what plays.
