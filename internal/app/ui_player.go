@@ -250,7 +250,7 @@ func (a *app) playbackPosition() *ui.Signal[time.Duration] {
 			cancel = c.After(delay, tick)
 		}
 	}
-	ui.Effect(func() { a.viewRevision(); tick() })
+	ui.Watch(a.viewRevision, func(_, _ uint64) { tick() })
 	ui.OnCleanup(func() {
 		if cancel != nil {
 			cancel()

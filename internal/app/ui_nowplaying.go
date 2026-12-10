@@ -173,9 +173,12 @@ func (a *app) nowPlayingLayer() {
 			ui.Box().Key("card").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Dynamic(func() mygostyle.Attr {
 				r, size := inset()
 				y := np.shift.Get()
-				return mygostyle.Of(mygostyle.Left(r.X), mygostyle.Top(r.Y), mygostyle.Width(r.W), mygostyle.Height(r.H),
-					mygostyle.Overflow(mygostyle.Clip), mygostyle.Radius(npFromRadius*(1-np.progress.Get())+28*clamp01(y/120)),
-					mygostyle.Origin(0.5, 0), mygostyle.Y(y), mygostyle.Scale(1-0.12*clamp01(y/max(size.Height, 1))))
+				attrs := mygostyle.Of(mygostyle.Left(r.X), mygostyle.Top(r.Y), mygostyle.Width(r.W), mygostyle.Height(r.H),
+					mygostyle.Overflow(mygostyle.Clip), mygostyle.Radius(npFromRadius*(1-np.progress.Get())+28*clamp01(y/120)))
+				if y != 0 {
+					return mygostyle.Of(attrs, mygostyle.Origin(0.5, 0), mygostyle.Y(y), mygostyle.Scale(1-0.12*clamp01(y/max(size.Height, 1))))
+				}
+				return attrs
 			})).Children(func() {
 				ui.Box().Key("canvas").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Dynamic(func() mygostyle.Attr {
 					r, size := inset()
@@ -270,26 +273,33 @@ func (a *app) nowPlayingView() {
 	})
 	accent := func() mygostyle.Color { return tint().Mix(white, 0.45) }
 	root.Children(func() {
+		// Fade the backdrop inside its painter instead of wrapping it in a
+		// LiveOpacity container, which would otherwise allocate scaled offscreen
+		// group layers during the open/close transition.
+		bloomOpacity := ui.NewMemo(func() float32 {
+			if c.Preferences().ReduceMotion {
+				return 1
+			}
+			return smoothstep(0.05, 0.55, a.npProgress())
+		})
 		// The shaded cover fills the window beneath all the controls.
 		ui.Box().Key("bloom").Style(fullPlaybackLayer(),
-			ui.LiveOpacity(func() float32 {
-				if c.Preferences().ReduceMotion {
-					return 1
-				}
-				return smoothstep(0.05, 0.55, a.npProgress())
-			}),
 			mygostyle.Dynamic(func() mygostyle.Attr {
+				if c.Preferences().ReduceMotion {
+					return mygostyle.Attr{}
+				}
+				p := a.npProgress()
+				if p >= 1 {
+					return mygostyle.Attr{}
+				}
 				box := size.Get()
 				from := a.npFromRect(box.Width, box.Height)
-				return mygostyle.Origin((from.X+24)/max(box.Width, 1), (from.Y+24)/max(box.Height, 1))
-			}),
-			mygostyle.Scale(func() float32 {
-				if c.Preferences().ReduceMotion {
-					return 1
-				}
-				return 1 + 0.3*(1-a.npProgress())
+				return mygostyle.Of(
+					mygostyle.Origin((from.X+24)/max(box.Width, 1), (from.Y+24)/max(box.Height, 1)),
+					mygostyle.Scale(1+0.3*(1-p)),
+				)
 			})).PassThrough(true).Children(func() {
-			ui.DynamicOn(background.Get, func(art *artwork) { a.backdrop(art, ui.Untrack(tint)) })
+			ui.DynamicOn(background.Get, func(art *artwork) { a.backdropWithOpacity(art, ui.Untrack(tint), bloomOpacity) })
 		})
 		ui.Column().Style(fullPlaybackLayer(), mygostyle.Padding(topBar(), 0, 0, 0)).Children(func() {
 			type layout struct {
@@ -650,10 +660,11 @@ func (a *app) stageBar(tr *qqmusic.Track, art *artwork, accent mygostyle.Color) 
 		ui.Row().Style(mygostyle.Gap(14), mygostyle.Align(mygostyle.Center)).Children(func() {
 			ui.Row().Style(mygostyle.Grow(1), mygostyle.Basis(0), mygostyle.MinWidth(0), mygostyle.Gap(12), mygostyle.Align(mygostyle.Center)).Children(func() {
 				if bmp := bitmap(art); bmp != nil {
+					radius := ui.NewMemo(func() float32 { return a.npRadius(c, 8, 44) })
 					cov := a.npMorph(ui.Box().Key(tr.ID).Style(mygostyle.Width(44), mygostyle.Height(44),
-						mygostyle.Radius(func() float32 { return a.npRadius(c, 8, 44) }), mygostyle.Overflow(mygostyle.Clip)))
+						mygostyle.Radius(radius.Get)))
 					in := artIn(cov, bmp)
-					cov.Children(func() { artImage(bmp, 0, in) })
+					cov.Children(func() { artImage(bmp, radius.Get, in) })
 				}
 				a.npRise(ui.Row().Style(mygostyle.Shrink(1), mygostyle.MinWidth(0), mygostyle.Gap(12), mygostyle.Align(mygostyle.Center)), 3).Children(func() {
 					ui.Column().Style(mygostyle.Shrink(1), mygostyle.MinWidth(0), mygostyle.Gap(2)).Children(func() {
@@ -907,7 +918,13 @@ func (a *app) timedLines(scroll ui.Element, lines []lyrics.Line, appearance func
 			cancel = c.After(wait, tick)
 		}
 	}
-	ui.Effect(func() { a.viewRevision(); windowHidden.Get(); tick() })
+	type lyricTickKey struct {
+		rev    uint64
+		hidden bool
+	}
+	ui.Watch(func() lyricTickKey {
+		return lyricTickKey{a.viewRevision(), windowHidden.Get()}
+	}, func(_, _ lyricTickKey) { tick() })
 	ui.OnCleanup(func() {
 		if cancel != nil {
 			cancel()
@@ -929,7 +946,7 @@ func (a *app) timedLines(scroll ui.Element, lines []lyrics.Line, appearance func
 		y, maxY float32
 		moving  bool
 	}
-	followY := place.Y()
+	followY := ui.Untrack(place.Y)
 	ui.Watch(func() scrollPosition {
 		return scrollPosition{place.Y(), place.MaxY(), place.Scrolling()}
 	}, func(next, previous scrollPosition) {

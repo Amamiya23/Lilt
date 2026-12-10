@@ -87,12 +87,13 @@ func (a *app) dailyCard(now time.Time, allowHover func() bool) {
 		return style.BoxShadow{Y: 14 + 8*v, Blur: 34 + 12*v, Spread: -14, Color: a.pal.cardShade}
 	}))
 	lit := ui.AnimateTo(func() float32 {
+		in := hovered()
 		switch {
 		case playing:
 			return 1
 		case ours:
 			return 0.55
-		case hovered():
+		case in:
 			return 0.35
 		}
 		return 0
@@ -101,10 +102,11 @@ func (a *app) dailyCard(now time.Time, allowHover func() bool) {
 	// The record: tucked in, out a little under the pointer, out while it
 	// plays.
 	out := ui.AnimateTo(func() float32 {
+		in := hovered()
 		if ours {
 			return 1
 		}
-		return 0.6 * b2f(hovered())
+		return 0.6 * b2f(in)
 	}, ui.Animation{Spring: ui.SpringOptions{Duration: 700 * time.Millisecond, Bounce: 0.25}})
 	showStack, showPicks, showDay := inner >= 620, inner >= 1040, inner >= 900
 

@@ -136,7 +136,7 @@ func (a *app) searchField() {
 	if a.historyScroll == nil {
 		a.historyScroll = ui.NewScrollState()
 	}
-	p, sp := a.pal, a.sidebarColors(c)
+	p, sp := a.pal, a.sidebarColorsPeek(c)
 	field := ui.Row().Key("search-field").Style(
 		style.Height(32), style.Padding(0, 10), style.Gap(7), style.Radius(9), style.Align(style.Center), style.Margin(0, 0, 14, 0),
 		style.Background(sp.searchBg), style.BorderWidth(1), style.BorderColor(sp.searchBorder),

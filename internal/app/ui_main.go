@@ -349,7 +349,7 @@ func (a *app) sidebar() {
 		}
 		return s.Padding(pad, 14, 14, 14)
 	}), s.Gap(4)).DragWindow()
-	glide := hoverGlide(side, a.sidebarColors(c).hoverFill, 8, 220*time.Millisecond, 0, 0)
+	glide := hoverGlide(side, a.sidebarColorsPeek(c).hoverFill, 8, 220*time.Millisecond, 0, 0)
 	if a.navScroll == nil {
 		a.navScroll = ui.NewScrollState()
 	}
@@ -423,7 +423,7 @@ func (a *app) styleSidebarItem(b ui.Element, selected, allowHover bool) {
 	p := a.pal
 	bg := s.Transparent
 	if selected {
-		bg = a.sidebarColors(ui.Current()).selectedBg
+		bg = a.sidebarColorsPeek(ui.Current()).selectedBg
 	}
 	// Keep the existing inset without drawing a frame around the selection.
 	b.Checked(selected).Style(s.BorderWidth(1), s.BorderColor(s.Transparent), s.Background(bg))
@@ -456,9 +456,19 @@ type sidebarPalette struct {
 // sidebarColors returns material-aware neutral overlays for solid, Mica and
 // Acrylic sidebars in both light and dark appearances.
 func (a *app) sidebarColors(c *ui.Context) sidebarPalette {
+	return a.sidebarColorsFor(c.Vibrancy().Get())
+}
+
+// sidebarColorsPeek reads sidebar colors without subscribing to Vibrancy; use
+// inside subtrees already rebuilt by sidebarColors.
+func (a *app) sidebarColorsPeek(c *ui.Context) sidebarPalette {
+	return a.sidebarColorsFor(c.Vibrancy().Peek())
+}
+
+func (a *app) sidebarColorsFor(vibrancyActive bool) sidebarPalette {
 	dark := a.pal.dark
 	vibrancy := a.settings.sidebarVibrancy()
-	solid := vibrancy == mygo.VibrancyNone || !c.Vibrancy().Get()
+	solid := vibrancy == mygo.VibrancyNone || !vibrancyActive
 	acrylic := !solid && runtime.GOOS == "windows" && vibrancy == mygo.VibrancyAcrylic
 
 	if !dark {

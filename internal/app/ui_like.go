@@ -436,7 +436,7 @@ func (a *app) likeButton(tr *qqmusic.Track, size float32, color s.Color, surface
 			}
 			return "喜欢"
 		}
-		button := roundButton(size, color, label(), surface...).Label(label).Style(s.Scale(scale.Get))
+		button := roundButton(size, color, ui.Untrack(label), surface...).Label(label).Style(s.Scale(scale.Get))
 		button.Children(func() {
 			ui.Icon(func() *ui.SVG {
 				if liked() {

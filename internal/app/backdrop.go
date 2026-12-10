@@ -375,6 +375,10 @@ func backdropCanvasSize(r ui.Rect, scale float32, mode string, gpu bool) (int, i
 
 // backdrop paints the selected backdrop behind Now Playing.
 func (a *app) backdrop(art *artwork, tint mygostyle.Color) {
+	a.backdropWithOpacity(art, tint, nil)
+}
+
+func (a *app) backdropWithOpacity(art *artwork, tint mygostyle.Color, opacity *ui.Memo[float32]) {
 	c := ui.Current()
 	pl := a.pl
 	el := ui.Box().Style(fullPlaybackLayer()).PassThrough(true)
@@ -388,8 +392,21 @@ func (a *app) backdrop(art *artwork, tint mygostyle.Color) {
 			still, playing bool
 		}{a.settings.backdropStyle(), c.Preferences().ReduceMotion, pl.Playing()}
 	})
-	ui.Effect(func() { settings.Get(); el.Repaint() })
+	ui.Effect(func() {
+		settings.Get()
+		if opacity != nil {
+			opacity.Get()
+		}
+		el.Repaint()
+	})
 	el.Draw(func(p *ui.Painter, r ui.Rect) {
+		alpha := float32(1)
+		if opacity != nil {
+			alpha = opacity.Peek()
+			if alpha <= 0 {
+				return
+			}
+		}
 		prefs := settings.Peek()
 		style, still := prefs.style, prefs.still
 		gpu := p.Accelerated()
@@ -440,7 +457,7 @@ func (a *app) backdrop(art *artwork, tint mygostyle.Color) {
 			})
 		}
 		layers := bd.layers(now)
-		paintBackdropLayers(p, layers[:len(bd.trails)+1], ui.Rect{}, r, 1)
+		paintBackdropLayers(p, layers[:len(bd.trails)+1], ui.Rect{}, r, alpha)
 		if len(bd.trails) > 0 {
 			p.RepaintNext()
 		}

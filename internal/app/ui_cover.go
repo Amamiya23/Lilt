@@ -262,16 +262,19 @@ func (a *app) npCover(tr *qqmusic.Track, size, enter float32) {
 			return scale
 		})
 		box.Children(func() {
-			ui.Box().Style(fullPlaybackLayer(), s.Radius(radius.Get), s.Overflow(s.Clip), s.Background(white.Alpha(0.08))).
-				Children(func() {
-					ui.DynamicOn(func() *artwork {
-						a.artRevision()
-						return a.art.get(qqmusic.Sized(tr.Album.PicURL, 600), artBackdrop)
-					}, func(art *artwork) {
-						bmp := bitmap(art)
-						artImage(bmp, 0, artIn(box, bmp))
-					})
-				})
+			// Apply radius directly on the cover image instead of Overflow(Clip)
+			// on a transformed parent, which would force per-frame CPU clip masks.
+			ui.DynamicOn(func() *artwork {
+				a.artRevision()
+				return a.art.get(qqmusic.Sized(tr.Album.PicURL, 600), artBackdrop)
+			}, func(art *artwork) {
+				bmp := bitmap(art)
+				in := artIn(box, bmp)
+				if in < 1 {
+					ui.Box().Style(fullPlaybackLayer(), s.Radius(radius.Get), s.Background(white.Alpha(0.08)))
+				}
+				artImage(bmp, radius.Get, in)
+			})
 			light := ui.Box().Style(fullPlaybackLayer()).PassThrough(true)
 			ui.Effect(func() { radius.Get(); gx.Get(); gy.Get(); shine.Get(); light.Repaint() })
 			light.Draw(func(p *ui.Painter, r ui.Rect) {

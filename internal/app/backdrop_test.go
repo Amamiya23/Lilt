@@ -75,6 +75,44 @@ func TestBackdropReleasesOnNowPlayingClose(t *testing.T) {
 	}
 }
 
+// Now Playing's bloom transition used to wrap the backdrop in a scaled
+// LiveOpacity container, causing MyGo's group layer to allocate oversized
+// backdrop canvases above the window's physical resolution.
+func TestNowPlayingBloomAvoidsOversizedBackdropCanvas(t *testing.T) {
+	const width, height, scale = 920, 620, 2
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.pl.Cue([]qqmusic.Track{{ID: 1, Name: "Song", Duration: 180000}})
+
+	tt := ui.NewTester(a.view, width, height)
+	tt.SetScale(scale)
+	tt.Frame()
+
+	a.nowPlaying = true
+	a.refreshView()
+	maxW, maxH := width*scale, height*scale
+	sawCanvas := false
+	for range 40 {
+		tt.Advance(16 * time.Millisecond)
+		if cv := a.backdropCache.canvas; cv != nil {
+			sawCanvas = true
+			if w, h := cv.Size(); w > maxW || h > maxH {
+				t.Fatalf("backdrop canvas grew to %dx%d during bloom transition, want <= %dx%d", w, h, maxW, maxH)
+			}
+		}
+	}
+	if !sawCanvas {
+		t.Fatal("expected backdrop canvas to be created during Now Playing transition")
+	}
+
+	a.nowPlaying = false
+	a.refreshView()
+	tt.Advance(time.Second)
+	if a.backdropCache.canvas != nil || a.backdropCache.before != nil || len(a.backdropCache.trails) != 0 {
+		t.Fatal("backdrop canvases were not released after closing Now Playing")
+	}
+}
+
 func backdropTestArt(tint color.Color) *artwork {
 	cover := image.NewRGBA(image.Rect(0, 0, 32, 32))
 	draw.Draw(cover, cover.Bounds(), image.NewUniform(tint), image.Point{}, draw.Src)

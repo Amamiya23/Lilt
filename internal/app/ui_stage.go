@@ -188,7 +188,13 @@ func (a *app) stage(tr *qqmusic.Track, accent style.Color) {
 					}
 				}
 			}
-			ui.Effect(func() { a.viewRevision(); c.WindowHidden().Get(); tick() })
+			type stageTickKey struct {
+				rev    uint64
+				hidden bool
+			}
+			ui.Watch(func() stageTickKey {
+				return stageTickKey{a.viewRevision(), c.WindowHidden().Get()}
+			}, func(_, _ stageTickKey) { tick() })
 			ui.Watch(func() bool { return dim.Get() < 0.98 }, func(_, _ bool) { tick() })
 			ui.OnCleanup(func() {
 				if cancel != nil {
