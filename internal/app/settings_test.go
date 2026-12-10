@@ -429,6 +429,56 @@ func TestSettingsWindowFollowsAppearance(t *testing.T) {
 	}
 }
 
+func TestSystemAppearanceAppliesAndRefreshes(t *testing.T) {
+	originalSetSource := setThemeSource
+	t.Cleanup(func() { setThemeSource = originalSetSource })
+
+	var applied, refreshed mygo.ThemeSource
+	var refreshes int
+	setThemeSource = func(source mygo.ThemeSource) { applied = source }
+	a := &app{
+		settings:         defaultSettings(),
+		systemAppearance: mygo.ThemeLight,
+		refreshWindowChrome: func() {
+			refreshed = applied
+			refreshes++
+		},
+	}
+	check := func(want mygo.ThemeSource, wantRefreshes int) {
+		t.Helper()
+		if applied != want || refreshed != want || refreshes != wantRefreshes {
+			t.Fatalf("applied %q, styled %q after %d refreshes; want %q after %d refreshes",
+				applied, refreshed, refreshes, want, wantRefreshes)
+		}
+	}
+
+	a.applyAppearance()
+	check(mygo.ThemeLight, 1)
+	a.systemAppearanceChanged(mygo.ThemeDark)
+	check(mygo.ThemeDark, 2)
+	a.systemAppearanceChanged(mygo.ThemeDark)
+	check(mygo.ThemeDark, 2)
+
+	a.settings.Appearance = "light"
+	a.changed()
+	check(mygo.ThemeLight, 3)
+	a.systemAppearanceChanged(mygo.ThemeLight)
+	check(mygo.ThemeLight, 3)
+
+	a.settings.Appearance = "dark"
+	a.changed()
+	check(mygo.ThemeDark, 4)
+	a.systemAppearanceChanged(mygo.ThemeDark)
+	a.systemAppearanceChanged(mygo.ThemeLight)
+	check(mygo.ThemeDark, 4)
+
+	a.settings.Appearance = "system"
+	a.changed()
+	check(mygo.ThemeLight, 5)
+	a.systemAppearanceChanged(mygo.ThemeSystem)
+	check(mygo.ThemeSystem, 6)
+}
+
 // Turning off automatic checks saves the listener's choice for the next launch.
 func TestSettingsDisableAutomaticUpdateChecks(t *testing.T) {
 	a := newTestApp()

@@ -78,7 +78,8 @@ type app struct {
 	pl            *player.Player
 	pal           palette
 
-	refreshWindowButtons func()
+	refreshWindowChrome func()
+	systemAppearance    mygo.ThemeSource
 
 	route   route
 	history []route
@@ -423,8 +424,8 @@ func (a *app) canHideOnClose() bool {
 	return runtime.GOOS == "darwin" || a.tray != nil
 }
 
-// Linux installs the Breeze workaround after GTK starts and returns its refresh callback.
-var styleWindowButtons = func() func() { return nil }
+// Linux styles the GTK window and returns a callback to refresh its style.
+var styleWindowChrome = func(*mygo.Window) func() { return nil }
 
 // Run runs the app until it quits.
 func Run() error {
@@ -453,8 +454,8 @@ func Run() error {
 	mygo.App.WhenReady(func() {
 		a.settings = loadSettings()
 		a.startUpdateChecks()
-		a.settings.applyAppearance()
-		a.refreshWindowButtons = styleWindowButtons()
+		a.systemAppearance = watchSystemAppearance(a.systemAppearanceChanged)
+		a.applyAppearance()
 		a.npPane = a.lyricsPaneChosen()
 		// Before the window: on Windows it lays out its content as it is
 		// made, and the view asks the player what plays.
@@ -492,6 +493,7 @@ func Run() error {
 			BackgroundColor:      "light-dark(#fbfdfc, #101211)",
 			Content:              ui.View(a.view),
 		})
+		a.refreshWindowChrome = styleWindowChrome(a.win)
 		if runtime.GOOS == "windows" {
 			a.thumbnailBar.set = a.win.SetThumbBar
 			a.thumbnailBar.dark = taskbarUsesDarkTheme

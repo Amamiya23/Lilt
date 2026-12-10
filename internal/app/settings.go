@@ -343,15 +343,42 @@ func (s settings) sidebarVibrancy() mygo.Vibrancy {
 	}
 }
 
-// applyAppearance makes the windows light, dark, or follow the system.
-func (s settings) applyAppearance() {
+func (s settings) appearanceSource() mygo.ThemeSource {
 	switch s.Appearance {
 	case "light":
-		mygo.Theme.SetSource(mygo.ThemeLight)
+		return mygo.ThemeLight
 	case "dark":
-		mygo.Theme.SetSource(mygo.ThemeDark)
+		return mygo.ThemeDark
 	default:
-		mygo.Theme.SetSource(mygo.ThemeSystem)
+		return mygo.ThemeSystem
+	}
+}
+
+// Linux can supply a system preference explicitly when GTK and the portal disagree.
+var watchSystemAppearance = func(func(mygo.ThemeSource)) mygo.ThemeSource { return mygo.ThemeSystem }
+
+var setThemeSource = mygo.Theme.SetSource
+
+func (a *app) applyAppearance() {
+	source := a.settings.appearanceSource()
+	if source == mygo.ThemeSystem && a.systemAppearance != "" {
+		source = a.systemAppearance
+	}
+	setThemeSource(source)
+	// GTK may already have the requested scheme, so setting it need not
+	// emit another theme notification after the Lilt appearance changes.
+	if a.refreshWindowChrome != nil {
+		a.refreshWindowChrome()
+	}
+}
+
+func (a *app) systemAppearanceChanged(source mygo.ThemeSource) {
+	if a.systemAppearance == source {
+		return
+	}
+	a.systemAppearance = source
+	if a.settings.appearanceSource() == mygo.ThemeSystem {
+		a.applyAppearance()
 	}
 }
 
