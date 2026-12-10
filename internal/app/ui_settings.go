@@ -65,10 +65,7 @@ func (a *app) openSettings() {
 // changed applies the settings everywhere and keeps them.
 func (a *app) changed() {
 	a.settings.save()
-	a.settings.applyAppearance()
-	if a.refreshWindowButtons != nil {
-		a.refreshWindowButtons()
-	}
+	a.applyAppearance()
 	if a.notch != nil {
 		a.notch.setEnabled(a.settings.Notch)
 	}
