@@ -385,6 +385,8 @@ func transitionApp(t *testing.T, reduceMotion bool) (*app, *ui.Tester) {
 	return a, tt
 }
 
+// A toggle alone must not rebuild the underlying page. An unrelated update
+// received while the page is covered can still require a rebuild on return.
 func TestNowPlayingToggleRetainsUnderlyingPage(t *testing.T) {
 	a := newTestApp()
 	a.settings = defaultSettings()

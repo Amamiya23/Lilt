@@ -61,10 +61,18 @@ func (a *app) setNowPlaying(on bool) {
 
 func (a *app) npProgress() float32 { return a.npReadState().progress.Get() }
 
+// npOpenTarget follows the request and current track, independently of animation frames.
+func (a *app) npOpenTarget() bool {
+	if !a.npOpenFlag() {
+		return false
+	}
+	a.viewRevision()
+	return a.pl.Current() != nil
+}
+
 // npState reports the open target and whether the transition has settled.
 func (a *app) npState() (open, settled bool) {
-	a.viewRevision()
-	open = a.npOpenFlag() && a.pl.Current() != nil
+	open = a.npOpenTarget()
 	np := a.npReadState()
 	p, shift, held := np.progress.Get(), np.shift.Get(), np.held.Get()
 	if open {

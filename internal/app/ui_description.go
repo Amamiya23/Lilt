@@ -36,7 +36,7 @@ func (a *app) collectionDescription(description string) {
 		return ui.ShapeText(preview, font, width).Height > 2*previewSize*previewLeading+0.5
 	})
 	anchor.Disabled(func() bool { return !overflow.Get() })
-	readingPopover(anchor, overflow.Get, readingHoverDelay, true, func(panel ui.Element) {
+	a.readingPopover(anchor, overflow.Get, readingHoverDelay, true, func(panel ui.Element) {
 		const textSize, leading, gutter = 13, 1.6, 12
 		width := func() float32 { return min(float32(480), max(64, c.Size().Get().Width-32)) }
 		a.styleReadingPopover(panel, width).Label("完整简介")
@@ -52,7 +52,7 @@ func (a *app) collectionDescription(description string) {
 
 // readingPopover opens after a deliberate hover and lets the pointer cross
 // the gap without closing the panel. The timer belongs to the anchor.
-func readingPopover(anchor ui.Element, eligible func() bool, delay time.Duration, focusOpens bool, content func(ui.Element)) *ui.Signal[bool] {
+func (a *app) readingPopover(anchor ui.Element, eligible func() bool, delay time.Duration, focusOpens bool, content func(ui.Element)) *ui.Signal[bool] {
 	c := ui.Current()
 	open := ui.NewSignal(false)
 	var allowed, anchorHover, anchorFocus, panelHover, panelFocus, dismissed bool
@@ -98,11 +98,9 @@ func readingPopover(anchor ui.Element, eligible func() bool, delay time.Duration
 			cancel(&closeTimer)
 		}
 	}
-	if eligible == nil {
-		allowed = true
-	} else {
-		ui.Watch(eligible, func(value, _ bool) { allowed = value; update() })
-	}
+	ui.Watch(func() bool {
+		return !a.npOpenTarget() && (eligible == nil || eligible())
+	}, func(value, _ bool) { allowed = value; update() })
 	anchor.OnHover(func(in bool) { anchorHover = in; update() })
 	ui.Watch(anchor.FocusVisible, func(value, _ bool) { anchorFocus = value; update() })
 	ui.Watch(open.Get, func(value, prev bool) {
