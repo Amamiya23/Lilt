@@ -25,14 +25,16 @@ func (a *app) lyricsSizeButton() {
 	open := ui.NewSignal(a.lyricsSizeOpen)
 	ui.Watch(func() bool {
 		a.viewRevision()
-		return a.nowPlaying && a.lyricsSizeOpen
+		return a.npOpenFlag() && a.lyricsSizeOpen
 	}, func(show, _ bool) { open.Set(show) })
 	ui.Watch(open.Get, func(now, _ bool) {
+		changed := a.lyricsSizeOpen != now
 		a.lyricsSizeOpen = now
 		if !now && a.lyricsSizeDirty {
 			a.lyricsSizeChanged(true)
+		} else if changed {
+			a.refreshView()
 		}
-		a.refreshView()
 	})
 	ui.OnCleanup(func() {
 		if a.lyricsSizeDirty {

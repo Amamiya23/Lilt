@@ -385,6 +385,47 @@ func transitionApp(t *testing.T, reduceMotion bool) (*app, *ui.Tester) {
 	return a, tt
 }
 
+func TestNowPlayingToggleRetainsUnderlyingPage(t *testing.T) {
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.pl.Cue([]qqmusic.Track{{ID: 7, Name: "宝船", Duration: 200000}})
+	a.pl.SetLyrics(nil)
+	a.comments = commentState{track: 7, loaded: true}
+	a.npPane = paneLyrics
+	tt := ui.NewTester(a.view, 1200, 800)
+	tt.Advance(time.Second)
+	if !tt.Checked("首页") {
+		t.Fatal("home is not selected before opening Now Playing")
+	}
+	rev := a.viewChanges.Peek()
+	if err := tt.Click("打开正在播放"); err != nil {
+		t.Fatal(err)
+	}
+	if tt.Checked("首页") {
+		t.Fatal("home stayed selected while opening Now Playing")
+	}
+	tt.Advance(time.Second)
+	if a.npT < 1 {
+		t.Fatal("Now Playing did not settle open")
+	}
+	if got := a.viewChanges.Peek(); got != rev {
+		t.Fatalf("opening refreshed the underlying view: revision %d → %d", rev, got)
+	}
+
+	before := tt.Stats()
+	tt.Key(0, ui.KeyEscape)
+	tt.Advance(time.Second)
+	if a.npT > 0 || !tt.Checked("首页") {
+		t.Fatal("closing did not restore the selected home page")
+	}
+	if got := a.viewChanges.Peek(); got != rev {
+		t.Fatalf("closing refreshed the underlying view: revision %d → %d", rev, got)
+	}
+	if made := tt.Stats().Made - before.Made; made != 0 {
+		t.Fatalf("closing created %d nodes, want 0", made)
+	}
+}
+
 // Escape during opening and another bar click during closing leave the new opening usable.
 func TestNowPlayingReopensDuringTransition(t *testing.T) {
 	a, tt := transitionApp(t, false)

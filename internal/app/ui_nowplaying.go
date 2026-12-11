@@ -18,6 +18,7 @@ var white = radixPaper
 var npSpring = ui.SpringOptions{Duration: 340 * time.Millisecond}
 
 type nowPlayingState struct {
+	open            *ui.Signal[bool]
 	progress, shift *ui.Signal[float32]
 	held            *ui.Signal[bool]
 	backdrop        *ui.Signal[uint64]
@@ -26,13 +27,36 @@ type nowPlayingState struct {
 func (a *app) npReadState() *nowPlayingState {
 	if a.npView == nil {
 		a.npView = &nowPlayingState{
-			ui.NewSignal(a.npT),
-			ui.NewSignal(a.npShift),
-			ui.NewSignal(a.npHeld),
-			ui.NewSignal(uint64(0)),
+			open:     ui.NewSignal(a.nowPlaying),
+			progress: ui.NewSignal(a.npT),
+			shift:    ui.NewSignal(a.npShift),
+			held:     ui.NewSignal(a.npHeld),
+			backdrop: ui.NewSignal(uint64(0)),
 		}
 	}
 	return a.npView
+}
+
+func (a *app) npOpenFlag() bool { return a.npReadState().open.Get() }
+
+// setNowPlaying publishes an open/close action without refreshing the
+// underlying page. Actions that also change other app data use refreshView.
+func (a *app) setNowPlaying(on bool) {
+	if a.nowPlaying == on {
+		return
+	}
+	a.nowPlaying = on
+	if a.npView != nil {
+		a.npView.open.Set(on)
+	}
+	a.sig.nowPlaying = on
+	if a.win != nil {
+		invalidateWindow(a.win)
+	}
+	if a.notch != nil && a.notch.win != nil {
+		a.notch.refreshView()
+		invalidateWindow(a.notch.win)
+	}
 }
 
 func (a *app) npProgress() float32 { return a.npReadState().progress.Get() }
@@ -40,7 +64,7 @@ func (a *app) npProgress() float32 { return a.npReadState().progress.Get() }
 // npState reports the open target and whether the transition has settled.
 func (a *app) npState() (open, settled bool) {
 	a.viewRevision()
-	open = a.nowPlaying && a.pl.Current() != nil
+	open = a.npOpenFlag() && a.pl.Current() != nil
 	np := a.npReadState()
 	p, shift, held := np.progress.Get(), np.shift.Get(), np.held.Get()
 	if open {
@@ -58,10 +82,11 @@ func (a *app) nowPlayingLayer() {
 	progress := ui.NewAnimated(b2f(a.nowPlaying && a.pl.Current() != nil), ui.Animation{Spring: npSpring})
 	shift := ui.NewAnimated(np.shift.Peek(), ui.Animation{Spring: npSpring})
 	windowSize := c.Size()
-	open := func() bool {
+	hasTrack := ui.NewMemo(func() bool {
 		a.viewRevision()
-		return a.nowPlaying && a.pl.Current() != nil
-	}
+		return a.pl.Current() != nil
+	})
+	open := func() bool { return a.npOpenFlag() && hasTrack.Get() }
 	var closeVelocity float32
 	type opening struct{ open, still bool }
 	ui.Watch(func() opening {
@@ -99,8 +124,7 @@ func (a *app) nowPlayingLayer() {
 		np.shift.Set(a.npShift)
 	})
 	ui.Show(func() bool {
-		a.viewRevision()
-		return a.pl.Current() != nil && (open() || np.progress.Get() > 0)
+		return hasTrack.Get() && (open() || np.progress.Get() > 0)
 	}, func() {
 		ui.OnCleanup(a.backdropCache.release)
 		layer := ui.Box().Key("now-playing-layer").Style(fullPlaybackLayer(), ui.LiveOpacity(func() float32 {
@@ -138,8 +162,7 @@ func (a *app) nowPlayingLayer() {
 				if ev.Kind == ui.PointerRelease && open() &&
 					(a.npPull > h*0.2 || a.npPull > 24 && c.Now().Sub(lastAt) < 100*time.Millisecond && velocity > 700) {
 					closeVelocity = -max(velocity, 0) / h
-					a.nowPlaying = false
-					a.refreshView()
+					a.setNowPlaying(false)
 				}
 				a.npHeld, a.npPull = false, 0
 				np.held.Set(false)
@@ -200,7 +223,7 @@ func (a *app) nowPlayingView() {
 	hover := ui.NewSignal(false)
 	pointerIn := func() bool {
 		a.viewRevision()
-		return hover.Get() || a.stageStyleOpen || a.lyricsSizeOpen || a.lyricsSizeTrigger.Focused()
+		return hover.Get() || a.lyricsSizeTrigger.Focused() || a.npOpenFlag() && (a.stageStyleOpen || a.lyricsSizeOpen)
 	}
 	root := ui.Box().Key("now-playing").Style(fullPlaybackLayer(), mygostyle.TextColor(white),
 		mygostyle.Background(func() mygostyle.Color {
@@ -486,8 +509,7 @@ func (a *app) npHeader(selectedPane func() int, size ui.Reader[ui.Size], pointer
 				mygostyle.Left(func() mygostyle.Length { return mygostyle.Px(max(float32(16), c.TitleBar().Get().Left+12)) }),
 				mygostyle.Align(mygostyle.Center)).Children(func() {
 				npCollapseButton().OnClick(func() {
-					a.nowPlaying = false
-					a.refreshView()
+					a.setNowPlaying(false)
 				})
 			})
 			ui.Row().Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Bottom(0),
@@ -969,7 +991,8 @@ func (a *app) timedLines(scroll ui.Element, lines []lyrics.Line, appearance func
 						return mygostyle.Of(mygostyle.Padding(max(6, st.size*0.25), 0), mygostyle.Gap(max(3, st.size*0.14)))
 					})).FocusRing(false).Label(l.Text)
 				rows[i] = line
-				on := func() bool { return i == current.Get() }
+				active := ui.NewMemo(func() bool { return i == current.Get() })
+				on := active.Get
 				hover, pressed := ui.NewSignal(false), ui.NewSignal(false)
 				line.OnHover(hover.Set).OnPress(pressed.Set)
 				fade := ui.AnimateTo(func() float32 {

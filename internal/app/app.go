@@ -233,6 +233,9 @@ func (a *app) viewRevision() uint64 {
 }
 
 func (a *app) refreshView() {
+	if a.npView != nil {
+		a.npView.open.Set(a.nowPlaying)
+	}
 	if a.volumeChanges != nil && a.volumeChanges.Peek() != a.volume {
 		a.volumeChanges.Set(a.volume)
 	}

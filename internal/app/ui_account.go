@@ -385,7 +385,7 @@ func (a *app) accountRow(glide *hoverGlideTarget) {
 		}
 		return style.Transparent
 	}))
-	sidebarForeground(b, p, p.muted, true)
+	b.Style(sidebarForeground(p, p.muted, true))
 	if a.profile == nil {
 		status := "未登录"
 		if a.accountRestore.loading {
@@ -533,7 +533,7 @@ func (a *app) myPlaylists(title string, lists []qqmusic.Playlist, mine bool, col
 			expanded.Set(!*collapsed)
 		})
 		b.Expanded(expanded.Get)
-		sidebarForeground(b, p, p.faint, allowHover)
+		b.Style(sidebarForeground(p, p.faint, allowHover))
 		b.Children(func() {
 			ui.Text(title).Style(style.FontSize(11.5), style.FontWeight(600), style.Grow(1))
 			ui.Icon(func() *ui.SVG {
@@ -552,9 +552,10 @@ func (a *app) myPlaylists(title string, lists []qqmusic.Playlist, mine bool, col
 	ui.Show(expanded, func() {
 		for i := range lists {
 			pl := &lists[i]
-			selected := a.route.page == pagePlaylist && a.route.id == pl.ID && !a.nowPlaying
+			routeSelected := a.route.page == pagePlaylist && a.route.id == pl.ID
+			selected := func() bool { return routeSelected && !a.npOpenFlag() }
 			b := ui.ButtonBase().Key(pl.ID).Style(style.Height(34), style.Padding(0, 7, 0, 7), style.Gap(10), style.Radius(8), style.Align(style.Center), style.Justify(style.Start)).FocusRing(false).Label(pl.Name)
-			glide.bind(b, func() bool { return selected }, func() bool { return allowHover })
+			glide.bind(b, selected, func() bool { return allowHover })
 			a.styleSidebarItem(b, selected, allowHover)
 			b.Children(func() {
 				a.cover(pl.Cover(), 80, 22, 5)

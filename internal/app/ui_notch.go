@@ -498,9 +498,8 @@ func (n *notch) expanded(tr *qqmusic.Track, open, left, housingHeight func() flo
 				ui.Animate(&ui.Transition{Animation: ui.Snappy, Pose: true})).FocusRing(false).Label("打开正在播放")
 			n.artwork(cov, tr, 200, func() float32 { return 12 })
 			cov.OnClick(func() {
-				a.nowPlaying = true
 				a.showMain()
-				a.redraw()
+				a.setNowPlaying(true)
 			})
 			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(4)).Children(func() {
 				ui.Text(tr.Name).Style(style.FontSize(15), style.FontWeight(700), style.SingleLine(true))
