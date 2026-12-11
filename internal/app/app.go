@@ -64,19 +64,20 @@ func (a *app) pageState() *pageScrollState {
 // on the main thread: by the views, and by goroutines through post.
 // sessionWrites owns the synchronized state of its persistence worker.
 type app struct {
-	viewChanges   *ui.Signal[uint64]
-	artChanges    *ui.Signal[uint64]
-	volumeChanges *ui.Signal[float64]
-	win           *mygo.Window
-	mainHidden    bool
-	notch         *notch
-	desktopLyrics *desktopLyrics
-	taskbarLyrics *taskbarLyrics
-	thumbnailBar  thumbnailBar
-	tray          *mygo.Tray // the icon in the menu bar or notification area, while it shows
-	art           *artCache
-	pl            *player.Player
-	pal           palette
+	viewChanges     *ui.Signal[uint64]
+	artChanges      *ui.Signal[uint64]
+	commentsChanges *ui.Signal[uint64]
+	volumeChanges   *ui.Signal[float64]
+	win             *mygo.Window
+	mainHidden      bool
+	notch           *notch
+	desktopLyrics   *desktopLyrics
+	taskbarLyrics   *taskbarLyrics
+	thumbnailBar    thumbnailBar
+	tray            *mygo.Tray // the icon in the menu bar or notification area, while it shows
+	art             *artCache
+	pl              *player.Player
+	pal             palette
 
 	refreshWindowChrome func()
 	systemAppearance    mygo.ThemeSource
@@ -264,6 +265,19 @@ func (a *app) refreshArt() {
 	}
 }
 
+func (a *app) commentsRevision() uint64 {
+	if a.commentsChanges == nil {
+		a.commentsChanges = ui.NewSignal(uint64(0))
+	}
+	return a.commentsChanges.Get()
+}
+
+func (a *app) refreshComments() {
+	if a.commentsChanges != nil {
+		a.commentsChanges.Set(a.commentsChanges.Peek() + 1)
+	}
+}
+
 func (a *app) action(fn func()) func() {
 	return func() {
 		if a.cacheMoving {
@@ -341,6 +355,31 @@ func (a *app) postArt(fn func()) {
 		}
 		if d := a.taskbarLyrics; d != nil && d.controls != nil && d.controlsOpen {
 			invalidateWindow(d.controls)
+		}
+	})
+}
+
+// postComments runs fn on the main thread and refreshes comment bindings when
+// fn reports a state change, keeping background comment loads from rebuilding
+// the page covered by Now Playing.
+func (a *app) postComments(fn func() bool) {
+	apply := func() bool {
+		if !fn() {
+			return false
+		}
+		a.refreshComments()
+		return true
+	}
+	if a.postFn != nil {
+		a.postFn(func() { apply() })
+		return
+	}
+	if a.win == nil {
+		return
+	}
+	a.win.Update(func() {
+		if apply() {
+			invalidateWindow(a.win)
 		}
 	})
 }

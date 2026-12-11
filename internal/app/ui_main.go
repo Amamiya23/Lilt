@@ -666,11 +666,19 @@ func (a *app) content() {
 	}
 	var shown contentKey
 	var haveShown bool
+	np := a.npReadState()
+	pulled := ui.NewMemo(func() bool {
+		return np.shift.Get() != 0
+	})
+	settled := ui.NewMemo(func() bool {
+		return np.progress.Get() >= 1 && np.shift.Get() == 0 && !np.held.Get()
+	})
 	ui.DynamicOn(func() contentKey {
 		rev := a.viewRevision()
 		size := c.Size().Get()
 		reduceMotion := c.Preferences().ReduceMotion
-		if open, settled := a.npState(); open && settled && haveShown {
+		if a.npOpenTarget() && !pulled.Get() && haveShown &&
+			(size == shown.size && reduceMotion == shown.reduceMotion || settled.Get()) {
 			return shown
 		}
 		shown = contentKey{rev: rev, size: size, reduceMotion: reduceMotion}

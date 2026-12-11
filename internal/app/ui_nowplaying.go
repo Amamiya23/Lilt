@@ -2,6 +2,7 @@ package app
 
 import (
 	"math"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -270,9 +271,20 @@ func (a *app) nowPlayingView() {
 			a.wallState.track = 0
 		}
 	})
-	ui.Watch(track, func(tr, _ *qqmusic.Track) {
-		if tr != nil {
-			a.commentsFor(tr)
+	type commentTarget struct {
+		track *qqmusic.Track
+		ready bool
+	}
+	ui.Watch(func() commentTarget {
+		return commentTarget{track(), pane() == paneComments || a.npProgress() >= 1}
+	}, func(next, _ commentTarget) {
+		if next.track == nil {
+			return
+		}
+		if next.ready {
+			a.commentsFor(next.track)
+		} else {
+			a.deferCommentsFor(next.track)
 		}
 	})
 	background := ui.NewMemo(func() *artwork {
@@ -721,6 +733,7 @@ func (a *app) paneTab(i int, label string) {
 		mygostyle.Justify(mygostyle.Center)).FocusRing(false).Label(func() string {
 		if i == paneComments {
 			a.viewRevision()
+			a.commentsRevision()
 			return a.commentsTab()
 		}
 		return label
@@ -766,7 +779,7 @@ func (a *app) paneTab(i int, label string) {
 				mygostyle.Top(0), mygostyle.Bottom(0), mygostyle.Width(120), mygostyle.Justify(mygostyle.Start),
 				mygostyle.Align(mygostyle.Center), mygostyle.Padding(0, 0, 0, 4)).
 				PassThrough(true).Children(func() {
-				rollCount(&a.tabCount, func() int { a.viewRevision(); return a.commentCount() }, countFG)
+				rollCount(&a.tabCount, func() int { a.viewRevision(); a.commentsRevision(); return a.commentCount() }, countFG)
 			})
 		}
 		ui.Row().Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(0), mygostyle.Right(0), mygostyle.Bottom(0),
@@ -1025,16 +1038,25 @@ func (a *app) timedLines(scroll ui.Element, lines []lyrics.Line, appearance func
 							mygostyle.LineHeight(st.lineHeight), mygostyle.LetterSpacing(-0.4))
 					})
 					if l.Timed && len(l.Words) > 0 {
-						ui.RichText(func() {
-							for wi, wd := range l.Words {
-								ui.Text(wd.Text).Key(wi).Style(mygostyle.TextColor(func() mygostyle.Color {
-									if on() {
-										return white.Alpha(0.38 + 0.62*wd.Progress(pos.Get()))
-									}
-									return white
-								}))
+						var textBuf strings.Builder
+						for _, wd := range l.Words {
+							textBuf.WriteString(wd.Text)
+						}
+						plainSpans := []ui.Span{{Text: textBuf.String()}}
+						ui.Spans(func() []ui.Span {
+							if !on() {
+								return plainSpans
 							}
-						}).Style(format)
+							p := pos.Get()
+							out := make([]ui.Span, len(l.Words))
+							for wi, wd := range l.Words {
+								out[wi] = ui.Span{
+									Text:  wd.Text,
+									Style: mygostyle.Opacity(0.38 + 0.62*wd.Progress(p)),
+								}
+							}
+							return out
+						}).Style(format, mygostyle.TextColor(white))
 					} else {
 						ui.Text(l.Text).Style(format, mygostyle.TextColor(white))
 					}
