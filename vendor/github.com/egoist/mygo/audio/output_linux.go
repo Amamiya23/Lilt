@@ -19,6 +19,9 @@ import (
 // well, or else ALSA's default device. Both block while the device holds
 // enough, from the output's goroutine.
 
+// linuxFrames is how many frames go in a write: 10 ms.
+func linuxFrames(rate int) int { return max(2, rate/100) }
+
 var (
 	pulseLoad sync.Once
 	pulseErr  error
@@ -72,16 +75,16 @@ func appName() string {
 	return "mygo"
 }
 
-func openDevice(ahead time.Duration, rate int) (device, int, error) {
+func openDevice(ahead time.Duration, rate int) (device, int, int, error) {
 	d, perr := openPulse(ahead, rate)
 	if perr == nil {
-		return d, rate / 100, nil
+		return d, linuxFrames(rate), rate, nil
 	}
 	d, aerr := openALSA(ahead, rate)
 	if aerr == nil {
-		return d, rate / 100, nil
+		return d, linuxFrames(rate), rate, nil
 	}
-	return nil, 0, errors.Join(perr, aerr)
+	return nil, 0, 0, errors.Join(perr, aerr)
 }
 
 type pulseDevice struct {
@@ -113,7 +116,7 @@ func openPulse(ahead time.Duration, rate int) (device, error) {
 		maxLength: ^uint32(0),
 		tLength:   uint32(int64(ahead) * int64(rate) / int64(time.Second) * frame),
 		preBuf:    ^uint32(0),
-		minReq:    uint32(rate / 100 * frame),
+		minReq:    uint32(linuxFrames(rate)) * frame,
 		fragSize:  ^uint32(0),
 	}
 	var code int32

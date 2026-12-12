@@ -31,14 +31,14 @@ func TestNaturalRateSwitchKeepsTail(t *testing.T) {
 					old.OnEnd(func() { close(ended) })
 					d := &reviewDrainingDevice{}
 					completed := false
-					openOutput = func(_ time.Duration, rate int) (device, int, error) {
+					openOutput = func(_ time.Duration, rate int) (device, int, int, error) {
 						if rate != int(old.v.rate) {
 							t.Fatalf("open rate %d", rate)
 						}
 						if nativeDrain {
-							return d, rate / 100, nil
+							return d, rate / 100, rate, nil
 						}
-						return &d.rateTestDevice, rate / 100, nil
+						return &d.rateTestDevice, rate / 100, rate, nil
 					}
 					d.writeFn = func(_ []float32) error {
 						if !old.Playing() && !completed {
@@ -78,7 +78,7 @@ func TestManualRateSwitchDuringPrerollDoesNotDrain(t *testing.T) {
 	runOnce.Do(func() {})
 	testMode = false
 	d := &reviewDrainingDevice{}
-	openOutput = func(_ time.Duration, rate int) (device, int, error) { return d, rate / 100, nil }
+	openOutput = func(_ time.Duration, rate int) (device, int, int, error) { return d, rate / 100, rate, nil }
 	d.writeFn = func(_ []float32) error { old.Close(); next.Play(); return nil }
 	playOutput()
 	if !d.closed || d.drains != 0 || next.v.at() != 0 {
@@ -96,7 +96,7 @@ func TestSameRateNaturalTransitionDoesNotWarmAgain(t *testing.T) {
 	ended := make(chan struct{})
 	old.OnEnd(func() { close(ended) })
 	d := &reviewDrainingDevice{}
-	openOutput = func(_ time.Duration, rate int) (device, int, error) { return d, rate / 100, nil }
+	openOutput = func(_ time.Duration, rate int) (device, int, int, error) { return d, rate / 100, rate, nil }
 	switched := false
 	d.writeFn = func(out []float32) error {
 		if !old.Playing() && !switched {
@@ -158,7 +158,7 @@ func TestPrimaryNaturalEndDrainsWithLoopingEffect(t *testing.T) {
 	ended := make(chan struct{})
 	old.OnEnd(func() { close(ended) })
 	d := &reviewDrainingDevice{}
-	openOutput = func(_ time.Duration, rate int) (device, int, error) { return d, rate / 100, nil }
+	openOutput = func(_ time.Duration, rate int) (device, int, int, error) { return d, rate / 100, rate, nil }
 	d.writeFn = func(_ []float32) error {
 		if !old.Playing() {
 			<-ended
@@ -183,7 +183,7 @@ func TestManualSkipReplacesPendingNaturalEndWithOutputFade(t *testing.T) {
 	runOnce.Do(func() {})
 	testMode = false
 	d := &reviewDrainingDevice{}
-	openOutput = func(_ time.Duration, rate int) (device, int, error) { return d, rate / 100, nil }
+	openOutput = func(_ time.Duration, rate int) (device, int, int, error) { return d, rate / 100, rate, nil }
 	skipped := false
 	d.writeFn = func(_ []float32) error {
 		if old.v.finishing {

@@ -5,6 +5,7 @@ package audio
 import (
 	"errors"
 	"fmt"
+	"runtime"
 	"syscall"
 	"time"
 	"unsafe"
@@ -136,20 +137,23 @@ func defaultID(enumerator uintptr) (string, error) {
 	return syscall.UTF16ToString(unsafe.Slice(p, n)), nil
 }
 
-func openDevice(ahead time.Duration, rate int) (device, int, error) {
+func openDevice(ahead time.Duration, rate int) (device, int, int, error) {
 	if !comInitialized {
+		// COM is initialized per thread: run's goroutine keeps this one.
+		runtime.LockOSThread()
 		// S_FALSE, already initialized, succeeds as well.
 		if hr, _, _ := procCoInitializeEx.Call(0, coinitMultithreaded); failed(hr) {
-			return nil, 0, hresult("CoInitializeEx", hr)
+			runtime.UnlockOSThread()
+			return nil, 0, 0, hresult("CoInitializeEx", hr)
 		}
 		comInitialized = true
 	}
 	d := &wasapiDevice{}
 	if err := d.open(ahead, rate); err != nil {
 		d.close()
-		return nil, 0, err
+		return nil, 0, 0, err
 	}
-	return d, rate / 100, nil
+	return d, max(2, rate/100), rate, nil
 }
 
 func (d *wasapiDevice) open(ahead time.Duration, rate int) error {

@@ -32,7 +32,7 @@ func TestManualRateSwitchDoesNotReplayPausedTail(t *testing.T) {
 					testMode = false
 					first, second := &reviewDrainingDevice{}, &reviewDrainingDevice{}
 					opens := 0
-					openOutput = func(_ time.Duration, rate int) (device, int, error) {
+					openOutput = func(_ time.Duration, rate int) (device, int, int, error) {
 						opens++
 						if rate != rates[opens-1] {
 							t.Fatalf("session %d opened at %d", opens, rate)
@@ -42,12 +42,12 @@ func TestManualRateSwitchDoesNotReplayPausedTail(t *testing.T) {
 							n += rate / 5
 						}
 						if opens == 1 {
-							return first, n, nil
+							return first, n, rate, nil
 						}
 						if !first.closed {
 							t.Fatal("new session opened before the old one closed")
 						}
-						return second, n, nil
+						return second, n, rate, nil
 					}
 					oldWrites, tailFrames := 0, 0
 					first.writeFn = func(out []float32) error {
@@ -118,8 +118,6 @@ func TestRateTransitionEnvelopeFitsBackendBuffers(t *testing.T) {
 	for _, rate := range []int{44100, 48000, 88200, 96000, 192000, 384000} {
 		t.Run(fmt.Sprint(rate), func(t *testing.T) {
 			resetOutputTest(t)
-			testMode = false
-			outputRate = rate + 1
 			const block = 512 // AudioQueue's buffer capacity, even at 384 kHz.
 			last := [channels]float32{.75, -.5}
 			d := &reviewDrainingDevice{}
@@ -138,7 +136,7 @@ func TestRateTransitionEnvelopeFitsBackendBuffers(t *testing.T) {
 				}
 				return nil
 			}
-			if err := finishRateTransition(d, latency, rate, block, last); err != nil {
+			if err := finishRateTransition(d, rate, block, last); err != nil {
 				t.Fatal(err)
 			}
 			if frames != rate/200 || previous != [channels]float32{} || d.drains != 1 {
@@ -159,7 +157,7 @@ func TestManualTransitionAfterSameRateNaturalEndStillFades(t *testing.T) {
 	runOnce.Do(func() {})
 	testMode = false
 	d := &reviewDrainingDevice{}
-	openOutput = func(_ time.Duration, rate int) (device, int, error) { return d, rate / 100, nil }
+	openOutput = func(_ time.Duration, rate int) (device, int, int, error) { return d, rate / 100, rate, nil }
 	stage := 0
 	d.writeFn = func([]float32) error {
 		if stage == 0 && !old.Playing() {

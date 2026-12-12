@@ -66,28 +66,22 @@ var (
 
 // playbackRateLocked reselects the rate from active source metadata before
 // every open, including reopening after idle close, error or system wake.
-// The most recently started primary music voice wins over sound effects.
+// Exclude paused voices that are still fading out on the previous device.
 func playbackRateLocked() int {
-	if !desktopAudioFeatures {
-		return defaultOutputRate
-	}
-	rate := 0
-	for i := len(voices) - 1; i >= 0; i-- {
-		v := voices[i]
-		if !v.playing || v.closed {
-			continue
+	if desktopAudioFeatures {
+		if rate := wantedRateLocked(); rate != 0 {
+			return rate
 		}
-		if v.primary {
-			return v.src.sampleRate()
-		}
-		// Without an explicit primary, keep the first playing voice's rate:
-		// a later effect must not change a cold device's music rate.
-		rate = v.src.sampleRate()
 	}
-	if rate > 0 {
-		return rate
-	}
-	return outputRate
+	return defaultOutputRate
+}
+
+// OutputRate returns the rate the output plays at, or 0 while no output
+// is open.
+func OutputRate() int {
+	mu.Lock()
+	defer mu.Unlock()
+	return deviceRate
 }
 
 // preRollRequestedLocked excludes ordinary effects and platforms which do
@@ -135,22 +129,20 @@ func active() bool {
 // whether anything plays; ok is false, and it mixes nothing, once tests
 // mix by hand or the latency/rate changed. primary reports a primary voice
 // rendering audio rather than waiting for a previously rendered natural tail.
-func mixFor(buf []float32, lat Latency, rate int) (busy, ok, primary bool) {
+func mixFor(buf []float32, lat Latency, want int) (busy, ok, primary bool) {
 	mu.Lock()
 	defer mu.Unlock()
-	if testMode || shuttingDown != nil || latency != lat || outputRate != rate {
+	if testMode || shuttingDown != nil || latency != lat || outputRate != want {
 		return false, false, false
 	}
 	for _, v := range voices {
 		primary = primary || v.primary && v.playing && !v.closed && !v.finishing
 	}
-	return mixLocked(buf), true, primary
+	return mixLocked(buf, deviceRate), true, primary
 }
 
 // run opens the device while anything plays, and mixes into it.
 func run() {
-	// Devices that need it, as COM's, stay on one thread.
-	runtime.LockOSThread()
 	for {
 		for !active() {
 			<-wake
@@ -168,19 +160,22 @@ func playOutput() {
 		return
 	}
 	outputRate = playbackRateLocked()
-	lat, rate := latency, outputRate
+	lat, want := latency, outputRate
 	outputState = outputOpening
 	mu.Unlock()
-	dev, n, err := openOutput(lat.ahead(), rate)
+	dev, n, rate, err := openOutput(lat.ahead(), want)
+	if err != nil && want != sampleRate {
+		dev, n, rate, err = openOutput(lat.ahead(), sampleRate)
+	}
 	if err != nil {
 		setErr(err)
-		dev, n = newNullDevice(err != errUnsupported, rate), max(rate/100, 1)
+		dev, n, rate = newNullDevice(err != errUnsupported, want), max(want/100, 2), want
 	} else {
 		setErr(nil)
 	}
 	mu.Lock()
 	outputState, deviceRate = outputReady, rate
-	if !testMode && shuttingDown == nil && outputRate == rate && latency == lat {
+	if !testMode && shuttingDown == nil && outputRate == want && latency == lat {
 		retirePausedFadesLocked()
 		held, unheard = int64(lat.ahead())*int64(rate)/int64(time.Second), 0
 		if err != nil {
@@ -212,15 +207,16 @@ func playOutput() {
 	idle := time.Duration(0)
 	per := frames(int64(n), rate)
 	for {
-		busy, ok, primary := mixFor(buf, lat, rate)
+		busy, ok, primary := mixFor(buf, lat, want)
 		if !ok {
 			mu.Lock()
 			quitting := shuttingDown != nil
+			changing := !testMode && latency == lat && outputRate != want
 			mu.Unlock()
 			if quitting {
 				sessionErr = finishShutdown(dev, rate, n, hasAudio, last)
-			} else if hasAudio && !naturalTailPlayed {
-				if err := finishRateTransition(dev, lat, rate, n, last); err != nil {
+			} else if changing && hasAudio && !naturalTailPlayed {
+				if err := finishRateTransition(dev, rate, n, last); err != nil {
 					setErr(err)
 					sessionErr = err
 				}
@@ -279,7 +275,7 @@ func playOutput() {
 				if reopen {
 					// Publish the heard tail before retiring the stopped backend.
 					// An empty mix completes EOF without consuming the next song.
-					mixLocked(nil)
+					mixLocked(nil, rate)
 				}
 				mu.Unlock()
 				if reopen {
@@ -309,12 +305,9 @@ func playOutput() {
 // already be closed, and the new player must only run on its own output.
 // This waits for the short output queue, not for the old song's natural EOF.
 // Shutdown uses this only when paused audio still needs a short anti-click tail.
-func finishRateTransition(dev device, lat Latency, rate, block int, last [channels]float32) error {
-	mu.Lock()
-	changing := desktopAudioFeatures && !testMode && (shuttingDown != nil || latency == lat && outputRate != rate)
-	mu.Unlock()
+func finishRateTransition(dev device, rate, block int, last [channels]float32) error {
 	d, canDrain := dev.(drainingDevice)
-	if !changing || !canDrain {
+	if !desktopAudioFeatures || !canDrain {
 		return nil
 	}
 	frames := max(rate/200, 1)
