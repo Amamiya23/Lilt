@@ -810,9 +810,8 @@ func (a *app) lyricsPaneIn(tr *qqmusic.Track, w, h float32, anchorY, coverTop fu
 		return lyricsContent{firstLine(lines), len(lines), loaded}
 	}, func(content lyricsContent) {
 		lines, _ := a.pl.Lyrics()
-		dim, comment := a.quietPlayback(tr, lines, content.loaded)
 		if len(lines) == 0 {
-			col := quietUnder(ui.Column().Style(mygostyle.Grow(1)), dim)
+			col := ui.Column().Style(mygostyle.Grow(1))
 			col.Children(func() {
 				if !content.loaded {
 					lyricsSkeleton(npShimmer())
@@ -833,15 +832,14 @@ func (a *app) lyricsPaneIn(tr *qqmusic.Track, w, h float32, anchorY, coverTop fu
 			frame.Children(func() {
 				var scroll ui.Element
 				ui.Column().Style(fullPlaybackLayer()).Children(func() {
-					scroll = quietUnder(a.lyricScrollerIn(tr, h, "lyrics", topPad), dim)
+					scroll = a.lyricScrollerIn(tr, h, "lyrics", topPad)
 					if w > 0 {
-						fadeAlpha := func() float32 { return 1 - (1-quietFaded)*dim.Get() }
 						a.followBackdrop(ui.Box().Key("lyrics-fade-top")).Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Left(0), mygostyle.Right(0),
-							mygostyle.Height(64), ui.LiveOpacity(fadeAlpha)).PassThrough(true).Draw(func(p *ui.Painter, r ui.Rect) {
+							mygostyle.Height(64)).PassThrough(true).Draw(func(p *ui.Painter, r ui.Rect) {
 							a.backdropOver(p, ui.Rect{W: w, H: h}, r, func(t float32) float32 { return 1 - smoothstep(0.05, 0.95, t) })
 						})
 						a.followBackdrop(ui.Box().Key("lyrics-fade-bottom")).Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Bottom(0), mygostyle.Left(0), mygostyle.Right(0),
-							mygostyle.Height(76), ui.LiveOpacity(fadeAlpha)).PassThrough(true).Draw(func(p *ui.Painter, r ui.Rect) {
+							mygostyle.Height(76)).PassThrough(true).Draw(func(p *ui.Painter, r ui.Rect) {
 							a.backdropOver(p, ui.Rect{W: w, H: h}, r, func(t float32) float32 { return smoothstep(0.05, 0.95, t) })
 						})
 					}
@@ -851,10 +849,9 @@ func (a *app) lyricsPaneIn(tr *qqmusic.Track, w, h float32, anchorY, coverTop fu
 					font := a.lyricsFamily(c)
 					size := float32(a.settings.lyricsFontSize())
 					return linesStyle{font: font, size: size, translationSize: 17 * size / lyricsFontSizeDefault, weight: 800, lineHeight: 1.25}
-				}, nil, func() bool { return dim.Get() > 0.01 }, nil, anchorY)
+				}, nil, nil, anchorY)
 			})
 		}
-		a.quietCard(dim, comment, max(80, h*0.24))
 	})
 }
 
@@ -915,7 +912,7 @@ func lyricLineOpacity(i, cur int) float32 {
 
 // timedLines keeps rows mounted while the current line and its word colors
 // advance. Its timer sleeps across instrumental gaps and stops when paused.
-func (a *app) timedLines(scroll ui.Element, lines []lyrics.Line, appearance func() linesStyle, blank func(int, time.Duration) bool, quiet func() bool, foot func(), anchorY func() float32) {
+func (a *app) timedLines(scroll ui.Element, lines []lyrics.Line, appearance func() linesStyle, blank func(int, time.Duration) bool, foot func(), anchorY func() float32) {
 	c := ui.Current()
 	place := a.lyricScroll
 	pl := a.pl
@@ -1146,7 +1143,7 @@ func (a *app) timedLines(scroll ui.Element, lines []lyrics.Line, appearance func
 		relayout = true
 		follow.Start()
 	})
-	ui.Show(func() bool { return browse.Get() && (quiet == nil || !quiet()) }, func() {
+	ui.Show(browse.Get, func() {
 		lyricsFollowButton(up.Get).OnClick(func() {
 			setBrowse(false)
 			a.lyricAt = -2

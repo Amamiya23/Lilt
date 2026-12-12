@@ -26,7 +26,7 @@ func (a *app) cacheDirectoryRow() {
 		}
 		return "默认目录"
 	}
-	ui.Column().Key("cache-directory-row").Label("缓存目录行").Style(style.Padding(12, 16), style.MinHeight(48)).Children(func() {
+	ui.Column().Key("cache-directory-row").Label("缓存目录行").Style(style.Padding(12, 0), style.MinHeight(48)).Children(func() {
 		ui.Row().Style(style.Gap(16), style.Align(style.Center)).Children(func() {
 			ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(3)).Children(func() {
 				ui.Text("缓存目录").Style(style.FontSize(13.5), style.FontWeight(500))
@@ -37,9 +37,9 @@ func (a *app) cacheDirectoryRow() {
 			})
 			ui.Row().Style(style.Gap(8)).Children(func() {
 				ui.Show(func() bool { a.viewRevision(); return a.settings.CacheDir != "" }, func() {
-					ui.Button("恢复默认").Key("default-cache-dir").Label("恢复默认缓存目录").Disabled(func() bool { a.viewRevision(); return a.cacheMoving }).OnClick(a.action(func() { a.changeCacheDirectory("") }))
+					settingButton("恢复默认").Key("default-cache-dir").Label("恢复默认缓存目录").Disabled(func() bool { a.viewRevision(); return a.cacheMoving }).OnClick(a.action(func() { a.changeCacheDirectory("") }))
 				})
-				ui.Button("更改").Key("cache-dir").Label("更改缓存目录").Disabled(func() bool { a.viewRevision(); return a.cacheMoving }).OnClick(a.action(a.chooseCacheDirectory))
+				settingButton("更改").Key("cache-dir").Label("更改缓存目录").Disabled(func() bool { a.viewRevision(); return a.cacheMoving }).OnClick(a.action(a.chooseCacheDirectory))
 			})
 		})
 	})

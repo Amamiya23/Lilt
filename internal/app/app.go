@@ -204,13 +204,13 @@ type app struct {
 	npArt            *artwork      // the cover whose colors Now Playing shows
 	npCoverState     coverState    // the cover of Now Playing, as it is tilted and flicked
 	wallState        wallState     // the wall of the queue's covers, as it is dragged
-	quiet            quietState    // the quiet parts of the song playing, for its hot comments
 	sig              playerSig
 	quitting         bool
 
 	settings                      settings
 	settingsWin                   *mygo.Window
 	settingsPane                  ui.Element
+	appearanceSlide               segmentSlide
 	cacheUsed                     int64  // the bytes the song cache takes, -1 until measured
 	cacheDirError                 string // a directory selection that could not be applied
 	cacheMoving                   bool

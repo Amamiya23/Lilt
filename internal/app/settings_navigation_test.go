@@ -147,14 +147,14 @@ func TestSettingsPageSpaceTogglesControl(t *testing.T) {
 	a.pl.Attach(out)
 	defer out.Close()
 	tt := ui.NewTester(a.view, 1180, 780)
-	if err := tt.Click("切换热评"); err != nil {
+	if err := tt.Click("切换播放操作淡入淡出"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	before := a.settings.HotComments
+	before := a.settings.PlaybackFade
 	tt.Key(0, ui.KeySpace)
 	tt.Frame()
-	if a.settings.HotComments == before || !a.pl.Playing() {
+	if a.settings.PlaybackFade == before || !a.pl.Playing() {
 		t.Fatal("Space was taken from the focused setting by the playback shortcut")
 	}
 	b, err := os.ReadFile(a.settings.path)
@@ -162,8 +162,108 @@ func TestSettingsPageSpaceTogglesControl(t *testing.T) {
 		t.Fatal(err)
 	}
 	var saved settings
-	if err := json.Unmarshal(b, &saved); err != nil || saved.HotComments != a.settings.HotComments {
+	if err := json.Unmarshal(b, &saved); err != nil || saved.PlaybackFade != a.settings.PlaybackFade {
 		t.Fatalf("keyboard change was not saved: %v", err)
+	}
+}
+
+func saveSettingsFrame(t *testing.T, name string, tt *ui.Tester) {
+	t.Helper()
+	dir := os.Getenv("NM_FRAMES")
+	if dir == "" {
+		return
+	}
+	f, err := os.Create(filepath.Join(dir, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = png.Encode(f, tt.Image())
+	closeErr := f.Close()
+	if err != nil || closeErr != nil {
+		t.Fatalf("write frame: %v, %v", err, closeErr)
+	}
+}
+
+// Switching appearance across a theme rebuild keeps the segmented capsule sliding from its live position.
+func TestSettingsAppearanceSlideAcrossTheme(t *testing.T) {
+	originalSetSource := setThemeSource
+	t.Cleanup(func() { setThemeSource = originalSetSource })
+	setThemeSource = func(mygo.ThemeSource) {}
+
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.settings.Appearance = "light"
+	a.settings.path = filepath.Join(t.TempDir(), "settings.json")
+	a.route = route{page: pageSettings}
+	tt := ui.NewTester(a.view, 1100, 780)
+	tt.SetDark(false)
+	tt.Frame()
+	if err := tt.Click("深色"); err != nil {
+		t.Fatal(err)
+	}
+	tt.SetDark(true)
+	tt.Frame()
+	if !tt.Animating() {
+		t.Fatal("switching appearance across themes lost the segmented slide animation")
+	}
+	// Clicking back mid-slide should continue from the live intermediate position rather than jumping back to index 2.
+	tt.Advance(60 * time.Millisecond)
+	if err := tt.Click("浅色"); err != nil {
+		t.Fatal(err)
+	}
+	if a.appearanceSlide.from <= 1 || a.appearanceSlide.from >= 2 {
+		t.Fatalf("mid-slide rebuild started from %v, want an intermediate position in (1, 2)", a.appearanceSlide.from)
+	}
+	tt.SetDark(false)
+	tt.Frame()
+	if !tt.Animating() {
+		t.Fatal("reversing appearance mid-slide lost the segmented slide animation")
+	}
+	tt.Advance(450 * time.Millisecond)
+	if tt.Animating() || tt.FrameRequested() {
+		t.Fatal("appearance slide did not settle after theme switch")
+	}
+}
+
+// Navigating the quality menu leaves playback settings alone until Enter commits the choice.
+func TestSettingsQualityKeyboard(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		a := newTestApp()
+		a.settings = defaultSettings()
+		a.settings.Quality = "lossless"
+		a.settings.path = filepath.Join(t.TempDir(), "settings.json")
+		a.tray = &mygo.Tray{}
+		a.route = route{page: pageSettings}
+		tt := ui.NewTester(a.view, 1100, 780)
+		tt.SetDark(dark)
+		tt.Frame()
+		if err := tt.Focus("选择音质"); err != nil {
+			t.Fatal(err)
+		}
+		for _, key := range []ui.Key{ui.KeyEscape, ui.KeyEnter} {
+			tt.Key(0, ui.KeyEnter)
+			tt.Frame()
+			tt.Key(0, ui.KeyDown)
+			tt.Frame()
+			if a.settings.Quality != "lossless" || !tt.Focused("Hi-Res（FLAC）") {
+				t.Fatal("moving focus should preview Hi-Res and keep the lossless setting")
+			}
+			if key == ui.KeyEscape {
+				name := "settings-quality-keyboard-light.png"
+				if dark {
+					name = "settings-quality-keyboard-dark.png"
+				}
+				saveSettingsFrame(t, name, tt)
+			}
+			tt.Key(0, key)
+			tt.Frame()
+			if !tt.Focused("选择音质") || a.route.page != pageSettings {
+				t.Fatal("closing the quality menu did not return to the settings control")
+			}
+		}
+		if a.settings.Quality != "hires" {
+			t.Fatal("Enter did not apply Hi-Res")
+		}
 	}
 }
 
@@ -239,15 +339,7 @@ func TestSettingsPageFrames(t *testing.T) {
 					tt.Frame()
 				}
 				name := fmt.Sprintf("settings-page-%d-dark-%t-bottom-%t.png", width, dark, bottom)
-				f, err := os.Create(filepath.Join(dir, name))
-				if err != nil {
-					t.Fatal(err)
-				}
-				err = png.Encode(f, tt.Image())
-				closeErr := f.Close()
-				if err != nil || closeErr != nil {
-					t.Fatalf("write frame: %v, %v", err, closeErr)
-				}
+				saveSettingsFrame(t, name, tt)
 			}
 		}
 	}
@@ -672,9 +764,16 @@ func TestMainWindowCloseUsesConfiguredExitBehavior(t *testing.T) {
 	tt := ui.NewTester(a.settingsView, 560, 2000)
 	tt.Frame()
 	// Verify both the default hide behavior and the real settings control.
+	hideLabel := "关闭主窗口时最小化到托盘"
+	switch runtime.GOOS {
+	case "darwin":
+		hideLabel = "关闭主窗口时保持后台运行"
+	case "linux":
+		hideLabel = "关闭主窗口时隐藏到托盘"
+	}
 	for _, exit := range []bool{false, true} {
 		if exit {
-			if err := tt.Click("退出应用"); err != nil {
+			if err := tt.Click(hideLabel); err != nil {
 				t.Fatal(err)
 			}
 			tt.Frame()

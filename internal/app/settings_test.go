@@ -17,7 +17,7 @@ import (
 	"lilt/internal/qqmusic"
 )
 
-// Choosing how the main panel closes updates and saves the choice in both directions.
+// Toggling the close-window switch updates and saves the choice in both directions.
 func TestQuitOnCloseSettings(t *testing.T) {
 	a := newTestApp()
 	a.tray = &mygo.Tray{} // A successfully created tray makes hiding available.
@@ -26,39 +26,32 @@ func TestQuitOnCloseSettings(t *testing.T) {
 	a.settings.path = filepath.Join(t.TempDir(), "settings.json")
 	tt := ui.NewTester(a.settingsView, 560, 2000)
 	tt.Frame()
-	keepRunning := "最小化到托盘"
+	hideLabel := "关闭主窗口时最小化到托盘"
 	switch runtime.GOOS {
 	case "darwin":
-		keepRunning = "保持后台运行"
+		hideLabel = "关闭主窗口时保持后台运行"
 	case "linux":
-		keepRunning = "隐藏到托盘"
+		hideLabel = "关闭主窗口时隐藏到托盘"
 	}
-	for _, choice := range []struct {
-		label       string
-		quitOnClose bool
-	}{
-		{"退出应用", true},
-		{keepRunning, false},
-		{"退出应用", true},
-	} {
-		if err := tt.Click(choice.label); err != nil {
+	for _, wantQuit := range []bool{true, false, true} {
+		if err := tt.Click(hideLabel); err != nil {
 			t.Fatal(err)
 		}
 		tt.Frame()
-		if a.settings.QuitOnClose != choice.quitOnClose {
-			t.Fatalf("after choosing %q, QuitOnClose = %t, want %t", choice.label, a.settings.QuitOnClose, choice.quitOnClose)
+		if a.settings.QuitOnClose != wantQuit {
+			t.Fatalf("after toggling %q, QuitOnClose = %t, want %t", hideLabel, a.settings.QuitOnClose, wantQuit)
 		}
 		b, err := os.ReadFile(a.settings.path)
 		if err != nil {
 			t.Fatal(err)
 		}
 		restored := defaultSettings()
-		restored.QuitOnClose = !choice.quitOnClose
+		restored.QuitOnClose = !wantQuit
 		if err := json.Unmarshal(b, &restored); err != nil {
 			t.Fatal(err)
 		}
-		if restored.QuitOnClose != choice.quitOnClose {
-			t.Fatalf("after choosing %q, restored QuitOnClose = %t, want %t", choice.label, restored.QuitOnClose, choice.quitOnClose)
+		if restored.QuitOnClose != wantQuit {
+			t.Fatalf("after toggling %q, restored QuitOnClose = %t, want %t", hideLabel, restored.QuitOnClose, wantQuit)
 		}
 	}
 }

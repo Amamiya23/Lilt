@@ -1135,6 +1135,35 @@ func TestSkeletonFrames(t *testing.T) {
 	}
 }
 
+// Settings segmented controls stay idle at rest and stop requesting frames after hover or selection settles.
+func TestSettingsSegmentedFrameBudget(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		selected := 0
+		tt := ui.NewTester(func() {
+			settingSegments(&selected, func() {}, "跟随系统", "浅色", "深色")
+		}, 320, 64)
+		tt.SetDark(dark)
+		tt.Frame()
+		if tt.Animating() || tt.FrameRequested() {
+			t.Fatalf("dark=%t: segmented control requested frames at rest", dark)
+		}
+		if err := tt.Hover("深色"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Advance(300 * time.Millisecond)
+		if tt.Animating() || tt.FrameRequested() {
+			t.Fatalf("dark=%t: segmented hover did not return to idle", dark)
+		}
+		if err := tt.Click("浅色"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Advance(500 * time.Millisecond)
+		if tt.Animating() || tt.FrameRequested() {
+			t.Fatalf("dark=%t: segmented selection did not return to idle", dark)
+		}
+	}
+}
+
 func TestClockAndPlays(t *testing.T) {
 	if s := clock(185 * time.Second); s != "3:05" {
 		t.Error(s)

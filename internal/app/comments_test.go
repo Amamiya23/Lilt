@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+
 	"lilt/internal/qqmusic"
 )
 
@@ -48,5 +50,45 @@ func TestCommentPaginationSkipsDuplicateIDs(t *testing.T) {
 	}
 	if !slices.Equal(ids, []int64{1, 2, 3, 4}) || !slices.Equal(offsets, []int{0, 3, 6}) || cs.more {
 		t.Fatalf("comment IDs=%v, offsets=%v, more=%v", ids, offsets, cs.more)
+	}
+}
+
+// Comment timestamps format relative to now across seconds, hours, yesterday, and earlier years.
+func TestCommentTime(t *testing.T) {
+	now := time.Date(2026, 10, 25, 22, 0, 0, 0, time.Local)
+	for _, c := range []struct {
+		t    time.Time
+		want string
+	}{
+		{now.Add(-20 * time.Second), "刚刚"},
+		{now.Add(-42 * time.Minute), "42分钟前"},
+		{now.Add(-5 * time.Hour), "17:00"},
+		{now.Add(-23 * time.Hour), "昨天 23:00"},
+		{time.Date(2026, 3, 8, 9, 0, 0, 0, time.Local), "3月8日"},
+		{time.Date(2021, 4, 10, 9, 0, 0, 0, time.Local), "2021年4月10日"},
+	} {
+		if got := commentTime(c.t, now); got != c.want {
+			t.Errorf("%v: %q, want %q", c.t, got, c.want)
+		}
+	}
+}
+
+// Leaving QQ's personal radio from Now Playing keeps its current song.
+func TestExitQQRadio(t *testing.T) {
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.profile = &qqmusic.Profile{UserID: 1, Nickname: "听众"}
+	a.pl.Cue([]qqmusic.Track{{ID: 1, Name: "晚风"}, {ID: 2, Name: "推荐的歌"}})
+	a.pl.AttachRadio(fmRadio(qqmusic.FMDefault), func(got func([]qqmusic.Track)) {})
+	a.nowPlaying = true
+	tt := ui.NewTester(a.view, 1200, 800)
+	tt.Advance(time.Second)
+	tt.Frame()
+	if err := tt.Click("退出电台"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.pl.Radio() != "" || a.pl.Current().ID != 1 || len(a.pl.Queue()) != 1 {
+		t.Fatalf("radio %q, current %v, queue %d", a.pl.Radio(), a.pl.Current(), len(a.pl.Queue()))
 	}
 }

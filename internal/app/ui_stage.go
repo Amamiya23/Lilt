@@ -154,9 +154,8 @@ func (a *app) stage(tr *qqmusic.Track, accent style.Color) {
 			lines, _ := a.pl.Lyrics()
 			w, h := content.size.Width, content.size.Height
 			f := min(64, max(36, w*0.045))
-			dim, comment := a.quietPlayback(tr, lines, content.loaded)
 			if len(lines) == 0 {
-				quietUnder(ui.Column().Style(fullPlaybackLayer(), style.Align(style.Center), style.Justify(style.Center)), dim).
+				ui.Column().Style(fullPlaybackLayer(), style.Align(style.Center), style.Justify(style.Center)).
 					Children(func() {
 						if !content.loaded {
 							stageSkeleton(npShimmer(), f, w)
@@ -164,7 +163,6 @@ func (a *app) stage(tr *qqmusic.Track, accent style.Color) {
 						}
 						ui.Text("纯音乐，请欣赏").Style(style.FontSize(28), style.FontWeight(800), style.TextColor(white.Alpha(0.4)))
 					})
-				a.stageQuiet(dim, comment, f, w)
 				return
 			}
 			pos := ui.NewSignal(a.pl.Position())
@@ -182,7 +180,7 @@ func (a *app) stage(tr *qqmusic.Track, accent style.Color) {
 				}
 				at := a.pl.Position()
 				pos.Set(at)
-				if a.pl.Playing() && dim.Peek() < 0.98 && !c.WindowHidden().Peek() {
+				if a.pl.Playing() && !c.WindowHidden().Peek() {
 					if delay := stageDelay(lines, lyrics.Index(lines, at), at, lead); delay > 0 {
 						cancel = c.After(delay, tick)
 					}
@@ -195,7 +193,6 @@ func (a *app) stage(tr *qqmusic.Track, accent style.Color) {
 			ui.Watch(func() stageTickKey {
 				return stageTickKey{a.viewRevision(), c.WindowHidden().Get()}
 			}, func(_, _ stageTickKey) { tick() })
-			ui.Watch(func() bool { return dim.Get() < 0.98 }, func(_, _ bool) { tick() })
 			ui.OnCleanup(func() {
 				if cancel != nil {
 					cancel()
@@ -204,7 +201,7 @@ func (a *app) stage(tr *qqmusic.Track, accent style.Color) {
 			classic := &stageClassicCache{}
 			partita := &partitaLayoutCache{}
 			tilt := &tiltLayoutCache{}
-			quietUnder(ui.Box().Key("sung").Style(fullPlaybackLayer()).PassThrough(true), dim).Children(func() {
+			ui.Box().Key("sung").Style(fullPlaybackLayer()).PassThrough(true).Children(func() {
 				lineView := func(l *lyrics.Line, fade func() float32) {
 					switch content.layout {
 					case "partita":
@@ -246,7 +243,6 @@ func (a *app) stage(tr *qqmusic.Track, accent style.Color) {
 					})
 				})
 			})
-			a.stageQuiet(dim, comment, f, w)
 		})
 	})
 }
