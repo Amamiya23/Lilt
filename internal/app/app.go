@@ -288,6 +288,16 @@ func (a *app) action(fn func()) func() {
 	}
 }
 
+func (a *app) commentAction(fn func()) func() {
+	return func() {
+		if a.cacheMoving {
+			return
+		}
+		fn()
+		a.refreshComments()
+	}
+}
+
 // viewToggle binds a retained dialog or popover to its existing model flag.
 func (a *app) viewToggle(value *bool) *ui.Signal[bool] {
 	open := ui.NewSignal(*value)

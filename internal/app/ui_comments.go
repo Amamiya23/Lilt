@@ -193,12 +193,7 @@ func (a *app) commentsPane(tr *qqmusic.Track) {
 			ui.Column().Style(style.Grow(1), style.Align(style.Center), style.Justify(style.Center), style.Gap(14)).Children(func() {
 				if state.err != "" {
 					ui.Text(state.err).Style(style.FontSize(15), style.TextColor(white.Alpha(0.5)))
-					pillButton(iconComment, "重试", white.Alpha(0.14), white).OnClick(func() {
-						if !a.cacheMoving {
-							a.loadComments()
-							a.refreshComments()
-						}
-					})
+					pillButton(iconComment, "重试", white.Alpha(0.14), white).OnClick(a.commentAction(a.loadComments))
 					return
 				}
 				ui.Icon(iconComment).Style(style.Width(40), style.Height(40), style.TextColor(white.Alpha(0.3)))
@@ -230,12 +225,7 @@ func (a *app) commentList(cs *commentState) {
 					retry.Children(func() {
 						ui.Text("加载失败，点按重试").Style(style.FontSize(12.5), style.TextColor(white.Alpha(0.7)))
 					})
-					retry.OnClick(func() {
-						if !a.cacheMoving {
-							a.loadComments()
-							a.refreshComments()
-						}
-					})
+					retry.OnClick(a.commentAction(a.loadComments))
 				}, func() {
 					ui.Show(func() bool { a.viewRevision(); a.commentsRevision(); return !cs.loading && !cs.more }, func() {
 						ui.Text("没有更多评论了").Style(style.FontSize(12), style.TextColor(white.Alpha(0.35)))
