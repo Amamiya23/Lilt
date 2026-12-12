@@ -1,34 +1,44 @@
-# Lilt
+<div align="center">
+  <img src="resources/icon.png" alt="Lilt" width="96" height="96" />
+  <h1>Lilt</h1>
+  <p><strong>基于 MyGo 构建的 QQ 音乐 Native UI 客户端，追求安静、轻量、流畅的原生体验。</strong></p>
+  <p>
+    <a href="#功能">功能</a> ·
+    <a href="#构建">构建</a> ·
+    <a href="https://github.com/Amamiya23/Lilt/releases">下载</a> ·
+    <a href="LICENSE">AGPL-3.0</a>
+  </p>
+</div>
 
-Lilt 是基于 MyGo 云音乐改造的第三方 QQ 音乐客户端，使用 Go 原生界面与播放器，以纯 Go 直接连接 QQ 音乐服务。
-![截图1](assets/image.png)
+<p align="center">
+  <img src="assets/image.png" alt="Lilt 界面预览" width="92%" />
+</p>
 
 ## 功能
 
 - QQ / 微信扫码登录
-- 每日推荐、个性化歌曲货架、推荐歌单、排行榜、我的歌单
-- 已购单曲与数字专辑
+- 每日推荐、个性化歌曲、推荐歌单、歌单广场、排行榜、我的歌单
 - 搜索单曲、歌手、专辑，支持搜索联想
-- 在线播放受支持的音乐，支持 Hi-Res FLAC 音源与自动音质降级
-- LRC 歌词与同步翻译，正在播放页的「律动」视图与歌曲评论
-- macOS 刘海播放器：在屏幕顶部刘海处显示迷你播放器，悬停展开
+- 在线播放受支持的音乐，支持音质切换
 - 音量平衡模式，减小不同歌曲之间的音量差异
-- 桌面歌词：拖拽定位、锁定后鼠标穿透；Linux Wayland 支持 layer-shell 定位
+- 外部歌词：桌面歌词、Windows任务栏歌词、macOS 刘海屏歌词
 
 > 未登录可浏览和播放 QQ 允许匿名收听的歌曲。左下角「登录 QQ 音乐」可选择使用手机 QQ 或微信扫码。会员与版权权限由 QQ 音乐服务决定。
 
 ## 构建
 
-需要 Go 1.27.3+，无需 C 工具链。
-
-依赖已固定在 `vendor/`；更新依赖后运行 `go mod vendor`。
+需要 Go 1.27.3+，纯 Go 构建，无需 C 工具链。依赖已固定在 `vendor/`，更新依赖后运行 `go mod vendor`。
 
 ```bash
-go tool mygo dev     # 开发模式运行
-go tool mygo build -platform windows/amd64  # 打包到 build/
-go test ./internal/...                      # 运行测试
-go tool mygo vet .
+go tool mygo dev                                             # 开发模式运行
+go tool mygo build                                           # 构建当前平台到 build/
+go tool mygo build -skip-installer -platform windows/amd64   # Windows 仅生成可执行文件（跳过 NSIS 安装包）
+go tool mygo build -platform darwin/arm64,linux/amd64        # 指定目标平台（支持 windows/darwin/linux 的 amd64/arm64）
+go test ./internal/...                                       # 运行测试
+go tool mygo vet .                                           # 静态检查
 ```
+
+> 说明：Windows 完整安装器需要 NSIS（Windows 上构建会自动下载，Linux 交叉构建需先安装 `nsis`）；macOS 的 `.dmg` 打包与签名需在 macOS 环境下执行。
 
 ## 致谢
 
