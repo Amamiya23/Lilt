@@ -6,6 +6,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -331,6 +332,548 @@ func TestNowPlayingTransitionFrameBudget(t *testing.T) {
 	if n := framesAt(a, tt, 12*time.Second); n > 3 {
 		t.Errorf("the closed card at rest: %d frames a second", n)
 	}
+}
+
+// Expanding Now Playing defers comment fetches until settled, delivers comment results
+// via commentsChanges without bumping viewRevision, and prevents mid-expand background
+// view refreshes from rebuilding the covered home page until Now Playing closes.
+func TestNowPlayingExpandDefersCommentsAndBlocksHomeRebuild(t *testing.T) {
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.profile = &qqmusic.Profile{UserID: 1, Nickname: "听众"}
+	for i := range 8 {
+		a.featured = append(a.featured, qqmusic.Playlist{ID: int64(200 + i), Name: "初始歌单"})
+	}
+	tr := qqmusic.Track{ID: 77, Name: "宝船", Duration: 200000}
+	a.pl.Cue([]qqmusic.Track{tr})
+	a.pl.SetLyrics(lyrics.Build("[00:01.00]第一句\n[00:05.00]第二句", "", ""))
+	a.npPane = paneLyrics
+
+	var commentCalls atomic.Int32
+	posted := make(chan func(), 4)
+	a.postFn = func(fn func()) { posted <- fn }
+	old := threadComments
+	t.Cleanup(func() { threadComments = old })
+	threadComments = func(_ string, _, _ int) (*qqmusic.Comments, error) {
+		commentCalls.Add(1)
+		return &qqmusic.Comments{
+			Latest: []qqmusic.Comment{{ID: 1, Content: "好听"}},
+			Total:  15000,
+		}, nil
+	}
+
+	tt := ui.NewTester(a.view, 1200, 800)
+	tt.Frame()
+	tt.Advance(time.Second)
+	tt.Frame()
+
+	beforeUntracked := len(tt.Untracked())
+	beforeOwned := len(tt.OwnedWrites())
+	beforeStatic := len(tt.StaticEffects())
+	viewRev := a.viewChanges.Peek()
+	if err := tt.Click("打开正在播放"); err != nil {
+		t.Fatal(err)
+	}
+	// Step into the middle of expansion (0 < npT < 1).
+	for range 6 {
+		tt.Frame()
+	}
+	if a.npT <= 0 || a.npT >= 1 {
+		t.Fatalf("expected mid-expand progress in (0, 1), got %v", a.npT)
+	}
+	if got := commentCalls.Load(); got != 0 {
+		t.Fatalf("commentsFor triggered %d fetch(es) before expand settled (npT=%v)", got, a.npT)
+	}
+	if got := a.viewChanges.Peek(); got != viewRev {
+		t.Fatalf("opening bumped viewRevision from %d to %d", viewRev, got)
+	}
+
+	// Simulate an unrelated background refresh arriving mid-expand: the covered home page must not rebuild mid-transition.
+	a.featured[0].Name = "后台更新歌单"
+	beforeRefresh := tt.Stats()
+	a.refreshView()
+	tt.Frame()
+	afterRefresh := tt.Stats()
+	if shaped := afterRefresh.Shaped - beforeRefresh.Shaped; shaped > 10 {
+		t.Fatalf("mid-expand refreshView rebuilt the covered home page (%d shaped texts, want <= 10)", shaped)
+	}
+	if made := afterRefresh.Made - beforeRefresh.Made; made > 20 {
+		t.Fatalf("mid-expand refreshView recreated %d nodes on the covered page (want <= 20)", made)
+	}
+
+	// Once settled open, commentsFor fires and its completion updates the tab without bumping viewRevision.
+	tt.Advance(time.Second)
+	tt.Frame()
+	if a.npT < 1 {
+		t.Fatalf("Now Playing did not settle open: t=%v", a.npT)
+	}
+	select {
+	case done := <-posted:
+		viewRevBeforeComment := a.viewChanges.Peek()
+		done()
+		if got := a.viewChanges.Peek(); got != viewRevBeforeComment {
+			t.Fatalf("comment load completion bumped viewRevision from %d to %d", viewRevBeforeComment, got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("deferred commentsFor did not fire after Now Playing settled")
+	}
+	if got := commentCalls.Load(); got != 1 {
+		t.Fatalf("expected 1 comment fetch after settle, got %d", got)
+	}
+	tt.MoveTo(ui.Point{X: 600, Y: 400})
+	tt.Advance(300 * time.Millisecond)
+	tt.Frame()
+	if !tt.HasText("评论 1.5万") {
+		t.Fatalf("comments tab did not update via commentsChanges: %v", tt.Texts())
+	}
+
+	// Closing Now Playing reveals the home page update that arrived mid-expand.
+	tt.Key(0, ui.KeyEscape)
+	tt.Advance(time.Second)
+	tt.Frame()
+	if !tt.HasText("后台更新歌单") {
+		t.Fatalf("deferred home page refresh did not catch up after closing Now Playing")
+	}
+	if got := tt.Untracked()[beforeUntracked:]; len(got) > 0 {
+		t.Fatalf("untracked reactive reads during expand/close: %v", got)
+	}
+	if got := tt.OwnedWrites()[beforeOwned:]; len(got) > 0 {
+		t.Fatalf("owned writes during expand/close: %v", got)
+	}
+	if got := tt.StaticEffects()[beforeStatic:]; len(got) > 0 {
+		t.Fatalf("static effects during expand/close: %v", got)
+	}
+}
+
+// Pulling down an open Now Playing card reveals pending home page updates immediately
+// without triggering per-frame rebuilds while dragging further.
+func TestNowPlayingPullDownRevealsUpdatedHomePage(t *testing.T) {
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.profile = &qqmusic.Profile{UserID: 1, Nickname: "听众"}
+	for i := range 8 {
+		a.featured = append(a.featured, qqmusic.Playlist{ID: int64(200 + i), Name: "旧歌单名称"})
+	}
+	tr := qqmusic.Track{ID: 77, Name: "宝船", Duration: 200000}
+	a.pl.Cue([]qqmusic.Track{tr})
+	a.pl.SetLyrics(lyrics.Build("[00:01.00]第一句\n[00:05.00]第二句", "", ""))
+	a.comments = commentState{track: tr.ID, loaded: true}
+	a.npPane = paneLyrics
+
+	tt := ui.NewTester(a.view, 1200, 800)
+	tt.Frame()
+	tt.Advance(time.Second)
+	tt.Frame()
+
+	beforeUntracked := len(tt.Untracked())
+	beforeOwned := len(tt.OwnedWrites())
+	beforeStatic := len(tt.StaticEffects())
+
+	if err := tt.Click("打开正在播放"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
+	tt.Frame()
+	if a.npT < 1 {
+		t.Fatalf("Now Playing did not settle open: t=%v", a.npT)
+	}
+
+	// Update home page while fully covered; it stays paused until exposed.
+	a.featured[0].Name = "下拉露出新歌单"
+	a.refreshView()
+	tt.Frame()
+	if tt.HasText("下拉露出新歌单") {
+		t.Fatal("covered home page rebuilt before being exposed")
+	}
+
+	// Pull down 300px without releasing: exposed home page must catch up immediately.
+	tt.Press(ui.Point{X: 450, Y: 100}, 0)
+	tt.MoveTo(ui.Point{X: 450, Y: 400})
+	tt.Frame()
+	if !a.nowPlaying || a.npShift <= 0 {
+		t.Fatalf("expected active downward pull, nowPlaying=%v shift=%v", a.nowPlaying, a.npShift)
+	}
+	if !tt.HasText("下拉露出新歌单") {
+		t.Fatal("pulling Now Playing down exposed stale home page content")
+	}
+
+	// Further drag frames must not rebuild the underlying page per frame.
+	beforeDrag := tt.Stats()
+	for _, y := range []float32{420, 440, 460} {
+		tt.MoveTo(ui.Point{X: 450, Y: y})
+		tt.Frame()
+	}
+	afterDrag := tt.Stats()
+	if made := afterDrag.Made - beforeDrag.Made; made != 0 {
+		t.Fatalf("continuing pull drag recreated %d nodes, want 0", made)
+	}
+	if shaped := afterDrag.Shaped - beforeDrag.Shaped; shaped != 0 {
+		t.Fatalf("continuing pull drag reshaped %d texts, want 0", shaped)
+	}
+
+	tt.Release(ui.Point{X: 450, Y: 460})
+	tt.Advance(time.Second)
+	tt.Frame()
+
+	if got := tt.Untracked()[beforeUntracked:]; len(got) > 0 {
+		t.Fatalf("untracked reactive reads during pull-down: %v", got)
+	}
+	if got := tt.OwnedWrites()[beforeOwned:]; len(got) > 0 {
+		t.Fatalf("owned writes during pull-down: %v", got)
+	}
+	if got := tt.StaticEffects()[beforeStatic:]; len(got) > 0 {
+		t.Fatalf("static effects during pull-down: %v", got)
+	}
+}
+
+// Switching tracks before an in-flight comment request finishes invalidates the stale
+// response immediately on expand while still deferring the new track's fetch until settled.
+func TestNowPlayingExpandDiscardsStaleTrackComments(t *testing.T) {
+	a := newTestApp()
+	a.settings = defaultSettings()
+	trackA := qqmusic.Track{ID: 101, Name: "歌曲A", Duration: 200000}
+	trackB := qqmusic.Track{ID: 202, Name: "歌曲B", Duration: 200000}
+	a.pl.Cue([]qqmusic.Track{trackA, trackB})
+	a.pl.SetLyrics(lyrics.Build("[00:01.00]第一句", "", ""))
+	a.npPane = paneLyrics
+
+	startedA := make(chan struct{}, 1)
+	releaseA := make(chan struct{})
+	var callsB atomic.Int32
+	posted := make(chan func(), 4)
+	a.postFn = func(fn func()) { posted <- fn }
+	old := threadComments
+	t.Cleanup(func() { threadComments = old })
+	threadComments = func(thread string, _, _ int) (*qqmusic.Comments, error) {
+		switch thread {
+		case "101":
+			select {
+			case startedA <- struct{}{}:
+			default:
+			}
+			<-releaseA
+			return &qqmusic.Comments{
+				Latest: []qqmusic.Comment{{ID: 1, Content: "A 的评论"}},
+				Total:  12000,
+			}, nil
+		case "202":
+			callsB.Add(1)
+			return &qqmusic.Comments{
+				Latest: []qqmusic.Comment{{ID: 2, Content: "B 的评论"}},
+				Total:  3400,
+			}, nil
+		default:
+			return &qqmusic.Comments{}, nil
+		}
+	}
+
+	tt := ui.NewTester(a.view, 1200, 800)
+	tt.Frame()
+	tt.Advance(time.Second)
+	tt.Frame()
+
+	beforeUntracked := len(tt.Untracked())
+	beforeOwned := len(tt.OwnedWrites())
+	beforeStatic := len(tt.StaticEffects())
+
+	// Open track A until its comment request is in flight, then close before A responds.
+	if err := tt.Click("打开正在播放"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
+	tt.Frame()
+	select {
+	case <-startedA:
+	case <-time.After(2 * time.Second):
+		t.Fatal("track A comment request did not start")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Advance(time.Second)
+	tt.Frame()
+
+	// Switch to track B and expand part-way (around 60%-75%).
+	a.pl.Next()
+	a.refreshView()
+	tt.Frame()
+	if a.pl.Current() == nil || a.pl.Current().ID != trackB.ID {
+		t.Fatalf("did not switch to track B, current=%+v", a.pl.Current())
+	}
+	if err := tt.Click("打开正在播放"); err != nil {
+		t.Fatal(err)
+	}
+	for range 12 {
+		tt.Frame()
+		if a.npT >= 0.55 {
+			break
+		}
+	}
+	if a.npT <= 0 || a.npT >= 1 {
+		t.Fatalf("expected mid-expand progress in (0, 1), got %v", a.npT)
+	}
+	if got := callsB.Load(); got != 0 {
+		t.Fatalf("track B comment fetch fired before expand settled: %d", got)
+	}
+
+	// Let track A's in-flight request finish mid-expand of track B: it must be discarded.
+	commentsRevBefore := uint64(0)
+	if a.commentsChanges != nil {
+		commentsRevBefore = a.commentsChanges.Peek()
+	}
+	close(releaseA)
+	select {
+	case done := <-posted:
+		done()
+	case <-time.After(2 * time.Second):
+		t.Fatal("stale track A callback did not post")
+	}
+	if a.commentsChanges != nil && a.commentsChanges.Peek() != commentsRevBefore {
+		t.Fatalf("discarded track A response bumped commentsChanges from %d to %d", commentsRevBefore, a.commentsChanges.Peek())
+	}
+	if a.comments.track != trackB.ID || a.comments.loaded {
+		t.Fatalf("stale track A response overwrote track B comments: %+v", a.comments)
+	}
+	tt.MoveTo(ui.Point{X: 600, Y: 400})
+	tt.Frame()
+	if tt.HasText("评论 1.2万") {
+		t.Fatalf("track B tab showed stale track A comment count: %v", tt.Texts())
+	}
+
+	// Once expand settles, track B's deferred fetch runs and updates the tab.
+	tt.Advance(time.Second)
+	tt.Frame()
+	if a.npT < 1 {
+		t.Fatalf("Now Playing did not settle open: t=%v", a.npT)
+	}
+	select {
+	case done := <-posted:
+		done()
+	case <-time.After(2 * time.Second):
+		t.Fatal("deferred track B comment fetch did not fire after settle")
+	}
+	if got := callsB.Load(); got != 1 {
+		t.Fatalf("expected 1 comment fetch for track B after settle, got %d", got)
+	}
+	tt.MoveTo(ui.Point{X: 600, Y: 400})
+	tt.Advance(300 * time.Millisecond)
+	tt.Frame()
+	if !tt.HasText("评论 3400") {
+		t.Fatalf("track B comments tab did not update after settle: %v", tt.Texts())
+	}
+
+	if got := tt.Untracked()[beforeUntracked:]; len(got) > 0 {
+		t.Fatalf("untracked reactive reads during stale-comment test: %v", got)
+	}
+	if got := tt.OwnedWrites()[beforeOwned:]; len(got) > 0 {
+		t.Fatalf("owned writes during stale-comment test: %v", got)
+	}
+	if got := tt.StaticEffects()[beforeStatic:]; len(got) > 0 {
+		t.Fatalf("static effects during stale-comment test: %v", got)
+	}
+}
+
+// Resizing the window mid-expand updates the still-visible underlying page immediately,
+// while resizing after Now Playing has settled keeps the hidden page paused until revealed.
+func TestNowPlayingExpandResizeRelayoutsVisiblePage(t *testing.T) {
+	a := newTestApp()
+	a.settings = defaultSettings()
+	playing := qqmusic.Track{ID: 77, Name: "宝船", Duration: 200000}
+	rowTrack := qqmusic.Track{
+		ID:       78,
+		Name:     "歌单曲目",
+		Album:    qqmusic.Album{ID: 88, Name: "宽屏专属专辑"},
+		Duration: 200000,
+	}
+	a.playlists[42] = &qqmusic.Playlist{ID: 42, Name: "测试歌单", Tracks: []qqmusic.Track{rowTrack}}
+	a.route = route{page: pagePlaylist, id: 42}
+	a.pl.Cue([]qqmusic.Track{playing})
+	a.pl.SetLyrics(lyrics.Build("[00:01.00]第一句", "", ""))
+	a.comments = commentState{track: playing.ID, loaded: true}
+	a.npPane = paneLyrics
+
+	tt := ui.NewTester(a.view, 1200, 800)
+	tt.Frame()
+	tt.Advance(time.Second)
+	tt.Frame()
+	if !tt.HasText("宽屏专属专辑") {
+		t.Fatal("wide playlist did not show album column at 1200px")
+	}
+
+	beforeUntracked := len(tt.Untracked())
+	beforeOwned := len(tt.OwnedWrites())
+	beforeStatic := len(tt.StaticEffects())
+
+	if err := tt.Click("打开正在播放"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Frame()
+	if a.npT <= 0 || a.npT >= 1 {
+		t.Fatalf("expected early expand progress in (0, 1), got %v", a.npT)
+	}
+
+	// Narrowing mid-expand must immediately hide the wide-only album column on the visible page.
+	tt.Resize(900, 800)
+	tt.Frame()
+	if a.npT >= 1 {
+		t.Fatalf("Now Playing settled before resize check: t=%v", a.npT)
+	}
+	if tt.HasText("宽屏专属专辑") {
+		t.Fatal("mid-expand resize left stale wide album column on the visible playlist page")
+	}
+
+	// Once settled open (underlying row Hidden), resizing back to wide stays paused until closed.
+	tt.Advance(time.Second)
+	tt.Frame()
+	if a.npT < 1 {
+		t.Fatalf("Now Playing did not settle open: t=%v", a.npT)
+	}
+	tt.Resize(1200, 800)
+	tt.Frame()
+
+	// Closing Now Playing catches up the deferred 1200px resize (rebuilding the underlying
+	// page now that it is visible again) and reveals the wide album column.
+	beforeClose := tt.Stats()
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	afterClose := tt.Stats()
+	if made := afterClose.Made - beforeClose.Made; made == 0 {
+		t.Fatal("settled resize rebuilt the hidden playlist eagerly instead of deferring until close")
+	}
+	tt.Advance(time.Second)
+	tt.Frame()
+	if !tt.HasText("宽屏专属专辑") {
+		t.Fatal("wide album column did not catch up after closing Now Playing")
+	}
+
+	if got := tt.Untracked()[beforeUntracked:]; len(got) > 0 {
+		t.Fatalf("untracked reactive reads during resize test: %v", got)
+	}
+	if got := tt.OwnedWrites()[beforeOwned:]; len(got) > 0 {
+		t.Fatalf("owned writes during resize test: %v", got)
+	}
+	if got := tt.StaticEffects()[beforeStatic:]; len(got) > 0 {
+		t.Fatalf("static effects during resize test: %v", got)
+	}
+}
+
+// Word-timed bilingual lyrics rendered with ui.Spans avoid creating per-word child nodes
+// on expand mount and repaint word progress and line switches without layout or reshaping.
+func TestLyricsSpansMountAndTickBudget(t *testing.T) {
+	makeLines := func() []lyrics.Line {
+		lines := make([]lyrics.Line, 60)
+		for i := range lines {
+			at := time.Duration(i*3) * time.Second
+			end := at + 2500*time.Millisecond
+			text := "記憶の付箋が剥がれ落ちないよ"
+			words := lyrics.SpreadWords(text, at, end)
+			if i == 30 {
+				// Simulate YRC where trimmed line text differs by surrounding space from joined words.
+				words[0].Text = " " + words[0].Text
+			}
+			lines[i] = lyrics.Line{
+				At:          at,
+				End:         end,
+				Text:        text,
+				Translation: "记忆的便签也怎么都剥落不掉啊",
+				Timed:       true,
+				Words:       words,
+			}
+		}
+		return lines
+	}
+
+	t.Run("expand_mount_nodes", func(t *testing.T) {
+		a := newTestApp()
+		a.settings = defaultSettings()
+		tr := qqmusic.Track{ID: 7, Name: "クラッシュバック", Duration: 200000}
+		a.pl.Cue([]qqmusic.Track{tr})
+		a.pl.SetLyrics(makeLines())
+		a.pl.Hold(90 * time.Second)
+		a.comments = commentState{track: tr.ID, loaded: true}
+		a.npPane = paneLyrics
+
+		tt := ui.NewTester(a.view, 1200, 800)
+		tt.Frame()
+		tt.Advance(time.Second)
+		tt.Frame()
+
+		before := tt.Stats()
+		beforeUntracked := len(tt.Untracked())
+		beforeOwned := len(tt.OwnedWrites())
+		beforeStatic := len(tt.StaticEffects())
+		if err := tt.Click("打开正在播放"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		after := tt.Stats()
+		made := after.Made - before.Made
+		t.Logf("60-line bilingual word-timed expand mount: Made=%d", made)
+		if made > 450 {
+			t.Fatalf("expanding 60-line bilingual word-timed lyrics mounted %d nodes, want <= 450", made)
+		}
+		if got := tt.Untracked()[beforeUntracked:]; len(got) > 0 {
+			t.Fatalf("untracked reactive reads on expand mount: %v", got)
+		}
+		if got := tt.OwnedWrites()[beforeOwned:]; len(got) > 0 {
+			t.Fatalf("owned writes on expand mount: %v", got)
+		}
+		if got := tt.StaticEffects()[beforeStatic:]; len(got) > 0 {
+			t.Fatalf("static effects on expand mount: %v", got)
+		}
+	})
+
+	t.Run("word_ticks_zero_relayout", func(t *testing.T) {
+		a := newTestApp()
+		a.settings = defaultSettings()
+		tr := qqmusic.Track{ID: 7, Name: "クラッシュバック", Duration: 200000}
+		a.pl.Cue([]qqmusic.Track{tr})
+		a.pl.SetLyrics(makeLines())
+		a.pl.Hold(90*time.Second + 100*time.Millisecond)
+		a.comments = commentState{track: tr.ID, loaded: true}
+
+		tt := ui.NewTester(func() {
+			ui.Column().Style(style.Width(600), style.Height(700)).Children(func() {
+				a.lyricsPane(a.pl.Current(), 700)
+			})
+		}, 600, 700)
+		tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+		tt.Frame()
+		tt.Advance(time.Second)
+		tt.Frame()
+
+		before := tt.Stats()
+		for step := range 20 {
+			a.pl.Hold(90*time.Second + time.Duration(100+(step+1)*50)*time.Millisecond)
+			tt.Advance(50 * time.Millisecond)
+		}
+		after := tt.Stats()
+		if frames := after.Frames - before.Frames; frames < 15 {
+			t.Fatalf("word highlighting painted only %d frames across 20 ticks, want >= 15", frames)
+		}
+		if measured := after.Measured - before.Measured; measured != 0 {
+			t.Fatalf("word highlighting measured %d nodes across 20 ticks, want 0", measured)
+		}
+		if arranged := after.Arranged - before.Arranged; arranged != 0 {
+			t.Fatalf("word highlighting arranged %d nodes across 20 ticks, want 0", arranged)
+		}
+		if shaped := after.Shaped - before.Shaped; shaped != 0 {
+			t.Fatalf("word highlighting shaped %d texts across 20 ticks, want 0", shaped)
+		}
+
+		// Crossing onto the next line flips line 30 back to plainSpans and activates line 31;
+		// both must keep their text layout without reshaping.
+		beforeSwitch := tt.Stats()
+		a.pl.Hold(93*time.Second + 100*time.Millisecond)
+		tt.Advance(2 * time.Second)
+		tt.Frame()
+		afterSwitch := tt.Stats()
+		if a.lyricAt != 31 {
+			t.Fatalf("did not advance to line 31, got %d", a.lyricAt)
+		}
+		if shaped := afterSwitch.Shaped - beforeSwitch.Shaped; shaped != 0 {
+			t.Fatalf("switching away from spaced timed line reshaped %d texts, want 0", shaped)
+		}
+	})
 }
 
 // Only real word timing needs periodic highlight builds; the old estimated

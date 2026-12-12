@@ -101,6 +101,52 @@ func TestDescriptionHover(t *testing.T) {
 	}
 }
 
+func TestNowPlayingOpeningDismissesDescription(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		dwell time.Duration
+	}{
+		{"hover pending", readingHoverDelay - 40*time.Millisecond},
+		{"card open", time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := descriptionApp(pageAlbum, longDescription())
+			a.pl.Cue([]qqmusic.Track{{ID: 7, Name: "宝船", Duration: 200000}})
+			a.comments = commentState{track: 7, loaded: true}
+			tt := ui.NewTester(a.view, 1200, 800)
+			tt.Advance(time.Second)
+			anchor := descriptionBox(t, tt, "简介")
+			hover := ui.Point{X: anchor.X + 20, Y: anchor.Y + anchor.H/2}
+			tt.MoveTo(hover)
+			tt.Advance(tc.dwell)
+			if tc.dwell >= readingHoverDelay {
+				card := descriptionBox(t, tt, "完整简介")
+				tt.MoveTo(ui.Point{X: card.X + 40, Y: card.Y + 30})
+			} else if descriptionCardShown(tt) {
+				t.Fatal("pending hover already opened the description")
+			}
+
+			// A menu shortcut opens Now Playing without moving the pointer.
+			a.setNowPlaying(true)
+			tt.Advance(80 * time.Millisecond)
+			if a.npT <= 0 || a.npT >= 1 || descriptionCardShown(tt) {
+				t.Fatal("expected an opening transition without the description")
+			}
+			tt.Key(0, ui.KeyEscape)
+			tt.Advance(time.Second)
+			if a.nowPlaying || a.npT != 0 {
+				t.Fatal("one Escape did not close Now Playing")
+			}
+			tt.MoveTo(ui.Point{X: 20, Y: 500})
+			tt.MoveTo(hover)
+			tt.Advance(time.Second)
+			if !descriptionCardShown(tt) {
+				t.Fatal("description did not reopen on hover after returning to the album")
+			}
+		})
+	}
+}
+
 // A preview that already fits stays quiet instead of opening a redundant hover card.
 func TestDescriptionFits(t *testing.T) {
 	for _, description := range []string{"MyGO!!!!! 的第一张专辑。", "第一段\n第二段\n第三段"} {

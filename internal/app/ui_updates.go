@@ -68,7 +68,7 @@ func (a *app) updateButton(state updateState, release *updateRelease) {
 		}
 	})
 	notes := plainUpdateNotes(release.Notes)
-	open := readingPopover(b, nil, updateHoverDelay, false, func(panel ui.Element) {
+	open := a.readingPopover(b, nil, updateHoverDelay, false, func(panel ui.Element) {
 		const size, leading = 13, 1.55
 		width := func() float32 { return min(float32(316), max(64, c.Size().Get().Width-32)) }
 		a.styleReadingPopover(panel, width).Label("更新说明").Style(style.Gap(9))

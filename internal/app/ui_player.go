@@ -581,8 +581,7 @@ func (a *app) playerBar() {
 				})
 				info.OnClick(func() {
 					a.npFrom = cover.LayoutBounds()
-					a.nowPlaying = true
-					a.refreshView()
+					a.setNowPlaying(true)
 				})
 				a.likeButton(tr, 16, p.muted, playerSurface).Style(style.Margin(0, 0, 0, 4), style.NoShrink(true))
 			})

@@ -28,12 +28,23 @@ type commentState struct {
 	more    bool
 	loaded  bool
 	loading bool
+	pending bool // track switched while Now Playing is expanding; fetch once ready
 	err     string
 	scroll  *ui.ScrollState
 }
 
 // commentPage is how many comments a page loads.
 const commentPage = 30
+
+// deferCommentsFor binds comments state to tr without starting a network fetch,
+// invalidating any in-flight request from a previous track until commentsFor loads it.
+func (a *app) deferCommentsFor(tr *qqmusic.Track) *commentState {
+	cs := &a.comments
+	if cs.track != tr.ID {
+		*cs = commentState{track: tr.ID, pending: true}
+	}
+	return cs
+}
 
 // commentsFor makes the comments those of tr, loading their first page
 // once it changed: Now Playing does it as it shows, for the count on the
@@ -42,6 +53,9 @@ func (a *app) commentsFor(tr *qqmusic.Track) *commentState {
 	cs := &a.comments
 	if cs.track != tr.ID {
 		*cs = commentState{track: tr.ID}
+		a.loadComments()
+	} else if cs.pending {
+		cs.pending = false
 		a.loadComments()
 	}
 	return cs
@@ -57,14 +71,14 @@ func (a *app) loadComments() {
 	cs.loading, cs.err = true, ""
 	go func() {
 		page, err := threadComments(strconv.FormatInt(track, 10), offset, commentPage)
-		a.post(func() {
+		a.postComments(func() bool {
 			if cs.track != track {
-				return
+				return false
 			}
 			cs.loading = false
 			if err != nil {
 				cs.err = "评论加载失败"
-				return
+				return true
 			}
 			cs.loaded = true
 			if offset == 0 {
@@ -85,6 +99,7 @@ func (a *app) loadComments() {
 			}
 			cs.offset = offset + len(page.Latest)
 			cs.total, cs.more = page.Total, page.More && len(page.Latest) > 0
+			return true
 		})
 	}()
 }
@@ -159,6 +174,7 @@ func (a *app) commentsPane(tr *qqmusic.Track) {
 	}
 	ui.DynamicOn(func() emptyState {
 		a.viewRevision()
+		a.commentsRevision()
 		if len(cs.hot) != 0 || len(cs.latest) != 0 {
 			return emptyState{hasRows: true}
 		}
@@ -177,7 +193,12 @@ func (a *app) commentsPane(tr *qqmusic.Track) {
 			ui.Column().Style(style.Grow(1), style.Align(style.Center), style.Justify(style.Center), style.Gap(14)).Children(func() {
 				if state.err != "" {
 					ui.Text(state.err).Style(style.FontSize(15), style.TextColor(white.Alpha(0.5)))
-					pillButton(iconComment, "重试", white.Alpha(0.14), white).OnClick(a.action(a.loadComments))
+					pillButton(iconComment, "重试", white.Alpha(0.14), white).OnClick(func() {
+						if !a.cacheMoving {
+							a.loadComments()
+							a.refreshComments()
+						}
+					})
 					return
 				}
 				ui.Icon(iconComment).Style(style.Width(40), style.Height(40), style.TextColor(white.Alpha(0.3)))
@@ -196,22 +217,27 @@ func (a *app) commentList(cs *commentState) {
 	row := func(cm qqmusic.Comment) { a.commentRow(&cm, now) }
 	ui.ScrollView().Key("comments").Style(style.Grow(1), style.Padding(4, 8, 48, 0)).TrackScroll(cs.scroll).Children(func() {
 		ui.Column().Style(style.Gap(2)).Children(func() {
-			ui.Show(func() bool { a.viewRevision(); return len(cs.hot) > 0 }, func() {
+			ui.Show(func() bool { a.viewRevision(); a.commentsRevision(); return len(cs.hot) > 0 }, func() {
 				commentHeading(func() string { return "精彩评论" })
-				ui.For(func() []qqmusic.Comment { a.viewRevision(); return cs.hot }, commentID, row)
+				ui.For(func() []qqmusic.Comment { a.viewRevision(); a.commentsRevision(); return cs.hot }, commentID, row)
 			})
-			commentHeading(func() string { a.viewRevision(); return "最新评论 " + count(cs.total) })
-			ui.For(func() []qqmusic.Comment { a.viewRevision(); return cs.latest }, commentID, row)
-			ui.Show(func() bool { a.viewRevision(); return cs.loading }, func() { commentSkeleton(npShimmer(), 2) })
+			commentHeading(func() string { a.viewRevision(); a.commentsRevision(); return "最新评论 " + count(cs.total) })
+			ui.For(func() []qqmusic.Comment { a.viewRevision(); a.commentsRevision(); return cs.latest }, commentID, row)
+			ui.Show(func() bool { a.viewRevision(); a.commentsRevision(); return cs.loading }, func() { commentSkeleton(npShimmer(), 2) })
 			foot := ui.Row().Key("foot").Style(style.Height(56), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-				ui.Show(func() bool { a.viewRevision(); return cs.err != "" }, func() {
+				ui.Show(func() bool { a.viewRevision(); a.commentsRevision(); return cs.err != "" }, func() {
 					retry := ui.ButtonBase().Key("retry").Style(style.Padding(6, 14), style.Radius(999), style.Background(white.Alpha(0.1))).Label("重试")
 					retry.Children(func() {
 						ui.Text("加载失败，点按重试").Style(style.FontSize(12.5), style.TextColor(white.Alpha(0.7)))
 					})
-					retry.OnClick(a.action(a.loadComments))
+					retry.OnClick(func() {
+						if !a.cacheMoving {
+							a.loadComments()
+							a.refreshComments()
+						}
+					})
 				}, func() {
-					ui.Show(func() bool { a.viewRevision(); return !cs.loading && !cs.more }, func() {
+					ui.Show(func() bool { a.viewRevision(); a.commentsRevision(); return !cs.loading && !cs.more }, func() {
 						ui.Text("没有更多评论了").Style(style.FontSize(12), style.TextColor(white.Alpha(0.35)))
 					})
 				})
@@ -220,7 +246,7 @@ func (a *app) commentList(cs *commentState) {
 			ui.Watch(shown.Get, func(in, _ bool) {
 				if in && cs.more && !cs.loading && cs.err == "" {
 					a.loadComments()
-					a.refreshView()
+					a.refreshComments()
 				}
 			})
 		})
