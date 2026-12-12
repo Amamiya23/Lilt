@@ -11,7 +11,7 @@
 </div>
 
 <p align="center">
-  <img src="assets/image.png" alt="Lilt 界面预览" width="92%" />
+  <img src="assets/screenshot.png" alt="Lilt 界面预览" width="92%" />
 </p>
 
 ## 功能

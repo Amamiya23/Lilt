@@ -13,7 +13,7 @@ import (
 
 // TestMacOSIcons checks the packaged and regenerated icons have macOS margins at every size.
 func TestMacOSIcons(t *testing.T) {
-	config, err := os.ReadFile("../mygo.json")
+	config, err := os.ReadFile("../../mygo.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -21,12 +21,12 @@ func TestMacOSIcons(t *testing.T) {
 	if err := json.Unmarshal(config, &cfg); err != nil {
 		t.Fatal(err)
 	}
-	if cfg.MacOS.Icon != "icon/AppIcon.icns" {
+	if cfg.MacOS.Icon != "assets/icon/AppIcon.icns" {
 		t.Fatalf("macOS uses %q instead of its padded icon", cfg.MacOS.Icon)
 	}
 	for _, variant := range []struct{ source, output string }{
-		{"../resources/icon.png", "AppIcon.icns"},
-		{"../resources/icon-dev.png", "AppIcon-dev.icns"},
+		{"../../resources/icon.png", "AppIcon.icns"},
+		{"../../resources/icon-dev.png", "AppIcon-dev.icns"},
 	} {
 		t.Run(variant.output, func(t *testing.T) {
 			// Shared full-canvas PNGs once shipped on macOS without its margins.

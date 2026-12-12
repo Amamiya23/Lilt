@@ -16,7 +16,7 @@ import (
 // It never refreshes or writes the saved credential, or logs signed URLs.
 func TestLiveHiRes(t *testing.T) {
 	if os.Getenv("LIVE") != "1" || os.Getenv("LIVE_HIRES_ACCOUNT") != "1" {
-		t.Skip("see docs/hires-probe.md for the opt-in account probe")
+		t.Skip("set LIVE=1 and LIVE_HIRES_ACCOUNT=1 to run the account probe")
 	}
 	mid := os.Getenv("LIVE_HIRES_SONG_MID")
 	if !regexp.MustCompile(`^[A-Za-z0-9]+$`).MatchString(mid) {
@@ -30,7 +30,7 @@ func TestLiveHiRes(t *testing.T) {
 		b, err = readInstalledSession()
 	}
 	if err != nil {
-		t.Fatal("cannot read saved login; see docs/hires-probe.md")
+		t.Fatal("cannot read saved login; sign in to Lilt or set LIVE_HIRES_SESSION_FILE to the development session file")
 	}
 	var s Session
 	if json.Unmarshal(b, &s) != nil || !s.valid() {

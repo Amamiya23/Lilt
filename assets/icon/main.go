@@ -1,5 +1,5 @@
 // Command icon generates macOS-only ICNS files from the shared PNG artwork.
-// Run go run ./icon from the repository root on any platform. The shared
+// Run go run ./assets/icon from the repository root on any platform. The shared
 // Windows/Linux PNGs are inputs and keep their original full-canvas layout.
 package main
 
@@ -20,8 +20,8 @@ import (
 var icons = []struct {
 	source, output string
 }{
-	{"resources/icon.png", "icon/AppIcon.icns"},
-	{"resources/icon-dev.png", "icon/AppIcon-dev.icns"},
+	{"resources/icon.png", "assets/icon/AppIcon.icns"},
+	{"resources/icon-dev.png", "assets/icon/AppIcon-dev.icns"},
 }
 
 // Keep PNG payloads out of the legacy icp4/icp5 slots: macOS expects ARGB

@@ -65,7 +65,7 @@ func Layers() map[string]string {
 }
 
 func WriteDocuments() error {
-	for _, document := range []string{"icon/AppIcon.icon", "icon/AppIcon-dev.icon"} {
+	for _, document := range []string{"assets/icon/AppIcon.icon", "assets/icon/AppIcon-dev.icon"} {
 		for name, drawing := range Layers() {
 			path := filepath.Join(document, "Assets", name)
 			if err := os.WriteFile(path, []byte(drawing), 0o644); err != nil {

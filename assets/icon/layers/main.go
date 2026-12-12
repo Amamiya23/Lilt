@@ -6,7 +6,7 @@ package main
 import (
 	"log"
 
-	"lilt/icon/art"
+	"lilt/assets/icon/art"
 )
 
 func main() {

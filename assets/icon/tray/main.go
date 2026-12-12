@@ -3,7 +3,7 @@
 //
 // Run it from the repository root:
 //
-//	go run ./icon/tray
+//	go run ./assets/icon/tray
 //
 // With -preview dir, it also writes enlarged previews over light and dark bars.
 package main
