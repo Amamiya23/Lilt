@@ -69,7 +69,7 @@ index 0000000..826c7f9
 +	}
 +}
 diff --git a/internal/linux/system.go b/internal/linux/system.go
-index de30607..854b8b8 100644
+index 4806a3b..3f7cf70 100644
 --- a/internal/linux/system.go
 +++ b/internal/linux/system.go
 @@ -21,6 +21,7 @@ import (

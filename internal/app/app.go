@@ -1,6 +1,7 @@
 package app
 
 import (
+	"path/filepath"
 	"runtime"
 	"time"
 
@@ -495,6 +496,9 @@ func Run() error {
 		return nil
 	}
 	moveOldData()
+	if dir, err := mygo.App.Path(mygo.PathUserData); err == nil {
+		migrateWindowStates(filepath.Join(dir, "window-state.json"))
+	}
 	a := &app{
 		homeLoading: true,
 		playlists:   map[int64]*qqmusic.Playlist{},

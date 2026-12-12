@@ -290,7 +290,12 @@ func (s settings) save() error {
 	if path == "" {
 		return nil
 	}
-	b, err := json.MarshalIndent(s, "", "  ")
+	return saveJSONFile(path, s)
+}
+
+// saveJSONFile replaces path only after the entire document has been written.
+func saveJSONFile(path string, value any) error {
+	b, err := json.MarshalIndent(value, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -298,7 +303,7 @@ func (s settings) save() error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, "settings-*.tmp")
+	tmp, err := os.CreateTemp(dir, filepath.Base(path)+"-*.tmp")
 	if err != nil {
 		return err
 	}

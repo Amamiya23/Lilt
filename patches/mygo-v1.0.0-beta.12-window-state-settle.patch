@@ -1,5 +1,5 @@
 diff --git a/window.go b/window.go
-index 55da6f9..ef14f41 100644
+index e38ca95..0be69e1 100644
 --- a/window.go
 +++ b/window.go
 @@ -258,6 +258,7 @@ type WindowOptions struct {

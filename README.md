@@ -27,7 +27,9 @@
 
 ## 构建
 
-需要 Go 1.27.3+，纯 Go 构建，无需 C 工具链。依赖已固定在 `vendor/`，更新依赖后运行 `go mod vendor`。
+需要 Go 1.27.3+，纯 Go 构建，无需 C 工具链。`vendor/` 已包含固定版本的依赖及本地补丁，可直接构建。
+
+更新依赖或运行 `go mod vendor` 后，必须在项目根目录运行 `go run ./scripts/vendor-patches apply`，重建 `vendor/` 并重新应用 MyGo 和 FLAC 补丁，否则可能编译失败。只读校验用 `go run ./scripts/vendor-patches check`。详见[本地补丁说明](patches/README.md)。
 
 ```bash
 go tool mygo dev                                             # 开发模式运行
