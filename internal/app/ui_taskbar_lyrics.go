@@ -69,7 +69,6 @@ func (d *taskbarLyrics) lyricCanvas(c *ui.Context) {
 		}
 		now, position, playing := c.Now(), d.a.pl.Position(), d.a.pl.Playing()
 		content := d.content(position)
-		state.step(track.ID, track.MID, d.revision, content, position, now, playing, c.Preferences().ReduceMotion || !playing)
 		var next time.Duration
 		if playing {
 			next = desktopLyricWake(content, position)
@@ -77,8 +76,12 @@ func (d *taskbarLyrics) lyricCanvas(c *ui.Context) {
 		current, previous, offset = taskbarLyricLayout{}, taskbarLyricLayout{}, 0
 		canvas.Repaint()
 		if content.text == "" || content.index < 0 && !d.a.pl.Instrumental() {
+			// Loading and prelude frames show nothing. Only scroll from a
+			// visible lyric, so the first line is already in place on arrival.
+			state = desktopLyricViewState{}
 			return next
 		}
+		state.step(track.ID, track.MID, d.revision, content, position, now, playing, c.Preferences().ReduceMotion || !playing)
 		size := c.Size().Peek()
 		rightAligned, dark = d.placement.rightAligned, d.dark
 		inset = taskbarLyricsCoverInset

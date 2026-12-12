@@ -171,6 +171,36 @@ func TestDesktopLyricsDoubleLineFrameBudget(t *testing.T) {
 	}
 }
 
+// Lyrics arriving after playback started used to animate the hidden loading message over the first line.
+func TestTaskbarLyricsLateArrival(t *testing.T) {
+	a := newTestApp()
+	a.settings.TaskbarLyrics = true
+	d := &taskbarLyrics{a: a, visible: true}
+	a.pl.Cue([]qqmusic.Track{{ID: 7, Duration: 60000}})
+	a.pl.Hold(time.Second)
+	tt := ui.NewTester(d.view, 280, 42)
+	if taskbarFrameHasInk(tt.Image()) {
+		t.Fatal("painted a placeholder while waiting for lyrics")
+	}
+
+	a.pl.SetLyrics(lyrics.Build("[00:00]第一句\n[00:02]第二句", "", ""))
+	a.redraw()
+	tt.Frame()
+	if !taskbarFrameHasInk(tt.Image()) {
+		t.Fatal("lyrics did not appear on arrival")
+	}
+	before := tt.Stats().Painted
+	tt.Advance(500 * time.Millisecond)
+	if tt.Stats().Painted != before {
+		t.Error("animated a transition from an undisplayed placeholder")
+	}
+	a.pl.Hold(2 * time.Second)
+	tt.Advance(600 * time.Millisecond)
+	if tt.Stats().Painted == before {
+		t.Fatal("lyrics did not advance to the next line without a playback event")
+	}
+}
+
 // Paused, hidden, missing and completed taskbar lyrics stay idle; active highlighting and long-line scrolling are bounded.
 func TestTaskbarLyricsFrameBudget(t *testing.T) {
 	for _, mode := range []string{"paused", "hidden", "disabled", "missing", "prelude", "lrc-short", "lrc-long", "lrc-translation", "preview-long", "preview-active-long", "preview-row2-timed", "timed", "gap", "outro"} {

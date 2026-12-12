@@ -21,6 +21,26 @@ func taskbarLyricsViewFixture() (*app, *taskbarLyrics) {
 	return a, d
 }
 
+// The first lyric after a prelude used to start completely outside the canvas until another update.
+func TestTaskbarLyricsFirstLineAfterPrelude(t *testing.T) {
+	a, d := taskbarLyricsViewFixture()
+	a.pl.Hold(time.Second - 100*time.Millisecond)
+	tt := ui.NewTester(d.view, 280, 42)
+	if taskbarFrameHasInk(tt.Image()) {
+		t.Fatal("showed lyrics before the first timestamp")
+	}
+
+	// Advance only the audio clock. The scheduled lyric boundary must wake the canvas.
+	before := tt.Stats().Painted
+	a.pl.Hold(time.Second)
+	for i := 0; i < 10 && tt.Stats().Painted == before; i++ {
+		tt.Frame()
+	}
+	if !taskbarFrameHasInk(tt.Image()) {
+		t.Fatal("first lyric was blank at its scheduled wakeup")
+	}
+}
+
 // An unrelated app update does not repaint the paused taskbar lyric canvas.
 func TestTaskbarLyricsIgnoreUnrelatedUpdates(t *testing.T) {
 	a, d := taskbarLyricsViewFixture()
