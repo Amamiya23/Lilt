@@ -371,12 +371,14 @@ func (a *app) sidebar() {
 			})
 		})
 
-		a.sidebarUpdateButton()
-		ui.DynamicOn(func() bool {
-			a.viewRevision()
-			return a.route.page == pageSettings
-		}, func(_ bool) {
-			a.navItem(iconSettings, "设置", route{page: pageSettings}, true, glide)
+		ui.Box().Key("sidebar-settings-row").Style(s.Width(s.Fill), s.Height(34)).Children(func() {
+			ui.DynamicOn(func() bool {
+				a.viewRevision()
+				return a.route.page == pageSettings
+			}, func(_ bool) {
+				a.navItem(iconSettings, "设置", route{page: pageSettings}, true, glide).Style(s.Width(s.Fill))
+			})
+			a.sidebarUpdateButton()
 		})
 		type accountView struct {
 			profile *qqmusic.Profile
@@ -392,7 +394,7 @@ func (a *app) sidebar() {
 	})
 }
 
-func (a *app) navItem(icon *ui.SVG, label string, r route, allowHover bool, glide *hoverGlideTarget) {
+func (a *app) navItem(icon *ui.SVG, label string, r route, allowHover bool, glide *hoverGlideTarget) ui.Element {
 	p := a.pal
 	routeSelected := a.route.page == r.page
 	selected := func() bool { return routeSelected && !a.npOpenFlag() }
@@ -401,7 +403,7 @@ func (a *app) navItem(icon *ui.SVG, label string, r route, allowHover bool, glid
 	a.styleSidebarItem(b, selected, allowHover)
 	b.Children(func() {
 		ui.Icon(icon).Style(s.Width(17), s.Height(17), s.When(selected, s.TextColor(p.accent)))
-		ui.Text(label).Style(s.FontSize(13.5), s.FontWeight(500))
+		ui.Text(label).Style(s.FontSize(13.5), s.FontWeight(500), s.SingleLine(true))
 	})
 	b.OnClick(a.action(func() {
 		if r.page == pageSettings {
@@ -410,6 +412,7 @@ func (a *app) navItem(icon *ui.SVG, label string, r route, allowHover bool, glid
 			a.open(r)
 		}
 	}))
+	return b
 }
 
 // styleSidebarItem gives navigation and playlists the same selection cue,
