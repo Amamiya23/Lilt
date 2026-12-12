@@ -137,8 +137,10 @@ func (a *app) searchField() {
 		a.historyScroll = ui.NewScrollState()
 	}
 	p, sp := a.pal, a.sidebarColorsPeek(c)
+	// Keep the input flush with field's top, bottom and trailing edges so
+	// cb.Popup (anchored to cb.Input) aligns cleanly under field with Align End.
 	field := ui.Row().Key("search-field").Style(
-		style.Height(32), style.Padding(0, 10), style.Gap(7), style.Radius(9), style.Align(style.Center), style.Margin(0, 0, 14, 0),
+		style.Height(32), style.Padding(0, 0, 0, 10), style.Gap(6), style.Radius(9), style.Align(style.Center), style.Margin(0, 0, 14, 0),
 		style.Background(sp.searchBg), style.BorderWidth(1), style.BorderColor(sp.searchBorder),
 		style.Hover(style.Background(sp.searchHoverBg)),
 		style.FocusWithin(style.Background(sp.searchFocusBg), style.BorderColor(p.accent.Alpha(0.55)),
@@ -160,7 +162,9 @@ func (a *app) searchField() {
 			cb.Close()
 			a.search(a.query)
 		}))
-		input.Key("search").Ref(&a.searchBox).Label("搜索").Style(style.Grow(1), style.MinWidth(0), style.FontSize(13))
+		input.Key("search").Ref(&a.searchBox).Label("搜索").Style(
+			style.Grow(1), style.MinWidth(0), style.Height(32), style.Margin(-1, -1, -1, 0),
+			style.BorderWidth(1), style.BorderColor(style.Transparent), style.Padding(0, 10, 0, 0), style.FontSize(13))
 		ui.Watch(func() string {
 			if cb.Open() && a.searchBox.Focused() {
 				return strings.TrimSpace(a.searchDraft.Get())
@@ -239,6 +243,6 @@ func (a *app) searchField() {
 					}
 				}
 			})
-		}, ui.Placement{Side: ui.SideBottom, Align: style.Start, Offset: 8})
+		}, ui.Placement{Side: ui.SideBottom, Align: style.End, Offset: 8})
 	})
 }

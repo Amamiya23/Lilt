@@ -241,6 +241,60 @@ func TestSearchHistoryKeyboardScroll(t *testing.T) {
 	}
 }
 
+// Regression: after migrating to MyGo 1.0, cb.Popup anchored to the inner text
+// input with Align Start instead of the outer search field, shifting the popup
+// right past the sidebar and tightening its top gap.
+// Opening search history aligns the popup's edges and gap with the outer search field.
+func TestSearchHistoryPopupAlignment(t *testing.T) {
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.settings.SearchHistory = []string{"纪念", "罗大佑", "发如雪", "周杰", "路过"}
+	tt := ui.NewTester(a.view, 1200, 800)
+	tt.Frame()
+	if err := tt.Click("搜索"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	search, ok := tt.Find("搜索")
+	if !ok {
+		t.Fatal("missing search input")
+	}
+	home, ok := tt.Find("首页")
+	if !ok {
+		t.Fatal("missing sidebar home nav item")
+	}
+	popup, ok := tt.Find("搜索历史")
+	if !ok {
+		t.Fatal("missing search history popup")
+	}
+	near := func(got, want float32) bool {
+		d := got - want
+		return d >= -0.5 && d <= 0.5
+	}
+	if !near(popup.X, home.X) || !near(popup.W, home.W) {
+		t.Fatalf("popup X/W = (%.1f, %.1f), want aligned with sidebar field (%.1f, %.1f)", popup.X, popup.W, home.X, home.W)
+	}
+	if !near(popup.X+popup.W, search.X+search.W) {
+		t.Fatalf("popup right = %.1f, want search right %.1f", popup.X+popup.W, search.X+search.W)
+	}
+	if !near(popup.Y, search.Y+search.H+8) {
+		t.Fatalf("popup Y = %.1f, want search bottom + 8 (%.1f)", popup.Y, search.Y+search.H+8)
+	}
+	if dir := os.Getenv("NM_FRAMES"); dir != "" {
+		f, err := os.Create(filepath.Join(dir, "search-history-popup.png"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := png.Encode(f, tt.Image()); err != nil {
+			f.Close()
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // Typing asks for suggestions once it pauses, and a suggested album opens
 // its page, remembering the query.
 func TestSuggestionOpensPage(t *testing.T) {
