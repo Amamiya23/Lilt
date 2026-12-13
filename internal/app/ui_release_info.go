@@ -42,7 +42,17 @@ func (a *app) albumMetaRow(al *qqmusic.AlbumProfile) {
 				return false
 			}
 			font := style.Of(style.Font(c.Theme().Font), style.FontSize(13))
-			spans := musicSpans(al.ArtistNames(), 0)
+			spans := make([]ui.Span, 0, len(al.Artists)*2+1)
+			for i, artist := range al.Artists {
+				if i > 0 {
+					spans = append(spans, ui.Span{Text: ", "})
+				}
+				var st style.Attr
+				if f := musicFont(musicLanguage(artist.Name)); f != "" {
+					st = style.Font(f)
+				}
+				spans = append(spans, ui.Span{Text: artist.Name, Style: st})
+			}
 			spans = append(spans, ui.Span{Text: meta + " · " + notice})
 			return width > 0 && ui.ShapeRichText(spans, font, 0).Width <= width-2
 		}, func(inline bool) {

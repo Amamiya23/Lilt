@@ -452,9 +452,9 @@ func (a *app) trackRow(tracks []qqmusic.Track, i int, pid int64, playing, covers
 			if playing {
 				name = radixGreen(p.dark, 11)
 			}
-			spans := musicSpans(tr.Name, 500)
+			spans := musicSpans(tr.Name, true)
 			if len(tr.Alias) > 0 {
-				alias := musicSpans("（"+tr.Alias[0]+"）", 400)
+				alias := musicSpans("（"+tr.Alias[0]+"）", false)
 				for i := range alias {
 					alias[i].Style = style.Of(alias[i].Style, style.FontWeight(400), style.TextColor(p.faint))
 				}

@@ -363,3 +363,27 @@ func TestTaskbarLyricsControlsTooltipOnlyOnOverflow(t *testing.T) {
 	hoverAndCheck(tt, longTrack.Name, true)
 	hoverAndCheck(tt, longTrack.ArtistNames(), true)
 }
+
+// Unrelated view refreshes in taskbar controls must not repaint unchanged track title or artist spans.
+func TestTaskbarLyricsControlsMemoizedSpans(t *testing.T) {
+	a, d := taskbarControlsFixture()
+	d.controlsOpen = true
+	a.pl.Cue([]qqmusic.Track{{
+		ID:       201,
+		Name:     "明日への手紙（写给明天的信）",
+		Artists:  []qqmusic.Artist{{Name: "手嶌葵"}},
+		Duration: 240000,
+	}})
+
+	tt := ui.NewTester(d.controlsView, float32(taskbarControlsWidth), float32(taskbarControlsHeight))
+	tt.MoveTo(ui.Point{X: -10, Y: -10})
+	tt.Frame()
+	tt.Advance(time.Second)
+
+	before := tt.Stats().Painted
+	d.refreshView()
+	tt.Frame()
+	if tt.Stats().Painted != before {
+		t.Fatalf("unrelated view refresh repainted taskbar controls %d times", tt.Stats().Painted-before)
+	}
+}

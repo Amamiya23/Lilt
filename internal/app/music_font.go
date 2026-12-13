@@ -54,8 +54,8 @@ func musicFont(lang string) string {
 }
 
 // Keep the title and any inline translations in one truncatable text node.
-// Each parenthesized name and each artist gets its own script decision.
-func musicSpans(text string, weight s.Weight) []ui.Span {
+// Each parenthesized/bracketed alias and each artist gets its own script decision.
+func musicSpans(text string, medium bool) []ui.Span {
 	if musicLanguage(text) == "" {
 		return []ui.Span{{Text: text}}
 	}
@@ -71,14 +71,14 @@ func musicSpans(text string, weight s.Weight) []ui.Span {
 			attrs = append(attrs, s.Font(font))
 		}
 		// The Windows Gothic families look lighter than surrounding medium text.
-		if weight == 500 && (font == "Yu Gothic" || font == "Malgun Gothic" || (lang == "ko" && font == "")) {
+		if medium && (font == "Yu Gothic" || font == "Malgun Gothic" || (lang == "ko" && font == "")) {
 			attrs = append(attrs, s.FontWeight(600))
 		}
 		spans = append(spans, ui.Span{Text: part, Style: s.Of(attrs...)})
 	}
 	start := 0
 	for i, r := range text {
-		if strings.ContainsRune("()（）,、·", r) {
+		if strings.ContainsRune("()（）[]【】/,、·", r) {
 			add(text[start:i])
 			start = i + utf8.RuneLen(r)
 			add(text[i:start])
@@ -92,12 +92,12 @@ func musicText(text string) ui.Element {
 	if musicLanguage(text) == "" {
 		return ui.Text(text)
 	}
-	return ui.Spans(musicSpans(text, 0))
+	return ui.Spans(musicSpans(text, false))
 }
 
 func mediumMusicText(text string) ui.Element {
 	if musicLanguage(text) == "" {
 		return ui.Text(text).Style(s.FontWeight(500))
 	}
-	return ui.Spans(musicSpans(text, 500)).Style(s.FontWeight(500))
+	return ui.Spans(musicSpans(text, true)).Style(s.FontWeight(500))
 }

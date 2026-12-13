@@ -149,7 +149,7 @@ func (a *app) dailyCard(now time.Time, allowHover func() bool) {
 			ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(6)).Children(func() {
 				ui.Textf("%d月%d日 %s · %s", now.Month(), now.Day(), weekday(now), a.dailyNote()).Style(style.FontSize(12), style.FontWeight(600), style.LetterSpacing(0.3), style.TextColor(white.Alpha(0.68)), style.MaxLines(1))
 				ui.Text("每日推荐").Style(style.FontSize(32), style.FontWeight(800), style.LetterSpacing(-0.8), style.LineHeight(1.15))
-				musicText(dailyArtists(songs)).Style(style.FontSize(13), style.TextColor(white.Alpha(0.82)), style.MaxLines(1))
+				ui.Spans(dailyArtistSpans(songs)).Style(style.FontSize(13), style.TextColor(white.Alpha(0.82)), style.MaxLines(1))
 				ui.Row().Style(style.Gap(10), style.Margin(12, 0, 0, 0)).Children(func() {
 					a.dailyPlayButton(songs, ours, playing)
 					if a.profile == nil {
@@ -535,8 +535,9 @@ func (s *spinState) step(now time.Time, to float64) bool {
 	return s.speed > 0
 }
 
-// dailyArtists names the first few singers of songs, and how many songs.
-func dailyArtists(songs []qqmusic.Track) string {
+// dailyArtistSpans names the first few singers of songs, keeping the trailing
+// Chinese count in the default font even when the last singer is Japanese or Korean.
+func dailyArtistSpans(songs []qqmusic.Track) []ui.Span {
 	var names []string
 	seen := map[string]bool{}
 	for i := range songs {
@@ -554,9 +555,10 @@ func dailyArtists(songs []qqmusic.Track) string {
 		}
 	}
 	if len(names) == 0 {
-		return fmt.Sprintf("今日 %d 首", len(songs))
+		return []ui.Span{{Text: fmt.Sprintf("今日 %d 首", len(songs))}}
 	}
-	return fmt.Sprintf("%s 等 %d 首", strings.Join(names, "、"), len(songs))
+	spans := musicSpans(strings.Join(names, "、"), false)
+	return append(spans, ui.Span{Text: fmt.Sprintf(" 等 %d 首", len(songs))})
 }
 
 // dailyPlayButton plays the day's songs; while they play it says so, its

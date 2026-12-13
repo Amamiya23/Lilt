@@ -41,11 +41,8 @@ func (a *app) artistLinks(tr *qqmusic.Track, color, hover style.Color, album ...
 // link is text in a RichText that opens a page.
 func (a *app) link(text string, color, hover style.Color, r route) {
 	link := ui.Link(text, "")
-	if lang := musicLanguage(text); lang != "" {
-		link.Lang(lang)
-		if font := musicFont(lang); font != "" {
-			link.Style(style.Font(font))
-		}
+	if font := musicFont(musicLanguage(text)); font != "" {
+		link.Style(style.Font(font))
 	}
 	link.Style(style.TextColor(color), style.Hover(style.TextColor(hover))).
 		OnClick(func() { a.openPage(r) })
