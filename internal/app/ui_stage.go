@@ -137,18 +137,22 @@ func (a *app) stage(tr *qqmusic.Track, accent style.Color) {
 	c := ui.Current()
 	box := a.npRise(ui.Box().Key("stage").Style(style.Grow(1)), 1)
 	type stageContent struct {
-		first          *lyrics.Line
-		length         int
-		loaded         bool
-		family, layout string
-		sparks         bool
-		size           ui.Size
+		first    *lyrics.Line
+		length   int
+		loaded   bool
+		families lyricFamilies
+		lang     string
+		layout   string
+		sparks   bool
+		size     ui.Size
 	}
+	var langCache lyricLanguageCache
 	box.Children(func() {
 		ui.DynamicOn(func() stageContent {
 			a.viewRevision()
 			lines, loaded := a.pl.Lyrics()
-			return stageContent{firstLine(lines), len(lines), loaded, a.lyricsFamily(c), a.settings.StageStyle,
+			lang := langCache.get(lines)
+			return stageContent{firstLine(lines), len(lines), loaded, a.lyricFamilies(c, lang), lang, a.settings.StageStyle,
 				a.settings.StageSparks, c.Size().Get()}
 		}, func(content stageContent) {
 			lines, _ := a.pl.Lyrics()
@@ -205,39 +209,41 @@ func (a *app) stage(tr *qqmusic.Track, accent style.Color) {
 				lineView := func(l *lyrics.Line, fade func() float32) {
 					switch content.layout {
 					case "partita":
-						partitaLine(partita, l, pos.Get, f, h, fade, accent, content.sparks, content.family)
+						partitaLine(partita, l, pos.Get, f, h, fade, accent, content.sparks, content.families.original)
 					case "tilt":
-						tiltLine(tilt, l, pos.Get, w, fade, accent, content.sparks, content.family)
+						tiltLine(tilt, l, pos.Get, w, fade, accent, content.sparks, content.families.original)
 					default:
-						classicLine(classic, l, pos.Get, f, w, h, fade, accent, content.sparks, content.family)
+						classicLine(classic, l, pos.Get, f, w, h, fade, accent, content.sparks, content.families.original)
 					}
 				}
-				ui.DynamicOn(current.Get, func(i int) {
-					if i > 0 {
-						fade := func() float32 { return 1 - easeOutCubic(float32((pos.Get()-lines[i].At).Seconds())/0.4) }
-						ui.Show(func() bool { return fade() > 0 }, func() { lineView(&lines[i-1], fade) })
-					}
-					if i < 0 {
-						interlude(pos.Get, 0, lines[0].At)
-						return
-					}
-					if i+1 < len(lines) && lines[i+1].At-lines[i].End > 4*time.Second {
-						ui.Show(func() bool { return pos.Get() > lines[i].End+time.Second },
-							func() { interlude(pos.Get, lines[i].End, lines[i+1].At) },
-							func() { lineView(&lines[i], nil) })
-						return
-					}
-					lineView(&lines[i], nil)
+				ui.Box().Style(fullPlaybackLayer()).PassThrough(true).Lang(content.lang).Children(func() {
+					ui.DynamicOn(current.Get, func(i int) {
+						if i > 0 {
+							fade := func() float32 { return 1 - easeOutCubic(float32((pos.Get()-lines[i].At).Seconds())/0.4) }
+							ui.Show(func() bool { return fade() > 0 }, func() { lineView(&lines[i-1], fade) })
+						}
+						if i < 0 {
+							interlude(pos.Get, 0, lines[0].At)
+							return
+						}
+						if i+1 < len(lines) && lines[i+1].At-lines[i].End > 4*time.Second {
+							ui.Show(func() bool { return pos.Get() > lines[i].End+time.Second },
+								func() { interlude(pos.Get, lines[i].End, lines[i+1].At) },
+								func() { lineView(&lines[i], nil) })
+							return
+						}
+						lineView(&lines[i], nil)
+					})
 				})
 				ui.Column().Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Bottom(24),
 					style.Align(style.Center), style.Gap(8)).PassThrough(true).Children(func() {
 					ui.DynamicOn(current.Get, func(i int) {
 						if i >= 0 && lines[i].Translation != "" {
-							ui.Text(lines[i].Translation).Key("translation").Style(style.Font(content.family), style.FontSize(18),
+							ui.Text(lines[i].Translation).Key("translation").Style(style.Font(content.families.translation), style.FontSize(18),
 								style.FontWeight(600), style.TextColor(white.Alpha(0.72)), style.TextAlign(style.Center))
 						}
 						if i+1 < len(lines) {
-							ui.Text(lines[i+1].Text).Key("next").Style(style.Font(content.family), style.FontSize(14),
+							ui.Text(lines[i+1].Text).Key("next").Lang(content.lang).Style(style.Font(content.families.original), style.FontSize(14),
 								style.TextColor(white.Alpha(0.32)), style.TextAlign(style.Center), style.SingleLine(true))
 						}
 					})

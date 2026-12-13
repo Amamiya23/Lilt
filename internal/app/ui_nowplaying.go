@@ -822,10 +822,13 @@ func (a *app) lyricsPaneIn(tr *qqmusic.Track, w, h float32, anchorY, coverTop fu
 			})
 		} else {
 			c := ui.Current()
+			lyricsSize := ui.NewMemo(func() float32 {
+				a.viewRevision()
+				return float32(a.settings.lyricsFontSize())
+			})
 			topPad := func() float32 {
 				if coverTop != nil {
-					a.viewRevision()
-					size := float32(a.settings.lyricsFontSize())
+					size := lyricsSize.Get()
 					// Align the visible text, accounting for row padding and font leading.
 					return max(0, coverTop()-lyricRowPadding(size)-size*0.3)
 				}
@@ -841,7 +844,12 @@ func (a *app) lyricsPaneIn(tr *qqmusic.Track, w, h float32, anchorY, coverTop fu
 					scroll = a.lyricScrollerIn(tr, h, "lyrics", topPad)
 					if w > 0 {
 						a.followBackdrop(ui.Box().Key("lyrics-fade-top")).Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Left(0), mygostyle.Right(0),
-							mygostyle.Height(func() float32 { return min(64, coverTop()) })).PassThrough(true).Draw(func(p *ui.Painter, r ui.Rect) {
+							mygostyle.Height(func() float32 {
+								if coverTop != nil {
+									return min(64, coverTop())
+								}
+								return 64
+							})).PassThrough(true).Draw(func(p *ui.Painter, r ui.Rect) {
 							a.backdropOver(p, ui.Rect{W: w, H: h}, r, func(t float32) float32 { return 1 - smoothstep(0.05, 0.95, t) })
 						})
 						a.followBackdrop(ui.Box().Key("lyrics-fade-bottom")).Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Bottom(0), mygostyle.Left(0), mygostyle.Right(0),

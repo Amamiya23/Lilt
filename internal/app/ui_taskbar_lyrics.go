@@ -89,7 +89,11 @@ func (d *taskbarLyrics) lyricCanvas(c *ui.Context) {
 			inset += taskbarInlineCoverSize(size.Height) + taskbarLyricsCoverGap
 		}
 		available = max(1, size.Width-inset-6)
-		families := d.a.lyricFamilies(c, d.translationPolicy.lang)
+		lang := ""
+		if content.index >= 0 {
+			lang = d.translationPolicy.lang
+		}
+		families := d.a.lyricFamilies(c, lang)
 		reveal := state.rowReveal(now, content.activeRow, content.secondaryLine.Timed)
 		current = cache.taskbarLayout(content, position, dark, size.Height, reveal, families)
 		if !state.changed.IsZero() {

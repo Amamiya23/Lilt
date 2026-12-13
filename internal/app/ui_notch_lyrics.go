@@ -21,24 +21,36 @@ func (n *notch) lyric(tr *qqmusic.Track, align s.Alignment) ui.Element {
 	c := ui.Current()
 	pl := n.a.pl
 	type lyricFrame struct {
-		text   string
-		layout notchLyricLayout
+		text, font, lang string
+		title            bool
+		layout           notchLyricLayout
+	}
+	type notchLyricKey struct {
+		playback externalLyricPlayback
+		font     string
 	}
 	var cache externalLyricLayoutCache
+	var langCache lyricLanguageCache
 	frame := ui.NewSignalFunc(lyricFrame{}, nil)
-	watchLyricPresentation(c, func() externalLyricPlayback {
+	watchLyricPresentation(c, func() notchLyricKey {
 		n.observeView()
-		return lyricPlaybackKey(pl, n.lyricRevision)
+		return notchLyricKey{lyricPlaybackKey(pl, n.lyricRevision), n.a.settings.LyricsFont}
 	}, func() time.Duration {
 		position := pl.Position()
 		lines, loaded := pl.Lyrics()
 		content := lyricAt(lines, loaded, position, false, false)
+		lang := ""
+		titleFallback := false
 		if content.text == "" && content.index < 0 && tr != nil {
 			content.text = tr.Name
+			titleFallback = true
+		} else if content.index >= 0 {
+			lang = langCache.get(lines)
 		}
-		v := lyricFrame{text: content.text}
+		family := n.a.originalLyricsFont(lang, n.a.lyricsFamily(c))
+		v := lyricFrame{text: content.text, font: family, lang: lang, title: titleFallback}
 		if content.line.Timed && len(content.line.Words) != 0 {
-			v.layout = cache.notchLayout(content.line, position, c.Theme().Font)
+			v.layout = cache.notchLayout(content.line, position, family)
 		}
 		frame.Set(v)
 		if pl.Playing() && !pl.Loading() {
@@ -54,8 +66,22 @@ func (n *notch) lyric(tr *qqmusic.Track, align s.Alignment) ui.Element {
 				Role(ui.RoleText).Label(text).Draw(func(p *ui.Painter, r ui.Rect) { layout.draw(p, r, align) })
 			ui.Effect(func() { layout = frame.Get().layout; node.Repaint() })
 		}, func() {
-			ui.Text(text).Style(s.Width(s.Fill), s.MinWidth(0), s.FontSize(12.5), s.FontWeight(800),
-				s.LetterSpacing(-0.4), s.TextColor(white.Alpha(0.68)), s.TextAlign(align), s.SingleLine(true))
+			type plainText struct {
+				text, font, lang string
+				title            bool
+			}
+			plain := ui.NewMemo(func() plainText {
+				v := frame.Get()
+				return plainText{v.text, v.font, v.lang, v.title}
+			})
+			ui.Show(func() bool { return plain.Get().title }, func() {
+				ui.Spans(func() []ui.Span { return musicSpans(plain.Get().text, false) }).Style(s.Width(s.Fill), s.MinWidth(0), s.FontSize(12.5), s.FontWeight(800),
+					s.LetterSpacing(-0.4), s.TextColor(white.Alpha(0.68)), s.TextAlign(align), s.SingleLine(true))
+			}, func() {
+				ui.Text(func() string { return plain.Get().text }).Lang(func() string { return plain.Get().lang }).Style(s.Width(s.Fill), s.MinWidth(0),
+					s.Font(func() string { return plain.Get().font }), s.FontSize(12.5), s.FontWeight(800),
+					s.LetterSpacing(-0.4), s.TextColor(white.Alpha(0.68)), s.TextAlign(align), s.SingleLine(true))
+			})
 		})
 	})
 }

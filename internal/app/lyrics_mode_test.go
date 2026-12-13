@@ -412,6 +412,22 @@ func TestExternalLyricOriginalFont(t *testing.T) {
 	}
 }
 
+// Switching lyric publications must refresh cached language detection, including clearing back to empty.
+func TestLyricLanguageCachePublication(t *testing.T) {
+	var cache lyricLanguageCache
+	chinese := []lyrics.Line{{Text: "我们"}}
+	japanese := []lyrics.Line{{Text: "かな"}}
+	if got := cache.get(chinese); got != "" {
+		t.Fatalf("chinese language = %q, want empty", got)
+	}
+	if got := cache.get(japanese); got != "ja" {
+		t.Fatalf("japanese language = %q, want ja", got)
+	}
+	if got := cache.get(nil); got != "" {
+		t.Fatalf("empty lyrics language = %q, want empty", got)
+	}
+}
+
 // Compact height and dark-theme changes must refresh taskbar text while progress stays independent.
 func TestTaskbarLyricLayoutsRefreshInputs(t *testing.T) {
 	content := desktopLyricContent{text: "Stay with me", translation: "留在我身边"}

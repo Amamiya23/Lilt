@@ -310,17 +310,31 @@ func TestLyricsBrowseAndFollowAgain(t *testing.T) {
 	}
 }
 
-// Kana later in the original should cover Han-only opening lines, but a Japanese translation should not change a Chinese song.
+// Kana later in the original should cover Han-only opening lines, but Japanese credits or translations should not change a Chinese song.
 func TestOriginalLyricsLanguage(t *testing.T) {
-	lines := []lyrics.Line{{Text: "明日", Translation: "あした"}, {Text: "未来"}}
+	lines := []lyrics.Line{{Text: "作曲：たなか"}, {Text: "明日", Translation: "あした"}, {Text: "未来"}}
 	if got := originalLyricsLanguage(lines); got != "" {
-		t.Fatalf("translation changed original language to %q", got)
+		t.Fatalf("credit or translation changed original language to %q", got)
 	}
 	for _, text := range []string{"夢の中", "ミライ"} {
-		lines[1].Text = text
+		lines[2].Text = text
 		if got := originalLyricsLanguage(lines); got != "ja" {
 			t.Errorf("language with %q = %q, want ja", text, got)
 		}
+	}
+}
+
+// lyricsPaneIn with a nonzero width and nil coverTop must still render its top fade without panicking.
+func TestLyricsPaneFadeWithoutCoverTop(t *testing.T) {
+	a := lyricSizeTestApp()
+	tt := ui.NewTester(func() {
+		ui.Column().Style(s.Width(600), s.Height(500)).Children(func() {
+			a.lyricsPaneIn(a.pl.Current(), 600, 500, nil, nil)
+		})
+	}, 600, 500)
+	tt.Frame()
+	if !tt.HasText("还没好好地感受") {
+		t.Fatal("lyrics pane did not render when coverTop is nil")
 	}
 }
 

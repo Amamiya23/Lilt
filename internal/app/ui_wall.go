@@ -161,6 +161,14 @@ func (a *app) wallSong(tr *qqmusic.Track, art *artwork, top, h float32) {
 			})
 			a.artistLinks(tr, white.Alpha(0.6), white, true).Style(s.FontSize(14), s.SingleLine(true))
 			position := a.playbackPosition()
+			var langCache lyricLanguageCache
+			type wallLyricStyle struct{ font, lang string }
+			lyricStyle := ui.NewMemo(func() wallLyricStyle {
+				a.viewRevision()
+				lines, _ := pl.Lyrics()
+				lang := langCache.get(lines)
+				return wallLyricStyle{a.originalLyricsFont(lang, a.lyricsFamily(c)), lang}
+			})
 			stanza := ui.NewMemo(func() [2]string {
 				a.viewRevision()
 				lines, _ := pl.Lyrics()
@@ -174,9 +182,11 @@ func (a *app) wallSong(tr *qqmusic.Track, art *artwork, top, h float32) {
 				}
 				return result
 			})
-			ui.Text(func() string { return stanza.Get()[0] }).Style(s.FontSize(17), s.FontWeight(700), s.TextColor(white.Alpha(0.85)),
+			lyricFont := func() string { return lyricStyle.Get().font }
+			lyricLang := func() string { return lyricStyle.Get().lang }
+			ui.Text(func() string { return stanza.Get()[0] }).Lang(lyricLang).Style(s.Font(lyricFont), s.FontSize(17), s.FontWeight(700), s.TextColor(white.Alpha(0.85)),
 				s.MaxLines(2), s.Margin(14, 0, 0, 0), s.Invisible(func() bool { return stanza.Get()[0] == "" }))
-			ui.Text(func() string { return stanza.Get()[1] }).Style(s.FontSize(14), s.FontWeight(600), s.TextColor(white.Alpha(0.38)), s.SingleLine(true))
+			ui.Text(func() string { return stanza.Get()[1] }).Lang(lyricLang).Style(s.Font(lyricFont), s.FontSize(14), s.FontWeight(600), s.TextColor(white.Alpha(0.38)), s.SingleLine(true))
 		})
 	})
 }

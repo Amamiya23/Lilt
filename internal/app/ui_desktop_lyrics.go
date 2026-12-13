@@ -416,7 +416,11 @@ func (d *desktopLyrics) lyricPanel(c *ui.Context) {
 		state.step(track, mid, d.revision, content, position, now, playing, c.Preferences().ReduceMotion)
 		width := max(c.Size().Peek().Width-48, 1)
 		size, color := d.fontSize(), d.a.settings.desktopLyricsColor()
-		families := d.a.lyricFamilies(c, d.translationPolicy.lang)
+		lang := ""
+		if content.index >= 0 {
+			lang = d.translationPolicy.lang
+		}
+		families := d.a.lyricFamilies(c, lang)
 		reveal := state.rowReveal(now, content.activeRow, content.secondaryLine.Timed)
 		current := cache.desktopLayouts(content, position, size, width, color, reveal, families)
 		previous := cache.desktopLayouts(state.previous, position, size, width, color, 1, families)

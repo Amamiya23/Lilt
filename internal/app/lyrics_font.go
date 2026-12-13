@@ -25,9 +25,12 @@ func (a *app) originalLyricsFont(lang, family string) string {
 }
 
 // Use Japanese font fallback for the whole original, including Han-only
-// lines. Translations keep their own language and never influence detection.
+// lines. Translations and credit lines never influence detection.
 func originalLyricsLanguage(lines []lyrics.Line) string {
 	for _, line := range lines {
+		if lyrics.IsCredit(line.Text) {
+			continue
+		}
 		if hasKana(line.Text) {
 			return "ja"
 		}
