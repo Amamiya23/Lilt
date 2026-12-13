@@ -161,6 +161,7 @@ type lyricTranslationPolicy struct {
 	first *lyrics.Line
 	count int
 	value bool
+	lang  string
 }
 
 func (cache *lyricTranslationPolicy) get(lines []lyrics.Line, policy func([]lyrics.Line) bool) bool {
@@ -170,6 +171,7 @@ func (cache *lyricTranslationPolicy) get(lines []lyrics.Line, policy func([]lyri
 	}
 	if first != cache.first || len(lines) != cache.count {
 		cache.first, cache.count, cache.value = first, len(lines), policy(lines)
+		cache.lang = originalLyricsLanguage(lines)
 	} else if first == nil {
 		return policy(lines)
 	}

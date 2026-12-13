@@ -850,11 +850,15 @@ func (a *app) lyricsPaneIn(tr *qqmusic.Track, w, h float32, anchorY, coverTop fu
 						})
 					}
 				})
+				lang := originalLyricsLanguage(lines)
 				a.timedLines(scroll, lines, func() linesStyle {
 					a.viewRevision()
 					font := a.lyricsFamily(c)
 					size := float32(a.settings.lyricsFontSize())
-					return linesStyle{font: font, size: size, translationSize: 17 * size / lyricsFontSizeDefault, weight: 800, lineHeight: 1.25}
+					return linesStyle{
+						font: a.originalLyricsFont(lang, font), translationFont: font, lang: lang,
+						size: size, translationSize: 17 * size / lyricsFontSizeDefault, weight: 800, lineHeight: 1.25,
+					}
 				}, nil, nil, anchorY)
 			})
 		}
@@ -887,10 +891,10 @@ func lyricRowPadding(size float32) float32 {
 }
 
 type linesStyle struct {
-	font                  string
-	size, translationSize float32
-	weight                int
-	lineHeight            float32
+	font, translationFont, lang string
+	size, translationSize       float32
+	weight                      int
+	lineHeight                  float32
 }
 
 // lyricLineOpacity differentiates sung context (dimmer) from upcoming lyrics
@@ -1010,6 +1014,7 @@ func (a *app) timedLines(scroll ui.Element, lines []lyrics.Line, appearance func
 	hoverAllowed := scrollHoverAllowed(scroll, place.Y)
 	rows := make([]ui.Element, len(lines))
 	layout := ui.NewMemo(appearance)
+	originalLang := layout.Peek().lang
 	scroll.Children(func() {
 		ui.Column().Style(mygostyle.Gap(4)).Children(func() {
 			for i, l := range lines {
@@ -1063,14 +1068,14 @@ func (a *app) timedLines(scroll ui.Element, lines []lyrics.Line, appearance func
 								}
 							}
 							return out
-						}).Style(format, mygostyle.TextColor(white))
+						}).Lang(originalLang).Style(format, mygostyle.TextColor(white))
 					} else {
-						ui.Text(l.Text).Style(format, mygostyle.TextColor(white))
+						ui.Text(l.Text).Lang(originalLang).Style(format, mygostyle.TextColor(white))
 					}
 					if l.Translation != "" {
 						ui.Text(l.Translation).Style(mygostyle.Dynamic(func() mygostyle.Attr {
 							st := layout.Get()
-							return mygostyle.Of(mygostyle.Font(st.font), mygostyle.FontSize(st.translationSize))
+							return mygostyle.Of(mygostyle.Font(st.translationFont), mygostyle.FontSize(st.translationSize))
 						}), mygostyle.FontWeight(600), mygostyle.TextColor(white.Alpha(0.7)))
 					}
 				})

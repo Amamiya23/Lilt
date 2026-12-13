@@ -416,13 +416,10 @@ func (d *desktopLyrics) lyricPanel(c *ui.Context) {
 		state.step(track, mid, d.revision, content, position, now, playing, c.Preferences().ReduceMotion)
 		width := max(c.Size().Peek().Width-48, 1)
 		size, color := d.fontSize(), d.a.settings.desktopLyricsColor()
-		family := d.a.settings.LyricsFont
-		if family == "" {
-			family = c.Theme().Font
-		}
+		families := d.a.lyricFamilies(c, d.translationPolicy.lang)
 		reveal := state.rowReveal(now, content.activeRow, content.secondaryLine.Timed)
-		current := cache.desktopLayouts(content, position, size, width, color, reveal, family)
-		previous := cache.desktopLayouts(state.previous, position, size, width, color, 1, family)
+		current := cache.desktopLayouts(content, position, size, width, color, reveal, families)
+		previous := cache.desktopLayouts(state.previous, position, size, width, color, 1, families)
 		d.fitHeight(float64(desktopLyricsToolbarHeight + max(current.height, previous.height) + 28))
 		presentation.Set(desktopLyricPresentation{content.text, current, previous, state.blend(now)})
 		var next time.Duration
@@ -541,14 +538,14 @@ type desktopLyricLayouts struct {
 }
 
 func (cache *externalLyricLayoutCache) desktopLayoutsDefault(content desktopLyricContent, position time.Duration, size, width float32, color style.Color) desktopLyricLayouts {
-	return cache.desktopLayouts(content, position, size, width, color, 1, "")
+	return cache.desktopLayouts(content, position, size, width, color, 1, lyricFamilies{})
 }
 
-func (cache *externalLyricLayoutCache) desktopLayouts(content desktopLyricContent, position time.Duration, size, width float32, color style.Color, rowReveal float32, family string) desktopLyricLayouts {
+func (cache *externalLyricLayoutCache) desktopLayouts(content desktopLyricContent, position time.Duration, size, width float32, color style.Color, rowReveal float32, families lyricFamilies) desktopLyricLayouts {
 	if content.text == "" {
 		return desktopLyricLayouts{}
 	}
-	font := lyricFont{Family: family, Size: size, Weight: 700, LineHeight: 1.3}
+	font := lyricFont{Family: families.original, Size: size, Weight: 700, LineHeight: 1.3}
 	shape := ui.TextShape{Width: width, Align: style.Center}
 	text := content.text
 	// Rich-text spans use zero alpha to mean inherited color. Apply the
@@ -573,6 +570,7 @@ func (cache *externalLyricLayoutCache) desktopLayouts(content desktopLyricConten
 	layout.originalHeight = layout.text.Height
 	layout.height = layout.originalHeight
 	if content.translation != "" {
+		font.Family = families.translation
 		font.Size, font.Weight = size*0.625, 500
 		layout.translationOutline = cache.retainedText(content.translation, font, shape)
 		layout.translation = layout.translationOutline

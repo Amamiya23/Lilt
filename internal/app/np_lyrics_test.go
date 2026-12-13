@@ -310,6 +310,20 @@ func TestLyricsBrowseAndFollowAgain(t *testing.T) {
 	}
 }
 
+// Kana later in the original should cover Han-only opening lines, but a Japanese translation should not change a Chinese song.
+func TestOriginalLyricsLanguage(t *testing.T) {
+	lines := []lyrics.Line{{Text: "明日", Translation: "あした"}, {Text: "未来"}}
+	if got := originalLyricsLanguage(lines); got != "" {
+		t.Fatalf("translation changed original language to %q", got)
+	}
+	for _, text := range []string{"夢の中", "ミライ"} {
+		lines[1].Text = text
+		if got := originalLyricsLanguage(lines); got != "ja" {
+			t.Errorf("language with %q = %q, want ja", text, got)
+		}
+	}
+}
+
 func lyricSizeTestApp() *app {
 	a := playerHoverApp()
 	a.pl.SetLyrics(lyrics.Build("[00:01.00]还没好好地感受\n[00:20.00]雪花绽放的气候\n[00:40.00]我们一起颤抖会更明白什么是温柔", "[00:01.00]Before we could feel it all\n[00:20.00]The season when snowflakes bloom\n[00:40.00]We shiver together and begin to understand what tenderness means", ""))
