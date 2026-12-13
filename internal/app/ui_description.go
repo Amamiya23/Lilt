@@ -40,7 +40,7 @@ func (a *app) collectionDescription(description string) {
 		const textSize, leading, gutter = 13, 1.6, 12
 		width := func() float32 { return min(float32(480), max(64, c.Size().Get().Width-32)) }
 		a.styleReadingPopover(panel, width).Label("完整简介")
-		ui.ScrollView().Key("description-scroll").Style(style.Height(func() style.Length {
+		ui.ScrollView().Key("description-scroll").ScrollbarStyle(compactScrollbarStyle()).Style(style.Height(func() style.Length {
 			font := style.Of(style.Font(c.Theme().Font), style.FontSize(textSize), style.LineHeight(leading))
 			height := ui.ShapeText(description, font, width()-32).Height
 			return style.Px(min(height, max(textSize*leading, min(float32(320), c.Size().Get().Height*0.45)-32)))

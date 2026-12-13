@@ -201,7 +201,7 @@ func (a *app) searchField() {
 						iconButton(iconTrash, 14, p.muted, "清空搜索历史").KeepFocus().OnClick(a.action(a.clearSearchHistory))
 					})
 					height := min(float32(len(a.settings.SearchHistory))*36, 8*36, max(36, c.Size().Get().Height-field.Bounds().Y-field.Bounds().H-80))
-					ui.ScrollView().Key("search-history").Style(style.Height(height), style.Padding(0, 12, 0, 0)).
+					ui.ScrollView().Key("search-history").ScrollbarStyle(compactScrollbarStyle()).Style(style.Height(height), style.Padding(0, 12, 0, 0)).
 						TrackScroll(a.historyScroll).Children(func() {
 						for _, h := range a.settings.SearchHistory {
 							option("history:"+h, h, h, func() { a.search(h) }).Children(func() {

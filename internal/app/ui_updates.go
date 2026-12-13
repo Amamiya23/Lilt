@@ -134,7 +134,7 @@ func (a *app) updateButton(state updateState, release *updateRelease) {
 			})
 			ui.Text(hint).Style(style.FontSize(11.5), style.TextColor(p.muted))
 		})
-		ui.ScrollView().Key("update-notes-scroll").Style(style.Height(func() style.Length {
+		ui.ScrollView().Key("update-notes-scroll").ScrollbarStyle(compactScrollbarStyle()).Style(style.Height(func() style.Length {
 			font := style.Of(style.Font(c.Theme().Font), style.FontSize(size), style.LineHeight(leading))
 			height := ui.ShapeText(notes, font, width()-34).Height
 			return style.Px(min(height+1, 240, max(40, c.Size().Get().Height-112)))

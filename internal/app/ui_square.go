@@ -647,7 +647,7 @@ func (a *app) squareAllTagsButton(s shimmer) {
 				return
 			}
 
-			ui.ScrollView().Key("tags-scroll").TrackScroll(scroll).Style(style.Grow(1), style.Padding(16, 20)).Children(func() {
+			ui.ScrollView().Key("tags-scroll").ScrollbarStyle(compactScrollbarStyle()).TrackScroll(scroll).Style(style.Grow(1), style.Padding(16, 20)).Children(func() {
 				for gi, g := range a.square.groups {
 					if gi > 0 {
 						ui.Box().Style(style.Height(0.5), style.Margin(10, 0), style.Background(p.hairline))

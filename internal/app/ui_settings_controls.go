@@ -295,7 +295,7 @@ func settingSelect(value *string, options []string) ui.Element {
 		popupBg, popupBorder, itemFocusBg, popupShadow = radixSage(true, 3), radixSage(true, 6), radixSage(true, 5), settingPopupShadowDark
 	}
 	sel.Popup(func(panel ui.Element) {
-		panel.Style(
+		panel.ScrollbarStyle(compactScrollbarStyle()).Style(
 			style.MinWidth(sel.Trigger.Bounds().W), style.Overflow(style.Scroll),
 			style.Padding(4), style.Gap(2), style.Radius(10), style.Background(popupBg),
 			style.BorderWidth(1), style.BorderColor(popupBorder),

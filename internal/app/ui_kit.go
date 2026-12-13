@@ -51,6 +51,59 @@ func paletteForDark(dark bool) palette {
 	}
 }
 
+// applyAppTheme configures Lilt's accent, selection, and restrained Sage
+// overlay scrollbars on a MyGo theme. Leaving ScrollbarStyle.Thumb unset lets
+// MyGo's High Contrast mode scale Theme.Scrollbar automatically.
+func applyAppTheme(t *ui.Theme) *ui.Theme {
+	p := paletteFor(t)
+	t.Accent, t.AccentText = p.accent, p.onAccent
+	t.Selection = p.accent.Alpha(0.3)
+	t.ScrollbarWidth = 5
+	if p.dark {
+		t.Scrollbar = radixSage(true, 11).Alpha(0.24)
+		t.ScrollbarStyle = ui.ScrollbarStyle{
+			TrackWidth: 12,
+			ThumbWidth: 5,
+			MinLength:  32,
+			Hover:      radixSage(true, 11).Alpha(0.44),
+			Active:     radixSage(true, 12).Alpha(0.58),
+		}
+	} else {
+		t.Scrollbar = radixSage(false, 11).Alpha(0.24)
+		t.ScrollbarStyle = ui.ScrollbarStyle{
+			TrackWidth: 12,
+			ThumbWidth: 5,
+			MinLength:  32,
+			Hover:      radixSage(false, 11).Alpha(0.46),
+			Active:     radixSage(false, 12).Alpha(0.60),
+		}
+	}
+	return t
+}
+
+// compactScrollbarStyle slims the overlay scrollbar for sidebars, popovers,
+// and dropdowns while inheriting the active theme's Sage colors.
+func compactScrollbarStyle() ui.ScrollbarStyle {
+	return ui.ScrollbarStyle{
+		TrackWidth: 10,
+		ThumbWidth: 4,
+		MinLength:  24,
+	}
+}
+
+// glassScrollbarStyle keeps Now Playing's lyrics, comments, and queue
+// scrollbars legible over dark blurred cover backdrops in both appearances.
+func glassScrollbarStyle() ui.ScrollbarStyle {
+	return ui.ScrollbarStyle{
+		TrackWidth: 12,
+		ThumbWidth: 5,
+		MinLength:  32,
+		Thumb:      radixPaper.Alpha(0.20),
+		Hover:      radixPaper.Alpha(0.38),
+		Active:     radixPaper.Alpha(0.54),
+	}
+}
+
 // iconButton is a borderless button showing an icon, which a soft circle
 // marks under the pointer and which gives a little as it is pressed.
 func iconButton(icon *ui.SVG, size float32, color style.Color, label string, surface ...buttonSurface) ui.Element {

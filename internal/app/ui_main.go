@@ -20,13 +20,7 @@ const (
 
 func (a *app) view() {
 	c := ui.Current()
-	custom := func(t *ui.Theme) *ui.Theme {
-		p := paletteFor(t)
-		t.Accent, t.AccentText = p.accent, p.onAccent
-		t.Selection = p.accent.Alpha(0.3)
-		return t
-	}
-	c.SetThemes(custom(ui.LightTheme()), custom(ui.DarkTheme()))
+	c.SetThemes(applyAppTheme(ui.LightTheme()), applyAppTheme(ui.DarkTheme()))
 	ui.Watch(func() bool { return c.Theme().Dark }, func(_, _ bool) {
 		a.pal = paletteFor(c.Theme())
 		a.refreshView()
@@ -353,7 +347,7 @@ func (a *app) sidebar() {
 	side.Children(func() {
 		a.searchField()
 
-		nav := ui.ScrollView().Key("nav").TrackScroll(a.navScroll).Style(s.Grow(1), s.Margin(0, -6), s.Padding(0, 6), s.Gap(4))
+		nav := ui.ScrollView().Key("nav").TrackScroll(a.navScroll).ScrollbarStyle(compactScrollbarStyle()).Style(s.Grow(1), s.Margin(0, -6), s.Padding(0, 6), s.Gap(4))
 		navGlide := glide.within(nav)
 		nav.Children(func() {
 			ui.DynamicOn(a.sidebarNavKey, func(sidebarNavKey) {

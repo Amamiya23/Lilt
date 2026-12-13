@@ -103,7 +103,7 @@ func (a *app) releaseInfoButton(notice string) {
 			}
 		})
 		a.styleReadingPopover(panel, func() float32 { return measure.Get().Width }).Label("发行信息详情")
-		ui.ScrollView().Key("release-info-scroll").Style(style.Height(func() style.Length {
+		ui.ScrollView().Key("release-info-scroll").ScrollbarStyle(compactScrollbarStyle()).Style(style.Height(func() style.Length {
 			height := min(measure.Get().Height, max(textSize*leading, min(float32(320), c.Size().Get().Height*0.45)-32))
 			return style.Px(height)
 		}), style.Padding(0, gutter, 0, 0)).Focusable().Label("发行信息内容").Children(func() {

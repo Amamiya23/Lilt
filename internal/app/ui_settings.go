@@ -69,12 +69,7 @@ func (a *app) changed() {
 
 func (a *app) settingsView() {
 	c := ui.Current()
-	settingsTheme := func(t *ui.Theme) *ui.Theme {
-		p := paletteFor(t)
-		t.Accent, t.AccentText = p.accent, p.onAccent
-		return t
-	}
-	c.SetThemes(settingsTheme(ui.LightTheme()), settingsTheme(ui.DarkTheme()))
+	c.SetThemes(applyAppTheme(ui.LightTheme()), applyAppTheme(ui.DarkTheme()))
 	c.Root().Style(mygostyle.Background(func() mygostyle.Color { return paletteFor(c.Theme()).sidebar }))
 	ui.Shortcut(ui.Cmd, ui.KeyW, func() {
 		if a.settingsWin != nil {

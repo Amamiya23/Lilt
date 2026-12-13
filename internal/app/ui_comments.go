@@ -210,7 +210,7 @@ func (a *app) commentList(cs *commentState) {
 	}
 	commentID := func(cm qqmusic.Comment) int64 { return cm.ID }
 	row := func(cm qqmusic.Comment) { a.commentRow(&cm, now) }
-	ui.ScrollView().Key("comments").Style(style.Grow(1), style.Padding(4, 8, 48, 0)).TrackScroll(cs.scroll).Children(func() {
+	ui.ScrollView().Key("comments").ScrollbarStyle(glassScrollbarStyle()).Style(style.Grow(1), style.Padding(4, 8, 48, 0)).TrackScroll(cs.scroll).Children(func() {
 		ui.Column().Style(style.Gap(2)).Children(func() {
 			ui.Show(func() bool { a.viewRevision(); a.commentsRevision(); return len(cs.hot) > 0 }, func() {
 				commentHeading(func() string { return "精彩评论" })
