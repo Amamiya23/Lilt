@@ -824,18 +824,24 @@ func (a *app) lyricsPaneIn(tr *qqmusic.Track, w, h float32, anchorY, coverTop fu
 			c := ui.Current()
 			topPad := func() float32 {
 				if coverTop != nil {
-					return max(float32(64), coverTop()+4)
+					a.viewRevision()
+					size := float32(a.settings.lyricsFontSize())
+					// Align the visible text, accounting for row padding and font leading.
+					return max(0, coverTop()-lyricRowPadding(size)-size*0.3)
 				}
 				return 36
 			}
 			frame := ui.Box().Style(mygostyle.Grow(1), mygostyle.MinHeight(0))
+			if w > 0 {
+				frame.Style(mygostyle.MarginBottom(min(h*0.035, 40)))
+			}
 			frame.Children(func() {
 				var scroll ui.Element
 				ui.Column().Style(fullPlaybackLayer()).Children(func() {
 					scroll = a.lyricScrollerIn(tr, h, "lyrics", topPad)
 					if w > 0 {
 						a.followBackdrop(ui.Box().Key("lyrics-fade-top")).Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Left(0), mygostyle.Right(0),
-							mygostyle.Height(64)).PassThrough(true).Draw(func(p *ui.Painter, r ui.Rect) {
+							mygostyle.Height(func() float32 { return min(64, coverTop()) })).PassThrough(true).Draw(func(p *ui.Painter, r ui.Rect) {
 							a.backdropOver(p, ui.Rect{W: w, H: h}, r, func(t float32) float32 { return 1 - smoothstep(0.05, 0.95, t) })
 						})
 						a.followBackdrop(ui.Box().Key("lyrics-fade-bottom")).Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Bottom(0), mygostyle.Left(0), mygostyle.Right(0),
@@ -874,6 +880,10 @@ func (a *app) lyricScrollerIn(tr *qqmusic.Track, h float32, key string, topPad f
 	return ui.ScrollView().Key(key).Style(mygostyle.Grow(1), mygostyle.Dynamic(func() mygostyle.Attr {
 		return mygostyle.Padding(topPad(), 8, h*0.55, 0)
 	})).TrackScroll(a.lyricScroll)
+}
+
+func lyricRowPadding(size float32) float32 {
+	return max(6, size*0.25)
 }
 
 type linesStyle struct {
@@ -1006,7 +1016,7 @@ func (a *app) timedLines(scroll ui.Element, lines []lyrics.Line, appearance func
 				line := ui.ButtonBase().Key(i).Style(mygostyle.Direction(mygostyle.Vertical), mygostyle.Align(mygostyle.Start),
 					mygostyle.Dynamic(func() mygostyle.Attr {
 						st := layout.Get()
-						return mygostyle.Of(mygostyle.Padding(max(6, st.size*0.25), 0), mygostyle.Gap(max(3, st.size*0.14)))
+						return mygostyle.Of(mygostyle.Padding(lyricRowPadding(st.size), 0), mygostyle.Gap(max(3, st.size*0.14)))
 					})).FocusRing(false).Label(l.Text)
 				rows[i] = line
 				active := ui.NewMemo(func() bool { return i == current.Get() })
