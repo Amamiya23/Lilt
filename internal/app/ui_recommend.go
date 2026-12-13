@@ -293,8 +293,8 @@ func (a *app) songShelfRow(shelf *qqmusic.SongShelf, i int, allowHover func() bo
 				if current {
 					name = radixGreen(p.dark, 11)
 				}
-				ui.Text(tr.Name).Style(style.FontSize(13.5), style.FontWeight(500), style.TextColor(name), style.SingleLine(true))
-				ui.Text(tr.ArtistNames()).Style(style.FontSize(12), style.TextColor(p.muted), style.SingleLine(true))
+				mediumMusicText(tr.Name).Style(style.FontSize(13.5), style.TextColor(name), style.SingleLine(true))
+				musicText(tr.ArtistNames()).Style(style.FontSize(12), style.TextColor(p.muted), style.SingleLine(true))
 			})
 		})
 		a.rowLikeButton(tr, 14, p.muted, revealed)

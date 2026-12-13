@@ -411,7 +411,7 @@ func (a *app) artistCard(ar *qqmusic.ArtistProfile) {
 			return style.BoxShadow{Y: 2, Blur: 8, Spread: -2, Color: p.cardShade}
 		}))
 		art.Children(func() { a.coverFill(photo, 400, 999) })
-		ui.Text(ar.Name).Style(style.FontSize(13), style.FontWeight(500), style.SingleLine(true), style.AlignSelf(style.Center))
+		mediumMusicText(ar.Name).Style(style.FontSize(13), style.SingleLine(true), style.AlignSelf(style.Center))
 	})
 	card.OnClick(func() {
 		a.open(route{page: pageArtist, id: ar.ID})

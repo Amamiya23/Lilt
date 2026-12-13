@@ -99,8 +99,8 @@ func (d *taskbarLyrics) controlsBody(dark bool) {
 					}
 					return ""
 				}
-				ui.Text(title).Style(s.FontSize(14), s.FontWeight(600), s.LineHeight(1.15), s.SingleLine(true)).TooltipTruncated()
-				ui.Text(artist).Style(s.FontSize(13), s.LineHeight(1.15), s.TextColor(muted), s.SingleLine(true)).TooltipTruncated()
+				ui.Spans(func() []ui.Span { return musicSpans(title(), 600) }).Style(s.FontSize(14), s.FontWeight(600), s.LineHeight(1.15), s.SingleLine(true)).TooltipTruncated()
+				ui.Spans(func() []ui.Span { return musicSpans(artist(), 0) }).Style(s.FontSize(13), s.LineHeight(1.15), s.TextColor(muted), s.SingleLine(true)).TooltipTruncated()
 			})
 			ui.Row().Style(s.NoShrink(true), s.Gap(8), s.Align(s.Center)).Children(func() {
 				iconButton(iconPrev, 18, text, "上一首", surface).Style(s.Width(28), s.Height(28), s.NoShrink(true)).

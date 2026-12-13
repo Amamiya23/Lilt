@@ -406,7 +406,7 @@ func (a *app) nowPlayingBody(track func() *qqmusic.Track, selectedPane func() in
 								a.radioChip(radio)
 							}
 						})
-						ui.Text(tr.Name).Style(mygostyle.FontSize(22), mygostyle.FontWeight(700), mygostyle.LetterSpacing(-0.3), mygostyle.SingleLine(true))
+						musicText(tr.Name).Style(mygostyle.FontSize(22), mygostyle.FontWeight(700), mygostyle.LetterSpacing(-0.3), mygostyle.SingleLine(true))
 						a.artistLinks(tr, white.Alpha(0.6), white, true).Style(mygostyle.FontSize(15), mygostyle.SingleLine(true))
 					})
 					a.likeButton(tr, 22, white.Alpha(0.7), mediaSurface)
@@ -710,7 +710,7 @@ func (a *app) stageBar(tr *qqmusic.Track, art *artwork, accent mygostyle.Color) 
 				}
 				a.npRise(ui.Row().Style(mygostyle.Shrink(1), mygostyle.MinWidth(0), mygostyle.Gap(12), mygostyle.Align(mygostyle.Center)), 3).Children(func() {
 					ui.Column().Style(mygostyle.Shrink(1), mygostyle.MinWidth(0), mygostyle.Gap(2)).Children(func() {
-						ui.Text(tr.Name).Style(mygostyle.FontSize(14), mygostyle.FontWeight(700), mygostyle.SingleLine(true))
+						musicText(tr.Name).Style(mygostyle.FontSize(14), mygostyle.FontWeight(700), mygostyle.SingleLine(true))
 						a.artistLinks(tr, white.Alpha(0.55), white).Style(mygostyle.FontSize(12), mygostyle.SingleLine(true))
 					})
 					a.likeButton(tr, 17, white.Alpha(0.6), mediaSurface)
@@ -1300,7 +1300,7 @@ func (a *app) queueTracks(scroll **ui.ScrollState, lastAt *int, p palette) ui.El
 				}
 			})
 			ui.Column().Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.Gap(3)).Children(func() {
-				ui.Text(tr.Name).Style(mygostyle.FontSize(14),
+				musicText(tr.Name).Style(mygostyle.FontSize(14),
 					mygostyle.FontWeight(func() mygostyle.Weight {
 						if p.glass && playing() {
 							return mygostyle.Weight(700)

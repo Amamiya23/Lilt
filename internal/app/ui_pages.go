@@ -452,11 +452,15 @@ func (a *app) trackRow(tracks []qqmusic.Track, i int, pid int64, playing, covers
 			if playing {
 				name = radixGreen(p.dark, 11)
 			}
-			spans := []ui.Span{{Text: tr.Name, Style: style.Of(style.FontWeight(500), style.TextColor(name))}}
+			spans := musicSpans(tr.Name, 500)
 			if len(tr.Alias) > 0 {
-				spans = append(spans, ui.Span{Text: "（" + tr.Alias[0] + "）", Style: style.TextColor(p.faint)})
+				alias := musicSpans("（"+tr.Alias[0]+"）", 400)
+				for i := range alias {
+					alias[i].Style = style.Of(alias[i].Style, style.FontWeight(400), style.TextColor(p.faint))
+				}
+				spans = append(spans, alias...)
 			}
-			ui.Spans(spans).Style(style.FontSize(14), style.SingleLine(true))
+			ui.Spans(spans).Style(style.FontSize(14), style.FontWeight(500), style.TextColor(name), style.SingleLine(true))
 			ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
 				if !tr.Playable() {
 					ui.Text("VIP").Style(style.FontSize(9), style.FontWeight(800), style.TextColor(p.accent),
@@ -472,7 +476,7 @@ func (a *app) trackRow(tracks []qqmusic.Track, i int, pid int64, playing, covers
 		if wide {
 			ui.RichText(func() {
 				if tr.Album.ID == 0 {
-					ui.Text(tr.Album.Name)
+					musicText(tr.Album.Name)
 				} else {
 					a.link(tr.Album.Name, p.muted, p.text, route{page: pageAlbum, id: tr.Album.ID})
 				}

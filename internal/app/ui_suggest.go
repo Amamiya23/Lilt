@@ -233,9 +233,9 @@ func (a *app) searchField() {
 							a.open(sg.route)
 						}).Children(func() {
 							ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(2)).Children(func() {
-								ui.Text(sg.name).Style(style.FontSize(13), style.SingleLine(true))
+								musicText(sg.name).Style(style.FontSize(13), style.SingleLine(true))
 								if sg.detail != "" {
-									ui.Text(sg.detail).Style(style.FontSize(11.5), style.TextColor(p.muted), style.SingleLine(true))
+									musicText(sg.detail).Style(style.FontSize(11.5), style.TextColor(p.muted), style.SingleLine(true))
 								}
 							})
 							ui.Text(sg.kind).Style(style.FontSize(11.5), style.TextColor(p.faint))

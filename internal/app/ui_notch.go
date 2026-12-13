@@ -502,7 +502,7 @@ func (n *notch) expanded(tr *qqmusic.Track, open, left, housingHeight func() flo
 				a.setNowPlaying(true)
 			})
 			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(4)).Children(func() {
-				ui.Text(tr.Name).Style(style.FontSize(15), style.FontWeight(700), style.SingleLine(true))
+				musicText(tr.Name).Style(style.FontSize(15), style.FontWeight(700), style.SingleLine(true))
 				ui.Show(func() bool { n.observeView(); return !pl.Playing() }, func() {
 					a.artistLinks(tr, white.Alpha(0.55), white).Style(style.FontSize(12.5), style.SingleLine(true))
 				}, func() {

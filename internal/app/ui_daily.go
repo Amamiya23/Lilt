@@ -149,7 +149,7 @@ func (a *app) dailyCard(now time.Time, allowHover func() bool) {
 			ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(6)).Children(func() {
 				ui.Textf("%d月%d日 %s · %s", now.Month(), now.Day(), weekday(now), a.dailyNote()).Style(style.FontSize(12), style.FontWeight(600), style.LetterSpacing(0.3), style.TextColor(white.Alpha(0.68)), style.MaxLines(1))
 				ui.Text("每日推荐").Style(style.FontSize(32), style.FontWeight(800), style.LetterSpacing(-0.8), style.LineHeight(1.15))
-				ui.Text(dailyArtists(songs)).Style(style.FontSize(13), style.TextColor(white.Alpha(0.82)), style.MaxLines(1))
+				musicText(dailyArtists(songs)).Style(style.FontSize(13), style.TextColor(white.Alpha(0.82)), style.MaxLines(1))
 				ui.Row().Style(style.Gap(10), style.Margin(12, 0, 0, 0)).Children(func() {
 					a.dailyPlayButton(songs, ours, playing)
 					if a.profile == nil {
@@ -641,7 +641,7 @@ func (a *app) dailyPicks(songs []qqmusic.Track, allowHover func() bool) {
 					})
 				})
 				ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(1)).Children(func() {
-					ui.Text(tr.Name).Style(style.FontSize(13), style.FontWeight(600), style.MaxLines(1))
+					musicText(tr.Name).Style(style.FontSize(13), style.FontWeight(600), style.MaxLines(1))
 					a.artistLinks(tr, white.Alpha(0.64), white).Style(style.FontSize(11.5), style.MaxLines(1))
 				})
 			})

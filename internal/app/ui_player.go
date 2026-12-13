@@ -552,7 +552,7 @@ func (a *app) playerBar() {
 							})
 					})
 					ui.Column().Style(style.Shrink(1), style.MinWidth(0), style.Gap(3)).Children(func() {
-						ui.Text(tr.Name).Style(style.FontSize(13.5), style.FontWeight(600), style.SingleLine(true))
+						musicText(tr.Name).Style(style.FontSize(13.5), style.FontWeight(600), style.SingleLine(true))
 						subtitle := ui.NewMemo(func() string {
 							a.viewRevision()
 							switch {

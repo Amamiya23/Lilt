@@ -155,7 +155,7 @@ func (a *app) wallSong(tr *qqmusic.Track, art *artwork, top, h float32) {
 				}
 			})
 			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-				ui.Text(tr.Name).Style(s.FontSize(26), s.FontWeight(800), s.LetterSpacing(-0.4), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+				musicText(tr.Name).Style(s.FontSize(26), s.FontWeight(800), s.LetterSpacing(-0.4), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 				a.likeButton(tr, 20, white.Alpha(0.7), mediaSurface)
 				a.songMenu(tr, 20, white.Alpha(0.7), mediaSurface).Style(s.Margin(0, -8, 0, 0))
 			})
@@ -437,9 +437,9 @@ func (a *app) wallTile(tr *qqmusic.Track, i int, x float32, playing, hovered, pr
 			ui.Column().Key("caption").Style(fullPlaybackLayer(), s.Radius(12), s.Padding(8), s.Gap(1), s.Justify(s.End),
 				s.TextColor(white), ui.GradientFill(ui.LinearGradient{From: radixInk.Alpha(0.78), To: s.Transparent, Angle: 0})).
 				PassThrough(true).Children(func() {
-				ui.Text(tr.Name).Style(s.FontSize(12), s.FontWeight(700), s.SingleLine(true))
+				musicText(tr.Name).Style(s.FontSize(12), s.FontWeight(700), s.SingleLine(true))
 				if names := tr.ArtistNames(); names != "" {
-					ui.Text(names).Style(s.FontSize(10.5), s.TextColor(white.Alpha(0.7)), s.SingleLine(true))
+					musicText(names).Style(s.FontSize(10.5), s.TextColor(white.Alpha(0.7)), s.SingleLine(true))
 				}
 			})
 		})

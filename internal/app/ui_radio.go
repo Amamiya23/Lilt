@@ -323,7 +323,7 @@ func (a *app) fmStartButton() {
 
 func (a *app) fmTrackDetails(tr *qqmusic.Track) {
 	pl := a.pl
-	ui.Text(tr.Name).Style(style.FontSize(30), style.FontWeight(800), style.LetterSpacing(-0.6), style.MaxLines(2), style.LineHeight(1.2))
+	musicText(tr.Name).Style(style.FontSize(30), style.FontWeight(800), style.LetterSpacing(-0.6), style.MaxLines(2), style.LineHeight(1.2))
 	ui.Show(func() bool { a.viewRevision(); return pl.Loading() }, func() {
 		ui.Text("正在缓冲…").Style(style.FontSize(14), style.TextColor(white.Alpha(0.7)), style.SingleLine(true))
 	}, func() {
