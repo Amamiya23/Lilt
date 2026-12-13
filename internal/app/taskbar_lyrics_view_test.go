@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"lilt/internal/lyrics"
@@ -38,6 +39,75 @@ func TestTaskbarLyricsFirstLineAfterPrelude(t *testing.T) {
 	}
 	if !taskbarFrameHasInk(tt.Image()) {
 		t.Fatal("first lyric was blank at its scheduled wakeup")
+	}
+}
+
+// A canvas mounted while hidden must resume scheduled lyric updates when shown.
+func TestTaskbarLyricsAdvancesAfterHiddenMount(t *testing.T) {
+	a, d := taskbarLyricsViewFixture()
+	d.visible = false
+	a.pl.Hold(900 * time.Millisecond)
+
+	tt := ui.NewTester(d.view, 280, 42)
+	tt.SetWindowHidden(true)
+	d.visible = true
+	d.refreshView()
+	tt.Frame()
+	before := tt.Stats().Painted
+	tt.Advance(time.Second)
+	if tt.Stats().Painted != before {
+		t.Fatal("hidden taskbar kept repainting at the lyric boundary")
+	}
+
+	tt.SetWindowHidden(false)
+	tt.Frame()
+	if taskbarFrameHasInk(tt.Image()) {
+		t.Fatal("showing the taskbar skipped the prelude")
+	}
+	// Only the scheduled wakeup can reveal the first line without a playback event.
+	a.pl.Hold(time.Second)
+	tt.Advance(150 * time.Millisecond)
+	if !taskbarFrameHasInk(tt.Image()) {
+		t.Fatal("taskbar lyrics did not resume after showing the window")
+	}
+}
+
+// present must show the native taskbar window before setting visible and mounting
+// lyricCanvas; mounting while hidden used to initialize MyGo's WindowHidden to true
+// before Windows' first SurfaceShown was elided, freezing playback updates.
+func TestTaskbarLyricsPresentShowsBeforeMountingCanvas(t *testing.T) {
+	a, d := taskbarLyricsViewFixture()
+	a.win = nil
+	d.win, d.ready, d.visible = new(mygo.Window), true, false
+	d.placement = taskbarLyricsPlacement{parent: 1, width: 280, height: 42}
+
+	origPlace, origShow := placeTaskbarLyrics, showTaskbarLyrics
+	defer func() { placeTaskbarLyrics, showTaskbarLyrics = origPlace, origShow }()
+
+	placeTaskbarLyrics = func(*mygo.Window, taskbarLyricsPlacement) error { return nil }
+	var steps []string
+	showTaskbarLyrics = func(*mygo.Window) {
+		if d.visible {
+			t.Error("d.visible was already true when showing the taskbar window")
+		}
+		steps = append(steps, "show")
+	}
+
+	tt := ui.NewTester(func() {
+		d.view()
+		ui.Effect(func() {
+			d.observeView()
+			if d.visible {
+				steps = append(steps, "mount")
+			}
+		})
+	}, 280, 42)
+	tt.Frame()
+
+	d.present()
+	tt.Frame()
+	if len(steps) != 2 || steps[0] != "show" || steps[1] != "mount" {
+		t.Fatalf("present order = %v, want [show mount]", steps)
 	}
 }
 

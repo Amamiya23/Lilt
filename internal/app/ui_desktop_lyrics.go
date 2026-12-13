@@ -342,6 +342,7 @@ func (d *desktopLyrics) observeView() {
 func (d *desktopLyrics) view() {
 	c := ui.Current()
 	c.Root().Style(style.Background(style.Transparent))
+	_ = c.WindowHidden()
 	ui.Show(func() bool {
 		d.observeView()
 		return d.a.settings.DesktopLyrics

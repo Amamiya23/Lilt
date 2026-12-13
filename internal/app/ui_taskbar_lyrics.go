@@ -21,6 +21,9 @@ func (d *taskbarLyrics) observeView() {
 func (d *taskbarLyrics) view() {
 	c := ui.Current()
 	c.Root().Style(s.Background(s.Transparent))
+	// Subscribe during the initial frame (while surface.out is still false) so
+	// WindowHidden never misses the first hidden-to-shown transition.
+	_ = c.WindowHidden()
 	ui.Show(func() bool {
 		d.observeView()
 		return d.a.settings.TaskbarLyrics && d.visible && d.a.pl.Current() != nil
