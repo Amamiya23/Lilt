@@ -34,10 +34,58 @@ index f2d1a04..eff3771 100644
  // PlaceFlyout places a flyout next to its anchor, in the parent's client
  // area or a tray's icon, as Flyout.Place resolves it in the work area of
  // the monitor that has most of the anchor, in physical pixels at the
+diff --git a/internal/windows/thumbnail_command_test.go b/internal/windows/thumbnail_command_test.go
+new file mode 100644
+index 0000000..3445e20
+--- /dev/null
++++ b/internal/windows/thumbnail_command_test.go
+@@ -0,0 +1,33 @@
++//go:build windows && (amd64 || arm64)
++
++package windows
++
++import (
++	"testing"
++
++	"github.com/egoist/mygo/internal/platform"
++)
++
++// Windows 10 thumbnail clicks were discarded when Explorer supplied a nonzero lParam.
++func TestThumbnailCommandDispatch(t *testing.T) {
++	old := thumbClicked
++	defer func() { thumbClicked = old }()
++	w := &window{b: &Backend{}, opts: &platform.WindowOptions{}, hwnd: 0x1234}
++	var clicks []uint16
++	thumbClicked = func(_ *window, id uint16) { clicks = append(clicks, id) }
++	for _, lp := range []uintptr{0, w.hwnd} {
++		for id := range 3 {
++			clicks = nil
++			_, handled := w.message(wmCommand, uintptr(0x1800<<16|id), lp)
++			if !handled || len(clicks) != 1 || clicks[0] != uint16(id) {
++				t.Errorf("lp=%#x id=%d handled=%v clicks=%v", lp, id, handled, clicks)
++			}
++		}
++	}
++	for _, wp := range []uintptr{1, 0x10001} {
++		clicks = nil
++		if _, handled := w.message(wmCommand, wp, w.hwnd); handled || len(clicks) != 0 {
++			t.Errorf("unexpected dispatch for wp=%#x", wp)
++		}
++	}
++}
 diff --git a/internal/windows/window.go b/internal/windows/window.go
-index 09aef2d..efdb529 100644
+index 09aef2d..3a2d3dd 100644
 --- a/internal/windows/window.go
 +++ b/internal/windows/window.go
+@@ -892,7 +892,7 @@ func (w *window) message(m uint32, wp, lp uintptr) (uintptr, bool) {
+ 		}
+ 		return 0, false
+ 	case wmCommand:
+-		if hiword(wp) == thbnClicked && lp == 0 { // a thumbnail toolbar button
++		if hiword(wp) == thbnClicked { // Explorer can supply a nonzero lParam
+ 			if thumbClicked != nil {
+ 				thumbClicked(w, loword(wp))
+ 			}
 @@ -1434,6 +1434,7 @@ func (w *window) Show() {
  		procShowWindow.Call(w.hwnd, swShow)
  	}
