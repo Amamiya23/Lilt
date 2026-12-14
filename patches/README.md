@@ -25,7 +25,7 @@ go run ./scripts/vendor-patches apply   # 重建整个 vendor，应用补丁并�
 | `mygo-v1.0.0-beta.13-window-state-settle.patch` | 允许桌面歌词在移动或调宽停稳后保存窗口状态。 |
 | `mygo-v1.0.0-beta.13-windows-window.patch` | 按 `THBN_CLICKED` 识别任务栏缩略图按钮点击，兼容非零 `lParam`（[Lilt #12](https://github.com/Amamiya23/Lilt/issues/12)）。 |
 | `mygo-v1.0.0-beta.13-desktop-audio.patch` | 保留原采样率、可选预热、尾音排空及重开、ALSA 回退、暂停旧曲隔离、终止性 Shutdown 和 WSOLA 输出率步进。 |
-| `mygo-v1.0.0-beta.13-render-resource-lifetime.patch` | 跨开关复用闲置遮罩，为固定坐标裁剪保留可复用尺寸，并让 D3D11、GL、Metal 和 Vulkan 清理退场的临时纹理及离屏层。 |
+| `mygo-v1.0.0-beta.13-render-resource-lifetime.patch` | 跨开关复用闲置遮罩，为固定坐标裁剪保留可复用尺寸，让 D3D11、GL、Metal 和 Vulkan 清理退场的临时纹理及离屏层，并在 Windows D3D11 闲置或遮挡时回收离屏纹理、画布、临时模糊目标、闲置 CPU 遮罩并调用 `IDXGIDevice3::Trim`。 |
 
 `windows-state-compat` 已迁回 [应用层窗口状态迁移](../internal/app/window_state.go)，在 MyGo 读取窗口状态前处理旧版 `windowsBounds`，优先保留有效的上游像素尺寸。
 MyGo 1.0 原生窗口的保留场景使用 `Kept` 路径，实测 `glyph-color-damage` 的逐操作比较分支零命中，已移除该补丁。旧版脏区面积的测量结果不适用于当前路径。
@@ -168,7 +168,8 @@ Linux 歌词锁定直接调用 MyGo v0.8.3 的 `Window.SetIgnoreMouseEvents`，
 - 新建或扩容遮罩造成预算压力时，优先复用本帧未使用的闲置缓冲；本帧已被批次引用的遮罩不会覆盖。预算内的小型静态分支仍保留缓存。
 - 固定坐标、无图片或渐变遮罩的裁剪保留纹理尺寸供收起及下次展开复用；viewport 缩小时夹紧，精确形状缓存命中也检查 viewport。变换、透视及图片/渐变遮罩保留上游的四分之一收缩规则。
 - 生成的遮罩标记为 `Image.Transient`。D3D11、GL、Metal 和 Vulkan 四个 GPU 后端在完成构建、绘制或提交后释放退场的瞬态纹理和离屏资源。跳过重建的无变化帧保留当前资源，再次出现时可由 CPU 像素或 Canvas 场景恢复。
-- 保留每 Builder 32 MiB 闲置 CPU 遮罩预算和普通图片原缓存策略，不新增 GPU 等待、不强制 GC、不修改动画或封面清晰度。瞬态遮罩间歇性退场后重现需要重新上传纹理。
+- Windows D3D11 补充闲置与遮挡回收：`TrimIdleImages` 释放已回收或不在当前帧的可恢复图片纹理、未使用的画布、临时模糊/背景抓屏目标与闲置 CPU 遮罩并调用 `IDXGIDevice3::Trim`；`SetOccluded(true)` 在最小化或隐藏至托盘时额外释放画布、字形 atlas GPU 副本与 diff 状态（保留当前帧图片以避免恢复时同步重解码）；常规 `sweep` 将离屏可恢复图片纹理限制在 32 MiB 以内。
+- 保留每 Builder 32 MiB 活跃期闲置 CPU 遮罩预算和普通图片原缓存策略，不新增 GPU 等待、不强制 GC、不修改动画或封面清晰度。瞬态遮罩间歇性退场后重现需要重新上传纹理。
 
 以下命令分别检查共享遮罩逻辑和 Windows D3D11 资源回收。
 

@@ -779,3 +779,42 @@ func TestArtFadesIn(t *testing.T) {
 		t.Errorf("cached cover did not appear on the first frame: %v", p)
 	}
 }
+
+// Oversized unresized covers cap decoded bitmap dimensions to maxArtDecodeSide and still restore pixels after release.
+func TestDecodeArtCapsOversizedAndRestores(t *testing.T) {
+	src := image.NewRGBA(image.Rect(0, 0, 1200, 1000))
+	draw.Draw(src, src.Bounds(), image.NewUniform(color.RGBA{R: 60, G: 140, B: 220, A: 255}), image.Point{}, draw.Src)
+	var encoded bytes.Buffer
+	if err := jpeg.Encode(&encoded, src, &jpeg.Options{Quality: 85}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		need artNeeds
+	}{{"cover", artCover}, {"backdrop", artBackdrop}} {
+		t.Run(tc.name, func(t *testing.T) {
+			art, err := decodeArt(encoded.Bytes(), tc.need)
+			if err != nil {
+				t.Fatal(err)
+			}
+			w, h := art.bmp.Size()
+			if w > maxArtDecodeSide || h > maxArtDecodeSide || w != maxArtDecodeSide {
+				t.Fatalf("oversized cover decoded to %dx%d, want max side %d", w, h, maxArtDecodeSide)
+			}
+			if art.restore == nil {
+				t.Fatal("oversized cover did not attach a pixel restore callback")
+			}
+			if tc.need == artBackdrop && (art.backdrop == nil || art.tint == (style.Color{})) {
+				t.Fatal("oversized backdrop decode lost derived tint or blurred bitmap")
+			}
+			art.bmp.ReleasePixelsWith(art.restore)
+			tt := ui.NewTester(func() {
+				ui.Image(art.bmp).Style(style.Width(64), style.Height(64))
+			}, 64, 64)
+			px := tt.Image().RGBAAt(32, 32)
+			if px.B < 180 || px.A != 255 {
+				t.Fatalf("released oversized cover failed to restore pixels: %v", px)
+			}
+		})
+	}
+}

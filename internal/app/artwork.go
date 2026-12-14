@@ -29,7 +29,8 @@ type artwork struct {
 	backdrop *ui.Bitmap
 	tint     style.Color // the cover's most vivid color
 	data     []byte      // the same encoded data the bitmap keeps to restore its pixels
-	ready    artNeeds    // which derived resources have been made
+	restore  func() (image.Image, error)
+	ready    artNeeds // which derived resources have been made
 	failed   bool
 	used     time.Time // when it was last asked for
 	size     int       // the bytes it keeps: its data, and the backdrop's pixels
@@ -98,7 +99,12 @@ const (
 
 // artLimit budgets encoded cover data and backdrop pixels; decoded pixels,
 // GPU textures and covers held outside the cache are not included.
-const artLimit = 64 << 20
+const artLimit = 24 << 20
+
+// maxArtDecodeSide caps decoded bitmap dimensions for covers whose server URL
+// cannot be resized (such as playlist or avatar images), matching the largest
+// QQ Music cover bucket without inflating GPU textures to multi-megapixel sizes.
+const maxArtDecodeSide = 800
 
 // artRetry keeps a transient failure from being requested every frame, without
 // caching it forever now that successful covers no longer expire by time.
@@ -108,7 +114,7 @@ func newArtCache(post func(func())) *artCache {
 	return &artCache{
 		art: map[string]*artwork{}, gone: map[string]weak.Pointer[artwork]{}, busy: map[string]*artRequest{},
 		dropped: map[string]struct{}{}, failed: map[string]*artwork{}, watches: map[string]*artWatch{},
-		diskWrites: make(chan struct{}, artDiskWorkers), post: post, fetch: qqmusic.Fetch, release: releaseArtPixels,
+		diskWrites: make(chan struct{}, artDiskWorkers), post: post, fetch: qqmusic.Fetch,
 		now: time.Now, limit: artLimit,
 	}
 }
@@ -339,7 +345,7 @@ func (c *artCache) start(request *artRequest) {
 				c.insert(url, a)
 				// Let the first frame and its smaller copies upload before
 				// dropping pixels; encoded data can restore them as before.
-				c.release(a.bmp)
+				c.scheduleRelease(a)
 			} else {
 				if result.ready&artTint != 0 {
 					a.tint = result.tint
@@ -382,38 +388,88 @@ func (c *artCache) persist(disk coverDiskCache, url string, data []byte) {
 
 // artRelease is how long a cover keeps its pixels once loaded: past the
 // frame that first shows it, and the smaller copies it shows from there.
-const artRelease = 2 * time.Second
+const artRelease = 500 * time.Millisecond
+
+func (c *artCache) scheduleRelease(a *artwork) {
+	if c.release != nil {
+		c.release(a.bmp)
+		return
+	}
+	if a.restore != nil {
+		releaseArtPixelsWith(a.bmp, a.restore)
+		return
+	}
+	releaseArtPixels(a.bmp)
+}
 
 func releaseArtPixels(bmp *ui.Bitmap) {
 	time.AfterFunc(artRelease, func() { mygo.RunOnMain(bmp.ReleasePixels) })
+}
+
+func releaseArtPixelsWith(bmp *ui.Bitmap, restore func() (image.Image, error)) {
+	time.AfterFunc(artRelease, func() {
+		mygo.RunOnMain(func() { bmp.ReleasePixelsWith(restore) })
+	})
 }
 
 // decodeArt keeps the bitmap's compressed restore source. Derived resources
 // share one app-side decode and use the same still frame as the bitmap.
 func decodeArt(b []byte, need artNeeds) (*artwork, error) {
 	b = stillCover(b)
-	bmp, err := ui.DecodeBitmap(b)
+	cfg, _, cfgErr := image.DecodeConfig(bytes.NewReader(b))
+	oversized := cfgErr == nil && (cfg.Width > maxArtDecodeSide || cfg.Height > maxArtDecodeSide)
+	restore := func() (image.Image, error) { return decodeImage(b) }
+	if need == artCover {
+		var (
+			bmp *ui.Bitmap
+			err error
+		)
+		if oversized {
+			bmp, err = ui.DecodeBitmapScaled(b, maxArtDecodeSide)
+		} else {
+			bmp, err = ui.DecodeBitmap(b)
+		}
+		if err != nil {
+			return nil, err
+		}
+		a := &artwork{bmp: bmp, data: b, size: len(b)}
+		if oversized {
+			a.restore = restore
+		}
+		return a, nil
+	}
+	img, err := decodeImage(b)
 	if err != nil {
 		return nil, err
 	}
-	a, err := deriveArt(b, need)
-	if err != nil {
-		return nil, err
+	a := deriveFromImage(img, need)
+	if oversized {
+		bmp, err := ui.DecodeBitmapScaled(b, maxArtDecodeSide)
+		if err != nil {
+			return nil, err
+		}
+		a.bmp = bmp
+	} else {
+		a.bmp = ui.NewBitmap(img)
 	}
-	a.bmp, a.data, a.size = bmp, b, len(b)+a.size
+	a.data, a.restore, a.size = b, restore, len(b)+a.size
 	return a, nil
 }
 
 func deriveArt(data []byte, need artNeeds) (*artwork, error) {
-	a := &artwork{ready: need}
 	if need == artCover {
-		return a, nil
+		return &artwork{ready: need}, nil
 	}
 	// All cached data has already been reduced to a still image.
 	img, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		return nil, err
 	}
+	return deriveFromImage(img, need), nil
+}
+
+func deriveFromImage(img image.Image, need artNeeds) *artwork {
+	a := &artwork{ready: need}
 	if need&artTint != 0 {
 		a.tint = dominantColor(img)
 	}
@@ -422,7 +478,7 @@ func deriveArt(data []byte, need artNeeds) (*artwork, error) {
 		a.backdrop = ui.NewBitmap(blurred)
 		a.size = len(blurred.Pix)
 	}
-	return a, nil
+	return a
 }
 
 func fetchImage(url string) (image.Image, error) {

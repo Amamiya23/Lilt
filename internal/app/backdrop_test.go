@@ -450,3 +450,39 @@ func TestBackdropFlowEvolvesSmoothly(t *testing.T) {
 		t.Fatalf("largest RGB change after one frame = %.0f, substantial changes after 2.5 seconds = %d/%d", near, changed, samples)
 	}
 }
+
+// Leaving Home or suspending the main window drops cached daily and Now Playing backdrop canvases.
+func TestBackdropCanvasesReleaseOnUnmountAndSuspend(t *testing.T) {
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.profile = &qqmusic.Profile{UserID: 1, Nickname: "听众"}
+	a.daily = []qqmusic.Track{{ID: 1, Name: "晴天", Album: qqmusic.Album{Name: "叶惠美"}}}
+	a.featured = []qqmusic.Playlist{{ID: 1, Name: "精选歌单"}}
+	a.charts = []qqmusic.Playlist{{ID: 2, Name: "飙升榜"}}
+
+	tt := ui.NewTester(a.view, 1200, 800)
+	tt.Frame()
+	if a.dailyBackdrop.canvas == nil {
+		t.Fatal("home daily card did not populate its backdrop canvas")
+	}
+
+	a.switchRoot(route{page: pageCharts})
+	a.refreshView()
+	tt.Frame()
+	if a.dailyBackdrop.canvas != nil {
+		t.Fatal("leaving Home left dailyBackdrop.canvas retained")
+	}
+
+	a.switchRoot(route{page: pageHome})
+	a.refreshView()
+	tt.Frame()
+	a.backdropCache.canvas = ui.NewCanvas(32, 32)
+	if a.dailyBackdrop.canvas == nil {
+		t.Fatal("returning to Home did not recreate dailyBackdrop.canvas")
+	}
+
+	a.suspendMainWindow()
+	if a.dailyBackdrop.canvas != nil || a.backdropCache.canvas != nil {
+		t.Fatal("suspendMainWindow did not release cached backdrop canvases")
+	}
+}

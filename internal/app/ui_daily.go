@@ -56,6 +56,7 @@ func (a *app) dailyCard(now time.Time, allowHover func() bool) {
 	still := func() bool { return c.Preferences().ReduceMotion }
 
 	card := ui.ButtonBase().Key("daily").Style(style.Height(dailyHeight), style.Radius(dailyRadius), style.TextColor(white)).FocusRing(false).Label("每日推荐")
+	ui.OnCleanup(a.dailyBackdrop.release)
 	pointer := ui.NewSignal(false)
 	card.OnHover(pointer.Set)
 	hover := ui.NewMemo(func() bool { return pointer.Get() && allowHover() })
@@ -312,6 +313,13 @@ type dailyBackdropCache struct {
 	at     time.Time
 	sheen  dailySheenState
 	day    dailyDayLayout
+}
+
+// release drops the cached shader canvas when the daily card unmounts or the
+// window is hidden, so its GPU render target does not linger off-screen.
+func (bd *dailyBackdropCache) release() {
+	bd.canvas = nil
+	bd.key.art = nil
 }
 
 type dailyDayLayout struct {

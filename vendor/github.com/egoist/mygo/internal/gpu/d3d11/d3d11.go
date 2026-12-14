@@ -13,10 +13,12 @@ package d3d11
 //go:generate go run gen.go
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"image"
 	"os"
+	"slices"
 	"syscall"
 	"time"
 	"unsafe"
@@ -50,6 +52,7 @@ type guid struct {
 var (
 	iidIDXGIDevice     = guid{0x54ec77fa, 0x1377, 0x44e6, [8]byte{0x8c, 0x32, 0x88, 0xfd, 0x5f, 0x44, 0xc8, 0x4c}}
 	iidIDXGIDevice1    = guid{0x77db970f, 0x6276, 0x48ba, [8]byte{0xba, 0x28, 0x07, 0x01, 0x43, 0xb4, 0x39, 0x2c}}
+	iidIDXGIDevice3    = guid{0x6007896c, 0x3244, 0x4afd, [8]byte{0xbf, 0x18, 0xa6, 0xd3, 0xbe, 0xda, 0x50, 0x23}}
 	iidIDXGIFactory2   = guid{0x50c83a1c, 0xe072, 0x4c48, [8]byte{0x87, 0xb0, 0x36, 0x30, 0xfa, 0x36, 0xa6, 0xd0}}
 	iidIDXGISwapChain2 = guid{0xa8be2ac4, 0x199f, 0x4946, [8]byte{0xb3, 0x31, 0x79, 0x59, 0x9f, 0xb9, 0x8d, 0xe7}}
 	iidID3D11Texture2D = guid{0x6f15aaf2, 0xd208, 0x4e89, [8]byte{0x9a, 0xb4, 0x48, 0x95, 0x35, 0xd3, 0x4f, 0x9c}}
@@ -108,6 +111,7 @@ const (
 	ctx1ClearView              = 132 // ID3D11DeviceContext1
 	dxgiDevGetAdapter          = 7
 	dxgiDevSetMaxLatency       = 12 // IDXGIDevice1::SetMaximumFrameLatency
+	dxgiDev3Trim               = 17 // IDXGIDevice3::Trim
 	dxgiGetParent              = 6
 	factoryMakeWindowAssoc     = 8
 	factoryCreateSwapChainHwnd = 15
@@ -418,7 +422,10 @@ type Renderer struct {
 	images      map[uint64]*texture
 	video       videoState
 	frame       uint64
+	drawnFrame  uint64 // the last frame whose scene was built
 	swept       uint64 // the frame of the last sweep
+	occluded    bool
+	trimmed     bool
 	// canvases are the textures canvases are drawn into, and drawing the
 	// render target drawn into now: the back buffer's, or a canvas's.
 	canvases map[uint64]*canvasTexture
@@ -1172,6 +1179,8 @@ func (r *Renderer) drawFrame(s *scene.Scene) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	r.drawnFrame = r.frame
+	r.trimmed = false
 	var part *gpu.Part
 	r.redrew = redrewWhole
 	if r.ctx1 != 0 {
@@ -2128,22 +2137,121 @@ func (r *Renderer) FrameInfo() string {
 // multiples, and never sweep.
 const sweepEvery = 120
 
-// TrimIdleImages releases textures of collected images once the window
-// stops drawing. It runs on the UI thread, like Render and Release.
+// maxIdleImageBytes caps GPU textures kept for off-screen restorable images
+// between periodic sweeps during active browsing.
+const maxIdleImageBytes = 32 << 20
+
+// freeScratch releases temporary backdrop and blur render targets so they do
+// not stay allocated at peak size while idle or occluded.
+func (r *Renderer) freeScratch() bool {
+	removed := false
+	for i := range r.blurred {
+		t := &r.blurred[i]
+		if t.tex != 0 || t.srv != 0 || t.rtv != 0 {
+			removed = true
+		}
+		free(&t.rtv)
+		free(&t.srv)
+		free(&t.tex)
+	}
+	if len(r.blurred) > 0 {
+		r.blurred = nil
+	}
+	for _, t := range []*texture{&r.grab, &r.backdrop[0], &r.backdrop[1], &r.blurTmp[0], &r.blurTmp[1]} {
+		if t.tex != 0 || t.srv != 0 || t.rtv != 0 {
+			removed = true
+		}
+		free(&t.rtv)
+		free(&t.srv)
+		free(&t.tex)
+		*t = texture{}
+	}
+	return removed
+}
+
+// trimDXGI asks the DXGI driver to discard internal temporary working set
+// once a window goes idle or is occluded.
+func (r *Renderer) trimDXGI() {
+	if r.device == 0 {
+		return
+	}
+	var dxgiDev3 uintptr
+	if !failed(call(r.device, 0, uintptr(unsafe.Pointer(&iidIDXGIDevice3)), uintptr(unsafe.Pointer(&dxgiDev3)))) && dxgiDev3 != 0 {
+		call(dxgiDev3, dxgiDev3Trim)
+		free(&dxgiDev3)
+	}
+}
+
+// TrimIdleImages releases textures of collected or off-screen restorable
+// images, unused canvases, scratch blur targets, and idle CPU clip masks once
+// the window stops drawing. It runs on the UI thread, like Render and Release.
 func (r *Renderer) TrimIdleImages() {
 	removed := false
 	for id, t := range r.images {
-		if t.collected() {
+		if t.collected() || (r.drawnFrame != 0 && t.lastFrame != r.drawnFrame && t.restorable()) {
 			freeTexture(t)
 			delete(r.images, id)
 			removed = true
 		}
 	}
-	if removed {
+	for id, t := range r.canvases {
+		if c := t.canvas.Value(); c == nil || (r.drawnFrame != 0 && t.lastFrame != r.drawnFrame) {
+			freeCanvas(t)
+			delete(r.canvases, id)
+			removed = true
+		}
+	}
+	if r.freeScratch() {
+		removed = true
+	}
+	r.b.DropIdleMasks(0)
+	if removed || !r.trimmed {
 		// Direct3D can defer destruction until more work is submitted.
 		// An idle window may not submit another frame.
+		if r.ctx != 0 {
+			ctxCall(r.ctx, ctxFlush)
+		}
+		r.trimDXGI()
+		r.trimmed = true
+	}
+}
+
+// SetOccluded releases off-screen GPU textures, canvases, glyph atlas copies,
+// scratch targets, and diff state when nothing of the window shows (minimized
+// or hidden to tray). Keeping textures drawn in the last built frame avoids
+// synchronous CPU re-decodes when restoring the window.
+func (r *Renderer) SetOccluded(on bool) {
+	if on == r.occluded {
+		return
+	}
+	r.occluded = on
+	if !on {
+		return
+	}
+	for id, t := range r.images {
+		if t.collected() || (r.drawnFrame != 0 && t.lastFrame != r.drawnFrame && t.restorable()) {
+			freeTexture(t)
+			delete(r.images, id)
+		}
+	}
+	for id, t := range r.canvases {
+		freeCanvas(t)
+		delete(r.canvases, id)
+	}
+	for _, t := range []*texture{&r.mask, &r.color} {
+		free(&t.srv)
+		free(&t.tex)
+		*t = texture{}
+	}
+	r.freeScratch()
+	r.b.DropIdleMasks(0)
+	r.diff.Release()
+	r.held = false
+	if r.ctx != 0 {
 		ctxCall(r.ctx, ctxFlush)
 	}
+	r.trimDXGI()
+	r.trimmed = true
 }
 
 // collected reports whether t is the texture of an RGBA image collected
@@ -2151,6 +2259,16 @@ func (r *Renderer) TrimIdleImages() {
 // source.
 func (t *texture) collected() bool {
 	return t.chroma == nil && t.source.Value() == nil
+}
+
+// restorable reports whether t is an RGBA image texture whose CPU pixels or
+// restore hook can re-upload it if needed again.
+func (t *texture) restorable() bool {
+	if t.chroma != nil {
+		return false
+	}
+	img := t.source.Value()
+	return img != nil && (img.Pix != nil || img.Restore != nil || img.GPU != nil)
 }
 
 // sweepTransient frees temporary resources once a built frame stops using
@@ -2172,13 +2290,39 @@ func (r *Renderer) sweepTransient() {
 }
 
 // sweep frees the textures of images no frame drew for a while or
-// collected since, and those of canvases gone, or transient and not drawn
-// this frame.
+// collected since, caps off-screen restorable image memory, and frees
+// canvases gone, or transient and not drawn this frame.
 func (r *Renderer) sweep() {
+	type idleImage struct {
+		id        uint64
+		lastFrame uint64
+		bytes     int64
+	}
+	var offscreen []idleImage
+	var offBytes int64
 	for id, t := range r.images {
 		if r.frame-t.lastFrame > 240 || t.collected() {
 			freeTexture(t)
 			delete(r.images, id)
+			continue
+		}
+		if r.drawnFrame != 0 && t.lastFrame != r.drawnFrame && t.restorable() {
+			n := int64(t.w) * int64(t.h) * 4
+			offBytes += n
+			offscreen = append(offscreen, idleImage{id: id, lastFrame: t.lastFrame, bytes: n})
+		}
+	}
+	if offBytes > maxIdleImageBytes {
+		slices.SortFunc(offscreen, func(a, b idleImage) int { return cmp.Compare(a.lastFrame, b.lastFrame) })
+		for _, item := range offscreen {
+			if offBytes <= maxIdleImageBytes {
+				break
+			}
+			if t := r.images[item.id]; t != nil {
+				freeTexture(t)
+				delete(r.images, item.id)
+				offBytes -= item.bytes
+			}
 		}
 	}
 	r.sweepShared(false)

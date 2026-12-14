@@ -3,6 +3,8 @@ package app
 import (
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -71,6 +73,8 @@ type app struct {
 	volumeChanges   *ui.Signal[float64]
 	win             *mygo.Window
 	mainHidden      bool
+	hiddenTrimTimer *time.Timer
+	lastHiddenTrim  atomic.Int64
 	notch           *notch
 	desktopLyrics   *desktopLyrics
 	taskbarLyrics   *taskbarLyrics
@@ -434,6 +438,23 @@ func (a *app) suspendMainWindow() {
 	if !a.lyricBrowse {
 		a.lyricResume = true
 	}
+	a.backdropCache.release()
+	a.dailyBackdrop.release()
+	if a.win == nil {
+		return
+	}
+	if a.hiddenTrimTimer != nil {
+		a.hiddenTrimTimer.Stop()
+	}
+	a.hiddenTrimTimer = time.AfterFunc(time.Second, func() {
+		const minInterval = int64(30 * time.Second)
+		now := time.Now().UnixNano()
+		last := a.lastHiddenTrim.Load()
+		if now-last < minInterval || !a.lastHiddenTrim.CompareAndSwap(last, now) {
+			return
+		}
+		debug.FreeOSMemory()
+	})
 }
 
 // resumeMainWindow rebuilds playback UI from the audio clock instead of
@@ -441,6 +462,10 @@ func (a *app) suspendMainWindow() {
 // signal: Wayland does not consistently report iconified/restored states.
 func (a *app) resumeMainWindow() {
 	a.mainHidden = false
+	if a.hiddenTrimTimer != nil {
+		a.hiddenTrimTimer.Stop()
+		a.hiddenTrimTimer = nil
+	}
 	if a.win != nil {
 		if !a.lyricBrowse {
 			a.lyricResume = true
@@ -604,6 +629,10 @@ func Run() error {
 	})
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
 		a.quitting = true
+		if a.hiddenTrimTimer != nil {
+			a.hiddenTrimTimer.Stop()
+			a.hiddenTrimTimer = nil
+		}
 		if a.thumbnailBar.offTheme != nil {
 			a.thumbnailBar.offTheme()
 			a.thumbnailBar.offTheme = nil

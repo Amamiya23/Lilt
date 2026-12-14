@@ -489,6 +489,10 @@ func (m *clipMaskSlot) keep(shapes []scene.ClipShape) {
 	}
 }
 
+// DropIdleMasks drops the least recently used masks the last frame did not
+// use beyond idle bytes of them.
+func (b *Builder) DropIdleMasks(idle int) { b.dropIdleMasks(idle) }
+
 // dropIdleMasks drops the least recently used masks this frame didn't use
 // beyond idle bytes of them.
 func (b *Builder) dropIdleMasks(idle int) {
@@ -500,10 +504,11 @@ func (b *Builder) dropIdleMasks(idle int) {
 		}
 		// The memory a mask keeps, which may be more than its pixels
 		// take up: Resize reuses it for smaller ones.
-		if idle -= cap(m.image.Pix); idle < 0 {
+		if idle <= 0 || idle-cap(m.image.Pix) < 0 {
 			clear(b.maskSlots[i:])
 			b.maskSlots = b.maskSlots[:i]
 			return
 		}
+		idle -= cap(m.image.Pix)
 	}
 }
