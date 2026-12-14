@@ -390,6 +390,33 @@ func TestQuietHoverLyrics(t *testing.T) {
 	}
 }
 
+// Recent and hot search rows used to light up immediately instead of sharing a sliding highlight.
+func TestQuietHoverSearchGlide(t *testing.T) {
+	a := newTestApp()
+	a.route.page = pageSearch
+	a.settings.SearchHistory = []string{"recent-a", "recent-b"}
+	a.hotSearches.items = []qqmusic.HotSearchItem{{Query: "hot-a"}, {Query: "hot-b"}}
+	tt := ui.NewTester(func() {
+		a.pal = paletteFor(ui.Current().Theme())
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(a.pal.sidebar)).Children(a.searchHistory)
+	}, 1100, 500)
+	defer tt.Close()
+	tt.Frame()
+	rest := tt.Image()
+	for _, prefix := range []string{"recent", "hot"} {
+		from, okFrom := tt.Find(prefix + "-a")
+		to, okTo := tt.Find(prefix + "-b")
+		if !okFrom || !okTo {
+			t.Fatalf("missing %s search rows", prefix)
+		}
+		tt.MoveTo(ui.Point{X: from.X + 30, Y: from.Y + from.H/2})
+		tt.Advance(500 * time.Millisecond)
+		tt.MoveTo(ui.Point{X: to.X + 30, Y: to.Y + to.H/2})
+		assertHoverHidden(t, tt, rest, to)
+		assertHoverGlides(t, tt, rest, from, to)
+	}
+}
+
 // The sidebar capsule moves between items and fades on leave over solid, mica and acrylic.
 func TestQuietHoverSidebarGlide(t *testing.T) {
 	for _, material := range []string{"solid", "mica", "acrylic"} {

@@ -26,10 +26,12 @@ var (
 const hotSearchRefresh = 5 * time.Minute
 
 type hotSearchState struct {
-	items   []qqmusic.HotSearchItem
-	loading bool
-	loaded  bool
-	at      time.Time
+	items    []qqmusic.HotSearchItem
+	scroll   *ui.ScrollState
+	selected bool // Narrow search page tab.
+	loading  bool
+	loaded   bool
+	at       time.Time
 }
 
 // searchMine is the kind of search that looks through the songs of the

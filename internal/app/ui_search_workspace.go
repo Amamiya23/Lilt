@@ -77,84 +77,128 @@ func (a *app) searchHistory() {
 	if len(hot) > 20 {
 		hot = hot[:20]
 	}
-	a.pageScroll(a.pageState().scroll).Children(func() {
-		if len(history) == 0 && len(hot) == 0 {
-			return
-		}
-		renderRecent := func() {
-			ui.Column().Style(s.MinWidth(0)).Children(func() {
-				ui.Row().Style(s.Align(s.Center), s.Padding(10, 12)).Children(func() {
-					ui.Text("最近搜索").Style(s.FontSize(18), s.FontWeight(600), s.Grow(1))
-					ui.ButtonBase().Label("清空搜索历史").OnClick(a.action(a.clearSearchHistory)).Children(func() { ui.Text("清空").Style(s.TextColor(p.muted), s.FontSize(13)) })
-				})
-				for i, h := range history {
-					ui.Row().Style(s.Height(42), s.Padding(0, 8), s.Align(s.Center), s.Radius(8), s.Hover(s.Background(p.hover))).Children(func() {
-						ui.ButtonBase().Label(h).Style(s.Grow(1), s.MinWidth(0), s.Height(40), s.Align(s.Center), s.Justify(s.Start), s.Gap(10)).OnClick(a.action(func() { a.search(h) })).Children(func() {
-							ui.Icon(iconSearch).Style(s.Width(14), s.Height(14), s.TextColor(p.muted))
-							musicText(h).Style(s.FontSize(14), s.SingleLine(true), s.Shrink(1))
-						})
-						iconButton(iconX, 13, p.muted, "删除最近搜索："+h).OnClick(a.action(func() {
-							a.settings.SearchHistory = slices.Delete(a.settings.SearchHistory, i, i+1)
-							a.settings.save()
-						}))
-					})
-				}
-			})
-		}
-		renderHotRow := func(rank int, item qqmusic.HotSearchItem) {
-			rankColor := p.faint
-			rankWeight := 500
-			if rank <= 3 {
-				rankColor = p.accent
-				rankWeight = 700
+	a.setPageScroll(nil)
+	if len(history) == 0 && len(hot) == 0 {
+		return
+	}
+	wide := ui.Current().Size().Peek().Width-sidebarWidth >= 720
+	both := len(history) > 0 && len(hot) > 0
+	tabs := both && !wide
+	panel := func(isHot bool) {
+		state := a.pageState().scroll
+		if isHot {
+			if a.hotSearches.scroll == nil {
+				a.hotSearches.scroll = ui.NewScrollState()
 			}
-			ui.ButtonBase().Label(item.Query).FocusRing(false).Style(
-				s.Height(42), s.Padding(0, 10), s.Align(s.Center), s.Justify(s.Start), s.Gap(10), s.Radius(8),
-				s.Hover(s.Background(p.hover)),
-			).OnClick(a.action(func() { a.search(item.Query) })).Children(func() {
-				ui.Textf("%d", rank).Style(s.Width(20), s.FontSize(13), s.FontWeight(rankWeight), s.FontFeatures("tnum"), s.TextColor(rankColor), s.TextAlign(s.Center))
-				musicText(item.Query).Style(s.FontSize(14), s.SingleLine(true), s.Grow(1), s.Shrink(1), s.MinWidth(0))
-				if item.Description == "新歌" {
-					ui.Text("新").Style(s.FontSize(10.5), s.FontWeight(600), s.TextColor(p.accent),
-						s.Padding(1, 5), s.Radius(999), s.Background(p.accent.Alpha(0.10)))
-				}
-			})
+			state = a.hotSearches.scroll
 		}
-		renderHot := func(twoCols bool) {
-			ui.Column().Style(s.MinWidth(0)).Children(func() {
-				ui.Row().Style(s.Align(s.Center), s.Padding(10, 12)).Children(func() {
-					ui.Text("热门搜索").Style(s.FontSize(18), s.FontWeight(600))
-				})
-				if twoCols {
-					ui.Box().Style(s.Columns(s.Repeat(2, s.Fr(1))), s.GapX(28), s.GapY(2)).Children(func() {
-						for i, item := range hot {
-							renderHotRow(i+1, item)
+		ui.Column().Key(isHot).Style(s.Grow(1), s.Basis(0), s.MinWidth(0)).Children(func() {
+			// Center Clear above the row action, accounting for the scrollbar gutter.
+			bar := compactScrollbarStyle()
+			ui.Row().Style(s.Height(46), s.Align(s.Center), s.Padding(0, bar.TrackWidth+8, 0, 12), s.Gap(6)).Children(func() {
+				if tabs {
+					for i, label := range []string{"最近搜索", "热门搜索"} {
+						hotTab := i == 1
+						selected := hotTab == isHot
+						b := ui.ButtonBase().Label(label).AccessSelected(selected).Style(s.Padding(7, 13), s.Radius(16), s.TextColor(p.muted), s.Hover(s.Background(p.hover)))
+						if selected {
+							b.Style(s.Background(p.accent.Alpha(.12)), s.TextColor(radixGreen(p.dark, 11)))
 						}
+						b.OnClick(a.action(func() { a.hotSearches.selected = hotTab })).Children(func() {
+							ui.Text(label).Style(s.FontSize(14), s.FontWeight(600))
+						})
+					}
+				} else {
+					title := "最近搜索"
+					if isHot {
+						title = "热门搜索"
+					}
+					ui.Text(title).Style(s.FontSize(18), s.FontWeight(600))
+				}
+				if !isHot {
+					ui.Box().Style(s.Grow(1))
+					ui.ButtonBase().Label("清空搜索历史").Style(s.Width(29), s.Height(29), s.Align(s.Center), s.Justify(s.Center)).
+						OnClick(a.action(a.clearSearchHistory)).Children(func() {
+						ui.Text("清空").Style(s.TextColor(p.muted), s.FontSize(13))
 					})
-					return
-				}
-				for i, item := range hot {
-					renderHotRow(i+1, item)
 				}
 			})
+			scroll := ui.ScrollView().Key(state).TrackScroll(state).ScrollbarStyle(bar).Style(s.Grow(1), s.MinHeight(0), s.Padding(0, bar.TrackWidth, 12, 0))
+			allowHover := scrollHoverAllowed(scroll, state.Y)
+			glide := hoverGlide(scroll, quietHoverTint(p), 10, listHoverGlideDuration, 0, 0)
+			scroll.Children(func() {
+				bindRow := func(row ui.Element) {
+					glide.bind(row, func() bool { return false }, allowHover)
+				}
+				if isHot {
+					a.hotSearchRows(hot, wide && !both, bindRow)
+				} else {
+					a.recentSearchRows(history, bindRow)
+				}
+			})
+		})
+	}
+	ui.Row().Style(s.Grow(1), s.MinHeight(0), s.Align(s.Stretch), s.Padding(pageGap, pagePad-12, playerBarHeight, pagePad-12), s.Gap(30)).Children(func() {
+		if len(history) > 0 && (!tabs || !a.hotSearches.selected) {
+			panel(false)
 		}
-		wide := ui.Current().Size().Peek().Width-sidebarWidth >= 720
-		switch {
-		case len(history) > 0 && len(hot) > 0 && wide:
-			ui.Box().Style(s.Columns(s.Repeat(2, s.Fr(1))), s.GapX(40), s.Align(s.Start)).Children(func() {
-				renderRecent()
-				renderHot(false)
-			})
-		case len(history) > 0 && len(hot) > 0:
-			renderRecent()
-			ui.Box().Style(s.Height(16))
-			renderHot(false)
-		case len(history) > 0:
-			renderRecent()
-		default:
-			renderHot(wide)
+		if len(hot) > 0 && (!tabs || a.hotSearches.selected) {
+			panel(true)
 		}
 	})
+}
+
+func (a *app) recentSearchRows(history []string, bindRow func(ui.Element)) {
+	p := a.pal
+	for i, h := range history {
+		row := ui.Row().Style(s.Height(42), s.Padding(0, 8), s.Align(s.Center), s.Radius(8))
+		bindRow(row)
+		row.Children(func() {
+			ui.ButtonBase().Label(h).Style(s.Grow(1), s.MinWidth(0), s.Height(40), s.Align(s.Center), s.Justify(s.Start), s.Gap(10)).OnClick(a.action(func() { a.search(h) })).Children(func() {
+				ui.Icon(iconSearch).Style(s.Width(14), s.Height(14), s.TextColor(p.muted))
+				musicText(h).Style(s.FontSize(14), s.SingleLine(true), s.Shrink(1))
+			})
+			iconButton(iconX, 13, p.muted, "删除最近搜索："+h).OnClick(a.action(func() {
+				a.settings.SearchHistory = slices.Delete(a.settings.SearchHistory, i, i+1)
+				a.settings.save()
+			}))
+		})
+	}
+}
+
+func (a *app) hotSearchRows(hot []qqmusic.HotSearchItem, twoCols bool, bindRow func(ui.Element)) {
+	p := a.pal
+	renderHotRow := func(rank int, item qqmusic.HotSearchItem) {
+		rankColor := p.faint
+		rankWeight := 500
+		if rank <= 3 {
+			rankColor = p.accent
+			rankWeight = 700
+		}
+		row := ui.ButtonBase().Label(item.Query).FocusRing(false).Style(
+			s.Height(42), s.Padding(0, 10), s.Align(s.Center), s.Justify(s.Start), s.Gap(10), s.Radius(8),
+		).OnClick(a.action(func() { a.search(item.Query) }))
+		bindRow(row)
+		row.Children(func() {
+			ui.Textf("%d", rank).Style(s.Width(20), s.FontSize(13), s.FontWeight(rankWeight), s.FontFeatures("tnum"), s.TextColor(rankColor), s.TextAlign(s.Center))
+			musicText(item.Query).Style(s.FontSize(14), s.SingleLine(true), s.Grow(1), s.Shrink(1), s.MinWidth(0))
+			if item.Description == "新歌" {
+				ui.Text("新").Style(s.FontSize(10.5), s.FontWeight(600), s.TextColor(p.accent),
+					s.Padding(1, 5), s.Radius(999), s.Background(p.accent.Alpha(0.10)))
+			}
+		})
+	}
+	if twoCols {
+		ui.Box().Style(s.Columns(s.Repeat(2, s.Fr(1))), s.GapX(28), s.GapY(2)).Children(func() {
+			for i, item := range hot {
+				renderHotRow(i+1, item)
+			}
+		})
+		return
+	}
+	for i, item := range hot {
+		renderHotRow(i+1, item)
+	}
 }
 
 func (a *app) searchSection(title string, kind qqmusic.SearchType, more bool) {

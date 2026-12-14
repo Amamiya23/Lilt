@@ -510,6 +510,67 @@ func TestSearchHistoryLimit(t *testing.T) {
 	}
 }
 
+// Scrolling either search list leaves the other list and the clear action in place, even across tab switches.
+func TestSearchIndependentLists(t *testing.T) {
+	fakeSearch(t)
+	a := newTestApp()
+	a.settings = defaultSettings()
+	for i := range 20 {
+		a.settings.SearchHistory = append(a.settings.SearchHistory, fmt.Sprintf("recent-%d", i))
+		a.hotSearches.items = append(a.hotSearches.items, qqmusic.HotSearchItem{Query: fmt.Sprintf("hot-%d", i)})
+	}
+	a.hotSearches.loaded, a.hotSearches.at = true, time.Now()
+	tt := ui.NewTester(a.view, 1200, 600)
+	defer tt.Close()
+	tt.Frame()
+	click := func(label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		tt.Advance(time.Second)
+	}
+	find := func(label string) ui.Rect {
+		t.Helper()
+		r, ok := tt.Find(label)
+		if !ok {
+			t.Fatalf("missing %s", label)
+		}
+		return r
+	}
+	wheel := func(label string) {
+		r := find(label)
+		pt := ui.Point{X: r.X + 24, Y: r.Y + 12}
+		tt.MoveTo(pt)
+		tt.Wheel(pt, 0, 210, false, 0)
+		tt.Advance(time.Second)
+	}
+	click("搜索")
+	clearY, hotY := find("清空搜索历史").Y, find("hot-5").Y
+	wheel("recent-0")
+	recentY := find("recent-5").Y
+	if recentY >= hotY || find("hot-5").Y != hotY || find("清空搜索历史").Y != clearY {
+		t.Fatal("history scroll moved the header or the hot list, or failed to scroll")
+	}
+	wheel("hot-0")
+	if find("recent-5").Y != recentY || find("hot-5").Y >= hotY {
+		t.Fatal("hot list did not scroll independently")
+	}
+	tt.Resize(850, 600)
+	tt.Advance(time.Second)
+	click("热门搜索")
+	if _, ok := tt.Find("recent-5"); ok {
+		t.Fatal("history still mounted on the hot tab")
+	}
+	find("hot-5")
+	click("最近搜索")
+	if find("recent-5").Y != recentY {
+		t.Fatal("history lost its position after switching tabs")
+	}
+	click("清空搜索历史")
+	find("hot-5")
+}
+
 // A long search history scrolls to older entries, which can still be chosen.
 func TestSearchHistoryScroll(t *testing.T) {
 	asked := fakeSearch(t)
