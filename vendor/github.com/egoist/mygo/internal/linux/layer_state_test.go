@@ -16,6 +16,7 @@ type fullScreenEvents struct {
 func (h *fullScreenEvents) EnteredFullScreen() { h.entered++ }
 func (h *fullScreenEvents) LeftFullScreen()    { h.left++ }
 
+// Only layer panels report a simulated full screen that hid their normal bounds.
 func TestLayerPanelFullScreenState(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
@@ -23,6 +24,8 @@ func TestLayerPanelFullScreenState(t *testing.T) {
 		wantEvents   int
 	}{
 		{"layer panel", true, true, 0},
+		{"fallback panel", true, false, 1},
+		{"layer overlay", false, true, 1},
 		{"ordinary window", false, false, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

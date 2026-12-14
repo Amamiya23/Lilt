@@ -1,9 +1,9 @@
 diff --git a/internal/linux/layer_state_test.go b/internal/linux/layer_state_test.go
 new file mode 100644
-index 0000000..8e4956d
+index 0000000..b86826f
 --- /dev/null
 +++ b/internal/linux/layer_state_test.go
-@@ -0,0 +1,41 @@
+@@ -0,0 +1,44 @@
 +//go:build linux && !android && (amd64 || arm64)
 +
 +package linux
@@ -22,6 +22,7 @@ index 0000000..8e4956d
 +func (h *fullScreenEvents) EnteredFullScreen() { h.entered++ }
 +func (h *fullScreenEvents) LeftFullScreen()    { h.left++ }
 +
++// Only layer panels report a simulated full screen that hid their normal bounds.
 +func TestLayerPanelFullScreenState(t *testing.T) {
 +	for _, tc := range []struct {
 +		name         string
@@ -29,6 +30,8 @@ index 0000000..8e4956d
 +		wantEvents   int
 +	}{
 +		{"layer panel", true, true, 0},
++		{"fallback panel", true, false, 1},
++		{"layer overlay", false, true, 1},
 +		{"ordinary window", false, false, 1},
 +	} {
 +		t.Run(tc.name, func(t *testing.T) {
@@ -46,20 +49,20 @@ index 0000000..8e4956d
 +	}
 +}
 diff --git a/internal/linux/window.go b/internal/linux/window.go
-index 4338c9f..8c24da0 100644
+index 81f57b8..db31bb8 100644
 --- a/internal/linux/window.go
 +++ b/internal/linux/window.go
-@@ -304,7 +304,8 @@ func (b *Backend) NewWindow(o *platform.WindowOptions, h platform.WindowHandler)
+@@ -316,7 +316,8 @@ func (b *Backend) NewWindow(o *platform.WindowOptions, h platform.WindowHandler)
  	if o.Panel {
  		w.initPanel()
  	}
 -	if o.FullScreen {
 +	// Older saved panel states may carry gtk4-layer-shell's full screen bit.
-+	if o.FullScreen && !o.Panel {
++	if o.FullScreen && !(w.layer && o.Panel) {
  		gtkWindowFullscreen(w.win)
  	} else if o.Maximized {
  		gtkWindowMaximize(w.win)
-@@ -1305,8 +1306,14 @@ func (w *window) SetActiveAppearance(bool)        {}
+@@ -1321,8 +1322,14 @@ func (w *window) SetActiveAppearance(bool)        {}
  func (w *window) IgnoresMouseEvents() bool { return w.ignoreMouse }
  
  func (w *window) SetIgnoreMouseEvents(v bool) {
@@ -74,7 +77,7 @@ index 4338c9f..8c24da0 100644
  }
  
  // shapesInput tells that the window has an input shape of MyGo's.
-@@ -2051,6 +2058,11 @@ func (w *window) xConfigured(synthetic bool) {
+@@ -2111,6 +2118,11 @@ func (w *window) xMoved() {
  
  // stateChanged takes the window's new GdkToplevelState.
  func (w *window) stateChanged(state uint32) {

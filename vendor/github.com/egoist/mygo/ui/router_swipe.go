@@ -48,12 +48,11 @@ func (f *fingers) backRouter() *Router {
 	return nil
 }
 
-// backView returns the view whose page a gesture going back moves in r,
-// and the entry it goes back to: the shallowest view whose page the entry
-// before shows another of. nil where the pages do not slide, or the entry
-// before is the same page with another query.
-func backView(r *Router) (*routeView, *routeEntry) {
-	if r == nil || r.at == 0 || r.Transition != PageAuto || r.stackMoves {
+// backRouteView returns the shallowest view whose page going back in r
+// replaces, and the entry it goes back to. nil when r cannot go back or
+// the entry before shows the same page (as with another query).
+func backRouteView(r *Router) (*routeView, *routeEntry) {
+	if r == nil || r.at == 0 {
 		return nil, nil
 	}
 	cur, prev := r.entries[r.at], r.entries[r.at-1]
@@ -67,13 +66,25 @@ func backView(r *Router) (*routeView, *routeEntry) {
 	for _, v := range r.views {
 		if v.level == level && v.shown == cur.pages[level] && v.pages[v.shown] != nil &&
 			(v.parent == nil || v.parent.page.id == cur.pages[level-1]) {
-			if v.c.e.reduceMotion {
-				return nil, nil
-			}
 			return v, prev
 		}
 	}
 	return nil, nil
+}
+
+// backView returns the view whose page a gesture going back moves in r,
+// and the entry it goes back to: the shallowest view whose page the entry
+// before shows another of. nil where the pages do not slide, or the entry
+// before is the same page with another query.
+func backView(r *Router) (*routeView, *routeEntry) {
+	if r == nil || (r.Transition != PageAuto && r.Transition != PageSlide && r.Transition != PageSlideFade) || r.stackMoves {
+		return nil, nil
+	}
+	v, prev := backRouteView(r)
+	if v == nil || v.c.e.reduceMotion {
+		return nil, nil
+	}
+	return v, prev
 }
 
 // startSwipe starts a gesture going back in the Router the Back key goes
@@ -141,8 +152,10 @@ func (v *routeView) peekStart(prev *routeEntry) {
 	e.unlink(shown.frame.id)
 	e.insert(v.stage.id, shown.frame.id, 0)
 	// The page beneath takes neither the pointer nor the focus until it
-	// shows.
+	// shows. Cache both in temporary layers while the gesture moves them.
 	e.inertRoots = append(e.inertRoots, under.frame.id)
+	e.setSlideLayer(under.frame.id, true, false)
+	e.setSlideLayer(shown.frame.id, true, false)
 	p := &pagePeek{v: v, under: under, shown: shown}
 	v.peek, v.peekX, v.unpeek = p, 0, p.end
 	v.peekAt(0)
@@ -199,7 +212,7 @@ func (v *routeView) peekGiveUp() {
 	if p.settle != nil {
 		p.settle()
 	}
-	p.settle = e.schedule(d+anim.Delay, func() {
+	p.settle = e.settleAfter(d+anim.Delay, func() {
 		p.settle = nil
 		if v.peek == p {
 			p.end(true)
@@ -230,6 +243,7 @@ func (p *pagePeek) end(reset bool) {
 			continue
 		}
 		v.still(pg)
+		e.setSlideLayer(pg.frame.id, false, false)
 		pg.frame.baseStyle(pageStyle())
 		if pg.id != v.shown {
 			pg.frame.Hidden(true)

@@ -17,7 +17,9 @@ import (
 // follow their owner: the core places flyouts again as their parent moves.
 // A window modal to a flyout disables it, as it disables any owner, and
 // keeps it open: the flyout is inactive until the window closes, which
-// gives it the activation back.
+// gives it the activation back. One with a material (Vibrancy) is framed
+// active, whether it is or not, as menus' windows are: DWM draws the
+// system backdrop of a window framed inactive as its solid fallback.
 
 const (
 	wmMouseActivate  = 0x0021
@@ -46,11 +48,6 @@ func (w *window) roundFlyout() {
 // flyoutStyles returns the styles of a flyout's window.
 func (w *window) flyoutStyles() (style, ex uint32) {
 	style = wsPopup | wsClipChildren
-	if w.acrylicFlyoutFrame() {
-		// DWM may paint only the solid fallback on a bare popup. Give it a
-		// caption frame for Acrylic; WM_NCCALCSIZE still makes it all client area.
-		style |= wsCaption
-	}
 	ex = wsExToolWindow
 	if w.opts.Flyout.Tray != nil {
 		ex |= wsExTopmost // over other apps' windows, without an owner
@@ -62,19 +59,6 @@ func (w *window) flyoutStyles() (style, ex uint32) {
 		ex |= wsExNoRedirect
 	}
 	return style, ex
-}
-
-func (w *window) acrylicFlyoutFrame() bool {
-	f := w.opts.Flyout
-	return f != nil && f.Focusable && w.noRedirect && systemBackdrops() && w.opts.Vibrancy == "acrylic"
-}
-
-// DWM can leave the frame inactive when a flyout is opened by a taskbar
-// child. Update its appearance without changing keyboard focus.
-func (w *window) activateAcrylicFlyoutFrame() {
-	if w.vibrancy == "acrylic" && w.acrylicFlyoutFrame() && w.IsVisible() {
-		procSendMessageW.Call(w.hwnd, wmNCActivate, 1, 0)
-	}
 }
 
 // PlaceFlyout places a flyout next to its anchor, in the parent's client
@@ -163,6 +147,22 @@ func (w *window) flyoutMessage(m uint32, wp, lp uintptr) (uintptr, bool) {
 	case wmNCCalcSize:
 		if wp != 0 {
 			return 0, true // all of the window is client area
+		}
+	case wmNCActivate:
+		if w.vibrancy != "" {
+			// Framed active, whatever the window is told, without painting
+			// the frame, as menus' windows are (activateMenuFrame): DWM
+			// draws the material of a popup framed inactive as a solid
+			// fill, even once it is activated, and one that is not
+			// focusable never is.
+			r, _, _ := procDefWindowProcW.Call(w.hwnd, uintptr(m), 1, ^uintptr(0))
+			return r, true
+		}
+	case wmWindowPosChanged:
+		// Shown: framed active, as it is told nothing when it is not
+		// activated.
+		if w.vibrancy != "" && (*windowPos)(native(lp)).Flags&swpShowWindow != 0 {
+			activateMenuFrame(w.hwnd, true)
 		}
 	}
 	return 0, false

@@ -877,7 +877,12 @@ func (w *window) message(m uint32, wp, lp uintptr) (uintptr, bool) {
 	case wmWindowPosChanged:
 		// Shown or hidden, by ShowWindow or SetWindowPos: WM_SHOWWINDOW
 		// comes before the window changes, and not from SetWindowPos.
-		if (*windowPos)(native(lp)).Flags&(swpShowWindow|swpHideWindow) != 0 && w.surface != nil {
+		if f := (*windowPos)(native(lp)).Flags; f&(swpShowWindow|swpHideWindow) != 0 && w.surface != nil {
+			if f&swpShowWindow != 0 {
+				// Visible now, before DWM composes it: the frame drawn
+				// while it was hidden shows as it does.
+				w.surface.paintHidden()
+			}
 			w.surface.tellOcclusion()
 		}
 	case wmWindowPosChanging:
@@ -1419,13 +1424,38 @@ func (w *window) focusable() bool {
 	return w.opts.Focusable
 }
 
+// readyToShow readies a window of native UI, hidden and cloaked, to show
+// its first frame uncloaked, which DWM animates (surface.showDrawn), and
+// returns what to do once it is shown, if anything. ok is false when the
+// first frame, drawn now (surface.drawFirst), closed the window.
+func (w *window) readyToShow() (shown func(), ok bool) {
+	s := w.surface
+	if s == nil || !s.cloaked || w.IsVisible() {
+		return nil, true
+	}
+	s.drawFirst()
+	if w.closed {
+		return nil, false
+	}
+	if !s.drawn {
+		// The content holds its first frame back: the window shows
+		// cloaked, and WM_PAINT's frame reveals it.
+		return nil, true
+	}
+	return s.showDrawn(), true
+}
+
 func (w *window) Show() {
 	if !w.focusable() {
 		w.ShowInactive()
 		return
 	}
-	if w.surface != nil && w.surface.cloaked && w.surface.drawn && !w.IsVisible() {
-		defer w.surface.showDrawn()()
+	shown, ok := w.readyToShow()
+	if !ok {
+		return
+	}
+	if shown != nil {
+		defer shown()
 	}
 	if w.showMaximized {
 		w.showMaximized = false
@@ -1434,12 +1464,15 @@ func (w *window) Show() {
 		procShowWindow.Call(w.hwnd, swShow)
 	}
 	procSetForegroundWindow.Call(w.hwnd)
-	w.activateAcrylicFlyoutFrame()
 }
 
 func (w *window) ShowInactive() {
-	if w.surface != nil && w.surface.cloaked && w.surface.drawn && !w.IsVisible() {
-		defer w.surface.showDrawn()()
+	shown, ok := w.readyToShow()
+	if !ok {
+		return
+	}
+	if shown != nil {
+		defer shown()
 	}
 	if w.showMaximized {
 		w.showMaximized = false
@@ -1835,7 +1868,9 @@ func (w *window) SetVibrancy(material string) {
 	backdrop := backdropFor(material)
 	w.extendGlass(true)
 	procDwmSetWindowAttribute.Call(w.hwnd, dwmwaSystemBackdropType, uintptr(unsafe.Pointer(&backdrop)), 4)
-	w.activateAcrylicFlyoutFrame()
+	if w.opts.Flyout != nil && material != "" {
+		activateMenuFrame(w.hwnd, true) // as flyoutMessage keeps it
+	}
 	if material == "" && w.captionless() && w.shadow {
 		w.SetHasShadow(true)
 	}

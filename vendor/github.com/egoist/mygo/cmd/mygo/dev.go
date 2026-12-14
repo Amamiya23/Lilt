@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"os/exec"
@@ -267,6 +268,7 @@ type devSession struct {
 	i18nWarnings string // the warnings of the catalogs last shown
 	iconKey      string
 	icns         []byte
+	car          *assetCatalog
 	mainFor      string // the Main that mainDir is the package directory of
 	mainDir      string
 	// What the phone has installed, which a change of the Go code keeps: the
@@ -690,16 +692,21 @@ func (s *devSession) buildAndLaunch(ctx context.Context, t *task, running [32]by
 		return nil, sum, err
 	}
 	var icns []byte
+	var car *assetCatalog
 	if runtime.GOOS == "darwin" {
-		if icns, err = s.icon(dc); err != nil {
+		if icns, car, err = s.icon(dc); err != nil {
 			return nil, sum, err
 		}
-		iconFile := ""
+		iconFile, iconName := "", ""
 		if icns != nil {
 			iconFile = bundleIcon
 		}
 		h.Write(icns)
-		h.Write(infoPlist(dc, name, iconFile, ""))
+		if car != nil {
+			iconName = bundleIconName
+			h.Write(car.data)
+		}
+		h.Write(infoPlist(dc, name, iconFile, iconName))
 		if err := hashEntitlements(h, dc); err != nil {
 			return nil, sum, err
 		}
@@ -727,7 +734,7 @@ func (s *devSession) buildAndLaunch(ctx context.Context, t *task, running [32]by
 	exe := filepath.Join(dir, name)
 	if runtime.GOOS == "darwin" {
 		t.set("signing")
-		app, err := writeBundle(dc, stage, bin, icns, nil, res)
+		app, err := writeBundle(dc, stage, bin, icns, car, res)
 		if err != nil {
 			return nil, sum, err
 		}
@@ -848,28 +855,47 @@ func (s *devSession) windowsResources(c, dc *Config) (cleanup func(), err error)
 	return windowsResources(dc, s.mainDir, runtime.GOARCH)
 }
 
-// icon returns the app icon as .icns, rendering it only when it changed.
-func (s *devSession) icon(c *Config) ([]byte, error) {
-	icon := c.Icon
-	if strings.EqualFold(filepath.Ext(c.MacOS.Icon), ".icns") {
-		icon = c.MacOS.Icon
+// icon returns the app's icon as mygo build makes it: macos.icon's asset
+// catalog, when it is an Assets.car or an Icon Composer .icon, and the
+// .icns, macos.icon's own or the icon rendered. It makes them again only
+// when one of their files changed: compiling a .icon takes actool seconds.
+func (s *devSession) icon(c *Config) ([]byte, *assetCatalog, error) {
+	if c.Icon == "" && c.MacOS.Icon == "" {
+		return nil, nil, nil
 	}
-	if icon == "" {
-		return nil, nil
-	}
-	info, err := os.Stat(c.path(icon))
-	if err != nil {
-		return nil, err
-	}
-	key := fmt.Sprint(c.path(icon), info.Size(), info.ModTime().UnixNano())
-	if key != s.iconKey {
-		icns, err := bundleICNS(c, nil)
-		if err != nil {
-			return nil, err
+	var key strings.Builder
+	for _, icon := range []string{c.Icon, c.MacOS.Icon} {
+		if icon == "" {
+			continue
 		}
-		s.iconKey, s.icns = key, icns
+		err := filepath.WalkDir(c.path(icon), func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			info, err := d.Info()
+			if err != nil {
+				return err
+			}
+			fmt.Fprintln(&key, path, info.Size(), info.ModTime().UnixNano())
+			return nil
+		})
+		// A missing icon is an error only where it is used, as in mygo build.
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, nil, err
+		}
 	}
-	return s.icns, nil
+	if key.String() != s.iconKey {
+		car, err := appCatalog(c)
+		if err != nil {
+			return nil, nil, err
+		}
+		icns, err := bundleICNS(c, car)
+		if err != nil {
+			return nil, nil, err
+		}
+		s.iconKey, s.icns, s.car = key.String(), icns, car
+	}
+	return s.icns, s.car, nil
 }
 
 // installDesktopEntry gives the dev build on Linux a desktop entry in the

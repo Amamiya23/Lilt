@@ -69,9 +69,9 @@ class SurfaceWindow(context: Context, id: Long) : HostWindow(context, id) {
     override val view: View get() = box
     private var native = 0L
     private var framePending = false
-    private val frame = Choreographer.FrameCallback {
+    private val frame = Choreographer.FrameCallback { frameTimeNanos ->
         framePending = false
-        Go.send(Event.frame(wid))
+        Go.send(Event.frame(wid, frameTimeNanos / 1e9))
     }
 
     /** Whether Go presented a frame on the surface since it was made or resized (FirstFrame). */

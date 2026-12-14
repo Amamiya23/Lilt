@@ -933,7 +933,9 @@ type TrayOptions struct {
 
 // Tray is an icon in the menu bar (macOS) or notification area.
 type Tray struct {
-	native       platform.Tray
+	native platform.Tray
+	// menu is the menu set last, which only the main thread reads and
+	// writes: calls of SetMenu reach it in the order they set menus.
 	menu         *Menu
 	onClick      listeners[func()]
 	onRight      listeners[func()]
@@ -1030,15 +1032,18 @@ func (t *Tray) SetToolTip(tip string) { t.do(func(n platform.Tray) { n.SetToolTi
 // SetMenu sets the menu shown when the icon is clicked; nil removes it so
 // clicks reach OnClick.
 func (t *Tray) SetMenu(m *Menu) {
-	t.menu = m
 	snap := m.snapshot()
-	t.do(func(n platform.Tray) { n.SetMenu(snap) })
+	onMain(func() {
+		t.menu = m
+		if t.native != nil {
+			t.native.SetMenu(snap)
+		}
+	})
 }
 
 // PopUpMenu shows the tray menu programmatically.
 func (t *Tray) PopUpMenu() {
-	snap := t.menu.snapshot()
-	t.do(func(n platform.Tray) { n.PopUpMenu(snap) })
+	t.do(func(n platform.Tray) { n.PopUpMenu(t.menu.snapshot()) })
 }
 
 // Bounds returns the position of the icon on screen. macOS shows a menu bar
