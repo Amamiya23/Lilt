@@ -58,7 +58,7 @@ func TestSearchTabScroll(t *testing.T) {
 	for i := range 55 {
 		d.res.Songs = append(d.res.Songs, qqmusic.Track{ID: int64(100 + i), Name: fmt.Sprint(i)})
 	}
-	a.open(r)
+	a.switchRoot(r)
 	tt := ui.NewTester(a.view, 1200, 800)
 	defer tt.Close()
 	tt.Frame()
@@ -74,8 +74,56 @@ func TestSearchTabScroll(t *testing.T) {
 		}
 		tt.Frame()
 	}
-	if got := a.pageState().tracks.scrollState().Y(); got != y || len(a.history) != 1 {
+	if got := a.pageState().tracks.scrollState().Y(); got != y || len(a.history) != 0 {
 		t.Fatalf("scroll %v -> %v, history %v", y, got, a.history)
+	}
+}
+
+// Back restores a scrolled result grid, while sidebar and Find visits reuse results at the top.
+func TestSearchRootNavigation(t *testing.T) {
+	a := catalogApp()
+	r := route{page: pageSearch, query: "MyGO", kind: qqmusic.SearchPlaylists}
+	d := a.searches[r]
+	var names []string
+	for i := range 50 {
+		pl := qqmusic.Playlist{ID: int64(600 + i), Name: fmt.Sprintf("搜索结果%02d", i)}
+		names = append(names, pl.Name)
+		a.playlists[pl.ID] = &pl
+		d.res.Playlists = append(d.res.Playlists, pl)
+	}
+	a.switchRoot(r)
+	tt := ui.NewTester(a.view, 1200, 800)
+	defer tt.Close()
+	tt.Frame()
+	tt.Scroll(ui.Point{X: 800, Y: 500}, 0, 720)
+	tt.Frame()
+	name, at := visibleNavigationItem(t, tt, names)
+	if !a.topEdge() {
+		t.Fatal("results did not scroll")
+	}
+	clickNavigation(t, tt, name)
+	if !tt.Checked("搜索") || a.route.page != pagePlaylist {
+		t.Fatalf("result opened %+v", a.route)
+	}
+	clickNavigation(t, tt, "返回")
+	assertNavigationPosition(t, tt, name, at)
+	clickNavigation(t, tt, "排行榜")
+	clickNavigation(t, tt, "搜索")
+	assertRoot := func() {
+		t.Helper()
+		if _, back := tt.Find("返回"); back || a.route != r || a.query != r.query || a.searches[r] != d || a.topEdge() {
+			t.Fatalf("Search did not reopen at the top: %+v, history %v", a.route, a.history)
+		}
+	}
+	assertRoot()
+	a.open(route{page: pageAlbum, id: 8})
+	tt.Frame()
+	tt.Key(ui.Cmd, ui.KeyF)
+	tt.Frame()
+	assertRoot()
+	tt.Type("新")
+	if a.query != "新" {
+		t.Fatalf("Find did not select the previous query: %q", a.query)
 	}
 }
 
@@ -117,7 +165,7 @@ func TestSearchEditing(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.route.query != "" || a.query != "" {
+	if a.route.query != "" || a.query != "" || len(a.history) != 0 {
 		t.Fatal("clear kept the query")
 	}
 	if err := tt.Click("清空搜索历史"); err != nil {
@@ -186,7 +234,7 @@ func TestSearchDirectEntity(t *testing.T) {
 			t.Fatal("song became a direct entity")
 		}
 		a.searches[route{page: pageSearch, query: tc.name, kind: qqmusic.SearchSongs}] = d
-		a.open(route{page: pageSearch, query: tc.name})
+		a.switchRoot(route{page: pageSearch, query: tc.name})
 		tt := ui.NewTester(a.view, 1200, 800)
 		tt.Frame()
 		if err := tt.Click(tc.label); err != nil {
@@ -267,9 +315,9 @@ func TestSearchKinds(t *testing.T) {
 		t.Errorf("history %q", a.settings.SearchHistory)
 	}
 
+	tt.Frame()
 	tt.Key(0, ui.KeyBack)
-	tt.Key(0, ui.KeyBack)
-	if a.route.page != pageHome {
+	if a.route.page != pageSearch || a.route.query != "迷星叫" || len(a.history) != 0 {
 		t.Errorf("back went to %+v", a.route)
 	}
 }
@@ -279,7 +327,7 @@ func TestSearchKinds(t *testing.T) {
 func TestSearchKindFromSongs(t *testing.T) {
 	asked := fakeSearch(t)
 	a := catalogApp()
-	a.open(route{page: pageSearch, query: "MyGO", kind: qqmusic.SearchSongs})
+	a.switchRoot(route{page: pageSearch, query: "MyGO", kind: qqmusic.SearchSongs})
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	if err := tt.Click("歌手"); err != nil {
@@ -305,7 +353,7 @@ func TestSearchLoadsMore(t *testing.T) {
 		res:  qqmusic.SearchResult{Users: []qqmusic.User{{UserID: 1, Nickname: "甲"}, {UserID: 2, Nickname: "乙"}}, Total: 5},
 		page: paged{loaded: true, more: true},
 	}
-	a.open(r)
+	a.switchRoot(r)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	tt.Frame()

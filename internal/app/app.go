@@ -84,8 +84,7 @@ type app struct {
 	systemAppearance    mygo.ThemeSource
 
 	route   route
-	history []route
-	forward []route // the pages gone back from, the last first to go to
+	history []route // sidebar root first, immediate parent last
 
 	profile        *qqmusic.Profile
 	mine, saved    []qqmusic.Playlist // the listener's playlists: made, and saved

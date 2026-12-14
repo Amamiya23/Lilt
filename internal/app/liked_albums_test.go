@@ -193,15 +193,17 @@ func TestLikedAlbumNavigation(t *testing.T) {
 	if a.route != (route{page: pageAlbum, id: 8}) {
 		t.Fatalf("album route: %+v", a.route)
 	}
+	tt.Frame()
+	if !tt.Checked("我喜欢") || len(a.history) != 1 {
+		t.Fatalf("album lost its liked playlist root: %v", a.history)
+	}
 	a.back()
 	tt.Frame()
-	if a.route != (route{page: pagePlaylist, id: 7, tab: 1}) {
-		t.Fatalf("back route: %+v", a.route)
+	if a.route != (route{page: pagePlaylist, id: 7, tab: 1}) || len(a.history) != 0 {
+		t.Fatalf("back route: %+v, history %v", a.route, a.history)
 	}
-	if err := tt.Click("单曲"); err != nil {
-		t.Fatal(err)
-	}
-	if a.route != (route{page: pagePlaylist, id: 7}) {
+	clickNavigation(t, tt, "我喜欢")
+	if a.route != (route{page: pagePlaylist, id: 7}) || len(a.history) != 0 {
 		t.Fatalf("single tab route: %+v", a.route)
 	}
 }
@@ -476,7 +478,7 @@ func TestPurchasedNavigation(t *testing.T) {
 	}
 	a.back()
 	tt.Frame()
-	if a.route != (route{page: pagePurchased, tab: purchasedAlbums}) || len(asked) != 0 {
+	if a.route != (route{page: pagePurchased, tab: purchasedAlbums}) || len(asked) != 0 || len(a.history) != 0 {
 		t.Fatalf("back route %+v; repeated requests %d", a.route, len(asked))
 	}
 }
@@ -487,7 +489,7 @@ func TestPurchasedPaginationAndRefresh(t *testing.T) {
 	a := purchasedApp()
 	d := a.purchased[purchasedSongs]
 	d.page.more = true
-	a.open(route{page: pagePurchased, tab: purchasedSongs})
+	a.switchRoot(route{page: pagePurchased, tab: purchasedSongs})
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	tt.Frame()
@@ -519,7 +521,7 @@ func TestPurchasedRequiresLogin(t *testing.T) {
 	asked := fakePurchases(t)
 	a := newTestApp()
 	a.settings = defaultSettings()
-	a.open(route{page: pagePurchased})
+	a.switchRoot(route{page: pagePurchased})
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	if a.purchased[purchasedSongs] != nil || len(asked) != 0 {
@@ -547,7 +549,7 @@ func TestPurchasedFrames(t *testing.T) {
 	for _, tab := range []int{purchasedSongs, purchasedAlbums} {
 		for _, dark := range []bool{false, true} {
 			a := purchasedApp()
-			a.open(route{page: pagePurchased, tab: tab})
+			a.switchRoot(route{page: pagePurchased, tab: tab})
 			tt := ui.NewTester(a.view, 1200, 800)
 			tt.SetDark(dark)
 			tt.Advance(time.Second)

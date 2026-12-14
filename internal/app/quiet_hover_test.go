@@ -20,7 +20,7 @@ func TestQuietHoverHomePlaylistCard(t *testing.T) {
 	for i := range 40 {
 		a.featured = append(a.featured, qqmusic.Playlist{ID: int64(i + 1), Name: fmt.Sprintf("Playlist %02d", i)})
 	}
-	a.open(route{page: pageHome})
+	a.switchRoot(route{page: pageHome})
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tt.Frame()
@@ -417,9 +417,9 @@ func TestQuietHoverSidebarGlide(t *testing.T) {
 			if !ok {
 				t.Fatal("home sidebar item missing")
 			}
-			daily, ok := tt.Find("每日推荐")
+			search, ok := tt.Find("搜索")
 			if !ok {
-				t.Fatal("daily sidebar item missing")
+				t.Fatal("search sidebar item missing")
 			}
 			radio, ok := tt.Find("电台")
 			if !ok {
@@ -427,27 +427,27 @@ func TestQuietHoverSidebarGlide(t *testing.T) {
 			}
 			rest := tt.Image()
 			homeEdgeX, homeEdgeY := int(home.X+4), int(home.Y+home.H/2)
-			dailyEdgeX, dailyEdgeY := int(daily.X+4), int(daily.Y+daily.H/2)
+			searchEdgeX, searchEdgeY := int(search.X+4), int(search.Y+search.H/2)
 			radioEdgeX, radioEdgeY := int(radio.X+4), int(radio.Y+radio.H/2)
-			bg := rest.RGBAAt(dailyEdgeX, dailyEdgeY)
+			bg := rest.RGBAAt(searchEdgeX, searchEdgeY)
 			if rest.RGBAAt(homeEdgeX, homeEdgeY) == bg {
 				t.Fatalf("selected sidebar item did not stand out from background (%s)", material)
 			}
 
-			tt.MoveTo(ui.Point{X: daily.X + 30, Y: daily.Y + daily.H/2})
+			tt.MoveTo(ui.Point{X: search.X + 30, Y: search.Y + search.H/2})
 			tt.Advance(300 * time.Millisecond)
-			onDaily := tt.Image()
-			if onDaily.RGBAAt(dailyEdgeX, dailyEdgeY) == bg {
+			onSearch := tt.Image()
+			if onSearch.RGBAAt(searchEdgeX, searchEdgeY) == bg {
 				t.Fatalf("glide capsule did not appear on hovered sidebar item (%s)", material)
 			}
-			if onDaily.RGBAAt(radioEdgeX, radioEdgeY) != bg {
+			if onSearch.RGBAAt(radioEdgeX, radioEdgeY) != bg {
 				t.Fatalf("glide capsule unexpectedly lit another sidebar item (%s)", material)
 			}
 
 			tt.MoveTo(ui.Point{X: radio.X + 30, Y: radio.Y + radio.H/2})
 			// A separate row fill used to flash ahead of the sliding capsule.
 			assertHoverHidden(t, tt, rest, radio)
-			assertHoverGlides(t, tt, rest, daily, radio)
+			assertHoverGlides(t, tt, rest, search, radio)
 
 			tt.MoveTo(ui.Point{X: 2, Y: 2})
 			tt.Advance(300 * time.Millisecond)
@@ -528,28 +528,28 @@ func TestQuietHoverGapCrossingKeepsCapsuleSteady(t *testing.T) {
 	tt.SetDark(true)
 	tt.Frame()
 
-	daily := find(t, tt, "每日推荐")
+	search := find(t, tt, "搜索")
 	radio := find(t, tt, "电台")
 	rest := tt.Image()
-	sx, sy := hoverSample(daily)
+	sx, sy := hoverSample(search)
 
-	tt.MoveTo(ui.Point{X: daily.X + 30, Y: daily.Y + daily.H/2})
+	tt.MoveTo(ui.Point{X: search.X + 30, Y: search.Y + search.H/2})
 	tt.Advance(300 * time.Millisecond)
 	steady := tt.Image().RGBAAt(sx, sy)
 	if steady == rest.RGBAAt(sx, sy) {
 		t.Fatal("capsule did not appear on initial sidebar item")
 	}
 
-	// Pause briefly inside the 4 DIP gap between daily and radio.
-	gapY := (daily.Y + daily.H + radio.Y) / 2
-	tt.MoveTo(ui.Point{X: daily.X + 30, Y: gapY})
+	// Pause briefly inside the 4 DIP gap between search and radio.
+	gapY := (search.Y + search.H + radio.Y) / 2
+	tt.MoveTo(ui.Point{X: search.X + 30, Y: gapY})
 	tt.Advance(16 * time.Millisecond)
 	if got := tt.Image().RGBAAt(sx, sy); got != steady {
 		t.Fatalf("capsule dimmed while crossing row gap: got %v, want %v", got, steady)
 	}
 
 	tt.MoveTo(ui.Point{X: radio.X + 30, Y: radio.Y + radio.H/2})
-	assertHoverGlides(t, tt, rest, daily, radio)
+	assertHoverGlides(t, tt, rest, search, radio)
 }
 
 // Sweeping across the currently playing track glides smoothly past it and fades cleanly when resting on it;

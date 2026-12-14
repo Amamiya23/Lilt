@@ -133,7 +133,7 @@ func TestDailyCardHoverSheenUIFrameBudget(t *testing.T) {
 		}
 	}
 
-	// Find the play button inside the home daily card (sidebar also has a "每日推荐" nav item).
+	// Find the play button inside the home daily card.
 	playRect, ok := tt.Find("播放")
 	if !ok {
 		t.Fatal("daily card play button not found")

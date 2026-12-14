@@ -61,21 +61,17 @@ func (a *app) songShelvesAnswered(d *songShelfData, shelves []qqmusic.SongShelf,
 	a.shelfPagers = nil
 }
 
-// Account changes discard personal snapshots, including those in Back and Forward.
+// Account changes discard personal snapshots, including those in history.
 func (a *app) clearSongShelves() {
 	a.songShelves = nil
 	a.shelfPagers = nil
 	if a.route.page == pageSongShelf {
 		a.route = route{page: pageHome}
+		a.history = nil
 	}
 	isShelf := func(r route) bool { return r.page == pageSongShelf }
 	a.history = slices.DeleteFunc(a.history, isShelf)
-	a.forward = slices.DeleteFunc(a.forward, isShelf)
-	for r := range a.pageStates {
-		if isShelf(r) {
-			delete(a.pageStates, r)
-		}
-	}
+	a.prunePageStates()
 }
 
 func songShelfColumns(w float32) int {

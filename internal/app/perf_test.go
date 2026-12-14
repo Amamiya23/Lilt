@@ -236,7 +236,7 @@ func TestSongShelfFrameBudget(t *testing.T) {
 func TestPurchasedFrameBudget(t *testing.T) {
 	for _, tab := range []int{purchasedSongs, purchasedAlbums} {
 		a := purchasedApp()
-		a.open(route{page: pagePurchased, tab: tab})
+		a.switchRoot(route{page: pagePurchased, tab: tab})
 		tt := ui.NewTester(a.view, 1200, 800)
 		tt.Advance(time.Second)
 		tt.Frame()

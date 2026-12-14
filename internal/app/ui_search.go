@@ -70,7 +70,7 @@ type searchData struct {
 func (a *app) openSearch() {
 	r := a.searched
 	r.page = pageSearch
-	a.open(r)
+	a.switchRoot(r)
 }
 
 func (a *app) search(q string) {
@@ -107,16 +107,12 @@ func (a *app) searchFor(r route) {
 		a.searchDraft.Set(r.query)
 	}
 	delete(a.pageStates, r)
-	if a.route.page == pageSearch && a.route.query == "" {
-		a.show(r)
-		return
-	}
 	if r == a.route {
 		a.nowPlaying = false
 		a.loadSearch(r, true)
 		return
 	}
-	a.open(r)
+	a.switchRoot(r)
 }
 
 // loadSearch loads the first page of a search, unless it has, or again.

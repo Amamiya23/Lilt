@@ -24,7 +24,7 @@ func (a *app) openSettings() {
 		if a.route.page == pageSettings {
 			a.measureCache()
 		}
-		a.open(route{page: pageSettings})
+		a.switchRoot(route{page: pageSettings})
 		a.redraw()
 		return
 	}

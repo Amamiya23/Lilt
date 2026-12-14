@@ -132,9 +132,7 @@ func (a *app) shortcuts() {
 		}
 	}
 	ui.Shortcut(0, ui.KeyBack, guard(a.back))
-	ui.Shortcut(0, ui.KeyForward, guard(a.goForward))
 	ui.Shortcut(ui.Cmd, ui.KeyBracketLeft, guard(a.back))
-	ui.Shortcut(ui.Cmd, ui.KeyBracketRight, guard(a.goForward))
 	ui.Shortcut(ui.Cmd, ui.KeyF, guard(func() {
 		a.setNowPlaying(false)
 		a.openSearch()
@@ -174,7 +172,8 @@ func (a *app) shortcuts() {
 func pushNavStack(stack []route, r route) []route {
 	stack = append(stack, r)
 	if len(stack) > maxNavHistory {
-		copy(stack, stack[len(stack)-maxNavHistory:])
+		// Keep the sidebar root even when dropping the oldest detail.
+		copy(stack[1:], stack[2:])
 		clear(stack[maxNavHistory:])
 		stack = stack[:maxNavHistory]
 	}
@@ -182,21 +181,18 @@ func pushNavStack(stack []route, r route) []route {
 }
 
 // prunePageStates drops scroll states and shelf snapshots for routes no longer
-// reachable from the active page or Back/Forward history.
+// reachable from the active page or its parents.
 func (a *app) prunePageStates() {
-	if len(a.pageStates) <= 1 {
+	if len(a.pageStates) == 0 {
 		return
 	}
-	keep := make(map[route]struct{}, 1+len(a.history)+len(a.forward))
+	keep := make(map[route]struct{}, 1+len(a.history))
 	keep[a.route] = struct{}{}
 	for _, r := range a.history {
 		keep[r] = struct{}{}
 	}
-	for _, r := range a.forward {
-		keep[r] = struct{}{}
-	}
 	for r := range a.pageStates {
-		if r.page == pageSearch && r.query == a.searched.query {
+		if r.page == pageSearch && a.root().page == pageSearch && r.query == a.searched.query {
 			continue
 		}
 		if _, ok := keep[r]; !ok {
@@ -205,8 +201,30 @@ func (a *app) prunePageStates() {
 	}
 }
 
-// go opens a page, remembering the one before for the back button, and
-// closes Now Playing over it, though it is the page open.
+func (a *app) root() route {
+	if len(a.history) > 0 {
+		return a.history[0]
+	}
+	return a.route
+}
+
+// switchRoot starts a fresh sidebar visit. Search results live separately
+// from the scroll positions of the pages that displayed them.
+func (a *app) switchRoot(r route) {
+	a.nowPlaying, a.queueOpen = false, false
+	if len(a.history) == 0 && a.route == r {
+		a.refreshView()
+		return
+	}
+	a.history = nil
+	clear(a.pageStates)
+	a.likedScroll = likedScrollState{}
+	a.purchasedScroll = [2]listScrollState{}
+	clear(a.square.scrolls)
+	a.show(r)
+}
+
+// open drills into content, even for playlists also listed in the sidebar.
 func (a *app) open(r route) {
 	a.nowPlaying = false
 	a.queueOpen = false
@@ -214,7 +232,7 @@ func (a *app) open(r route) {
 		a.refreshView()
 		return
 	}
-	a.history, a.forward = pushNavStack(a.history, a.route), nil
+	a.history = pushNavStack(a.history, a.route)
 	a.show(r)
 }
 
@@ -273,24 +291,13 @@ func (a *app) back() {
 	if len(a.history) == 0 {
 		return
 	}
-	a.forward = pushNavStack(a.forward, a.route)
+	a.popPage()
+}
+
+func (a *app) popPage() {
 	r := a.history[len(a.history)-1]
 	a.history[len(a.history)-1] = route{}
 	a.history = a.history[:len(a.history)-1]
-	a.show(r)
-}
-
-// goForward goes to the page back left, as the forward button of a mouse
-// does.
-func (a *app) goForward() {
-	if len(a.forward) == 0 {
-		return
-	}
-	a.history = pushNavStack(a.history, a.route)
-	r := a.forward[len(a.forward)-1]
-	a.forward[len(a.forward)-1] = route{}
-	a.forward = a.forward[:len(a.forward)-1]
-	a.nowPlaying = false
 	a.show(r)
 }
 
@@ -326,13 +333,10 @@ func playlistListDigest(lists []qqmusic.Playlist) uint64 {
 
 func (a *app) sidebarNavKey() sidebarNavKey {
 	a.viewRevision()
-	var id int64
-	if a.route.page == pagePlaylist {
-		id = a.route.id
-	}
+	root := a.root()
 	return sidebarNavKey{
-		page:        a.route.page,
-		id:          id,
+		page:        root.page,
+		id:          root.id,
 		mineDigest:  playlistListDigest(a.mine),
 		savedDigest: playlistListDigest(a.saved),
 	}
@@ -364,7 +368,6 @@ func (a *app) sidebar() {
 				allowHover := true
 				a.navItem(iconHome, "首页", route{page: pageHome}, allowHover, navGlide)
 				a.navItem(iconSearch, "搜索", route{page: pageSearch}, allowHover, navGlide)
-				a.navItem(iconDaily, "每日推荐", route{page: pageDaily}, allowHover, navGlide)
 				a.navItem(iconRadio, "电台", route{page: pageFM}, allowHover, navGlide)
 				a.navItem(iconCharts, "排行榜", route{page: pageCharts}, allowHover, navGlide)
 				a.navItem(iconPurchased, "已购音乐", route{page: pagePurchased, tab: purchasedAlbums}, allowHover, navGlide)
@@ -376,7 +379,7 @@ func (a *app) sidebar() {
 		ui.Box().Key("sidebar-settings-row").Style(s.Width(s.Fill), s.Height(34)).Children(func() {
 			ui.DynamicOn(func() bool {
 				a.viewRevision()
-				return a.route.page == pageSettings
+				return a.root().page == pageSettings
 			}, func(_ bool) {
 				a.navItem(iconSettings, "设置", route{page: pageSettings}, true, glide).Style(s.Width(s.Fill))
 			})
@@ -398,7 +401,7 @@ func (a *app) sidebar() {
 
 func (a *app) navItem(icon *ui.SVG, label string, r route, allowHover bool, glide *hoverGlideTarget) ui.Element {
 	p := a.pal
-	routeSelected := a.route.page == r.page
+	routeSelected := a.root().page == r.page
 	selected := func() bool { return routeSelected && !a.npOpenFlag() }
 	b := ui.ButtonBase().Key(label).Style(s.Height(34), s.Padding(0, 9, 0, 9), s.Gap(10), s.Radius(8), s.Align(s.Center), s.Justify(s.Start)).FocusRing(false).Label(label)
 	glide.bind(b, selected, func() bool { return allowHover })
@@ -414,7 +417,7 @@ func (a *app) navItem(icon *ui.SVG, label string, r route, allowHover bool, glid
 		} else if r.page == pageSettings {
 			a.openSettings()
 		} else {
-			a.open(r)
+			a.switchRoot(r)
 		}
 	}))
 	return b
@@ -627,35 +630,18 @@ func (a *app) pageTop() {
 		if !active {
 			return
 		}
-		ui.Row().Style(s.Position(s.Absolute), s.Top(0), s.Left(func() s.Length {
-			a.viewRevision()
-			switch {
-			case len(a.forward) > 0:
-				return s.Px(98)
-			case len(a.history) > 0:
-				return s.Px(64)
-			default:
-				return s.Px(pagePad)
-			}
-		}), s.Right(140), s.Height(func() s.Length { return s.Px(topBarFor(c)) }), s.Align(s.Center)).PassThrough(true).Children(func() {
+		ui.Row().Style(s.Position(s.Absolute), s.Top(0), s.Left(pagePad), s.Right(140), s.Height(func() s.Length { return s.Px(topBarFor(c)) }), s.Align(s.Center)).PassThrough(true).Children(func() {
 			// Sibling focus target outside search-field so submitting/Escaping clears its FocusWithin ring.
 			ui.Box().Focusable().FocusRing(false).Ref(&a.searchFocus).Style(s.Width(0), s.Height(0))
 			a.searchField()
 		})
 	})
-	ui.DynamicOn(func() [2]bool {
+	ui.Show(func() bool {
 		a.viewRevision()
-		return [2]bool{len(a.history) > 0, len(a.forward) > 0}
-	}, func(nav [2]bool) {
-		if !nav[0] && !nav[1] {
-			return
-		}
+		return len(a.history) > 0
+	}, func() {
 		ui.Row().Style(s.Position(s.Absolute), s.Top(0), s.Left(20), s.Height(func() s.Length { return s.Px(topBarFor(c)) }), s.Align(s.Center)).Children(func() {
-			iconButton(iconBack, 18, a.pal.muted, "返回").Disabled(!nav[0]).
-				Style(s.Disabled(s.Opacity(0.35))).OnClick(a.action(a.back))
-			if nav[1] {
-				iconButton(iconForward, 18, a.pal.muted, "前进").OnClick(a.action(a.goForward))
-			}
+			iconButton(iconBack, 18, a.pal.muted, "返回").OnClick(a.action(a.back))
 		})
 	})
 }

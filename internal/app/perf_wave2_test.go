@@ -228,7 +228,7 @@ func TestVisitedPageCachesAndHistoryAreBounded(t *testing.T) {
 		a.open(r)
 		_ = a.pageState()
 	}
-	if len(a.history) != maxNavHistory {
+	if len(a.history) != maxNavHistory || a.root().page != pageHome {
 		t.Fatalf("history len = %d, want %d", len(a.history), maxNavHistory)
 	}
 	if len(a.pageStates) > maxNavHistory+1 {

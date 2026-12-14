@@ -47,7 +47,7 @@ func (a *app) dailyArt(now time.Time, size float32) {
 func (a *app) dailyCard(now time.Time, allowHover func() bool) {
 	c := ui.Current()
 	songs := a.daily
-	if len(songs) == 0 {
+	if a.profile == nil || len(songs) == 0 {
 		return
 	}
 	// The catalog mounts a new layout when the window size changes.
@@ -152,11 +152,6 @@ func (a *app) dailyCard(now time.Time, allowHover func() bool) {
 				ui.Spans(dailyArtistSpans(songs)).Style(style.FontSize(13), style.TextColor(white.Alpha(0.82)), style.MaxLines(1))
 				ui.Row().Style(style.Gap(10), style.Margin(12, 0, 0, 0)).Children(func() {
 					a.dailyPlayButton(songs, ours, playing)
-					if a.profile == nil {
-						pillButton(iconUser, "登录", white.Alpha(0.16), white).OnClick(a.action(func() {
-							a.openLogin()
-						}))
-					}
 				})
 			})
 			if showPicks {

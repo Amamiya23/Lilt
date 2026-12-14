@@ -79,7 +79,7 @@ func TestSidebarSettingsPage(t *testing.T) {
 				if a.route.page != pageSettings || a.settingsWin != nil || a.accountMenuOpen().Peek() || a.login.open {
 					t.Fatalf("settings did not open in the main window: route %+v", a.route)
 				}
-				if len(a.history) != 1 {
+				if len(a.history) != 0 {
 					t.Fatalf("settings history = %v", a.history)
 				}
 			}
@@ -87,50 +87,42 @@ func TestSidebarSettingsPage(t *testing.T) {
 			a.nowPlaying = true
 			a.openSettings()
 			tt.Frame()
-			if a.nowPlaying || len(a.history) != 1 {
+			if a.nowPlaying || len(a.history) != 0 {
 				t.Fatal("reopening settings did not dismiss Now Playing without duplicating history")
 			}
 		})
 	}
 }
 
-// Back and Forward restore the actual scroll positions of both settings and the music page.
-func TestSettingsNavigationRestoresScroll(t *testing.T) {
+// Switching between Settings and Charts starts each root at the top and leaves Back inactive.
+func TestSettingsNavigationResetsScroll(t *testing.T) {
 	if runtime.GOOS == "darwin" {
 		t.Skip("macOS opens a native settings window")
 	}
 	a := newTestApp()
 	a.settings = defaultSettings()
-	var cards []string
 	for i := range 40 {
 		name := fmt.Sprintf("浏览歌单%02d", i+1)
-		cards = append(cards, name)
 		a.charts = append(a.charts, qqmusic.Playlist{ID: int64(i + 1), Name: name})
 	}
-	a.open(route{page: pageCharts})
+	a.switchRoot(route{page: pageCharts})
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
-	tt.Scroll(ui.Point{X: 1000, Y: 550}, 0, 600)
-	tt.Frame()
-	card, cardAt := visibleNavigationItem(t, tt, cards)
-	a.openSettings()
-	tt.Frame()
-	tt.Scroll(ui.Point{X: 1000, Y: 550}, 0, 500)
-	tt.Frame()
-	control, controlAt := visibleNavigationItem(t, tt, []string{"更改缓存目录", "选择进度条特效", "选择动态背景"})
-	for range 2 {
+	for _, label := range []string{"设置", "排行榜", "设置"} {
+		tt.Scroll(ui.Point{X: 1000, Y: 550}, 0, 500)
+		tt.Frame()
+		if !a.topEdge() {
+			t.Fatalf("%+v did not scroll", a.route)
+		}
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
 		tt.Key(0, ui.KeyBack)
 		tt.Frame()
-		if a.route.page != pageCharts {
-			t.Fatalf("Back opened %+v", a.route)
+		if !tt.Checked(label) || a.topEdge() || len(a.history) != 0 {
+			t.Fatalf("%s: route %+v, scrolled %v, history %v", label, a.route, a.topEdge(), a.history)
 		}
-		assertNavigationPosition(t, tt, card, cardAt)
-		tt.Key(0, ui.KeyForward)
-		tt.Frame()
-		if a.route.page != pageSettings {
-			t.Fatalf("Forward opened %+v", a.route)
-		}
-		assertNavigationPosition(t, tt, control, controlAt)
 	}
 }
 
@@ -329,7 +321,7 @@ func TestSettingsPageFrames(t *testing.T) {
 			a.settings = defaultSettings()
 			a.tray = &mygo.Tray{}
 			a.pl.Cue([]qqmusic.Track{{ID: 1, Name: "宝船", Artists: []qqmusic.Artist{{Name: "DOUDOU"}}, Duration: 200000}})
-			a.open(route{page: pageSettings})
+			a.switchRoot(route{page: pageSettings})
 			tt := ui.NewTester(a.view, float32(width), 780)
 			tt.SetDark(dark)
 			tt.Frame()

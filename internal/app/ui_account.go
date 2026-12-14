@@ -552,7 +552,8 @@ func (a *app) myPlaylists(title string, lists []qqmusic.Playlist, mine bool, col
 	ui.Show(expanded, func() {
 		for i := range lists {
 			pl := &lists[i]
-			routeSelected := a.route.page == pagePlaylist && a.route.id == pl.ID
+			root := a.root()
+			routeSelected := root.page == pagePlaylist && root.id == pl.ID
 			selected := func() bool { return routeSelected && !a.npOpenFlag() }
 			b := ui.ButtonBase().Key(pl.ID).Style(style.Height(34), style.Padding(0, 7, 0, 7), style.Gap(10), style.Radius(8), style.Align(style.Center), style.Justify(style.Start)).FocusRing(false).Label(pl.Name)
 			glide.bind(b, selected, func() bool { return allowHover })
@@ -579,7 +580,7 @@ func (a *app) myPlaylists(title string, lists []qqmusic.Playlist, mine bool, col
 				})
 			}
 			b.OnClick(func() {
-				a.open(route{page: pagePlaylist, id: pl.ID})
+				a.switchRoot(route{page: pagePlaylist, id: pl.ID})
 			})
 		}
 	})
