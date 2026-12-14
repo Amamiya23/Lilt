@@ -80,7 +80,6 @@ func finishShutdown(dev device, rate, block int, hasAudio bool, last [channels]f
 		return nil
 	}
 	mu.Lock()
-	lat := latency
 	fade := shuttingDown.fade
 	var fading []*voice
 	for _, v := range shuttingDown.voices {
@@ -91,7 +90,7 @@ func finishShutdown(dev device, rate, block int, hasAudio bool, last [channels]f
 	mu.Unlock()
 	if fade <= 0 || len(fading) == 0 {
 		// Paused audio may still be queued; retain the short anti-click tail.
-		return finishRateTransition(dev, lat, rate, block, last)
+		return finishRateTransition(dev, rate, block, last)
 	}
 	total := max(int(fade.Seconds()*float64(rate)), 1)
 	buf := make([]float32, min(block, total)*channels)

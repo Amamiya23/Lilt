@@ -3,6 +3,11 @@ package app
 import (
 	"context"
 	"errors"
+	"image"
+	"image/draw"
+	"image/png"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -31,9 +36,10 @@ func TestUpdateSidebarLifecycle(t *testing.T) {
 	posted := captureUpdatePosts(a)
 	tt := ui.NewTester(a.view, 900, 650)
 	tt.Frame()
-	if _, found := tt.Find("新版本"); found {
+	if _, found := tt.Find("更新"); found {
 		t.Fatal("idle update button is visible")
 	}
+	idleSettings := descriptionBox(t, tt, "设置")
 	finishDownload, finishInstall := make(chan struct{}, 1), make(chan struct{}, 1)
 	defer close(finishDownload)
 	defer close(finishInstall)
@@ -51,7 +57,15 @@ func TestUpdateSidebarLifecycle(t *testing.T) {
 	}
 	a.refreshView()
 	tt.Frame()
-	button := descriptionBox(t, tt, "新版本")
+	settingsBox := descriptionBox(t, tt, "设置")
+	button := descriptionBox(t, tt, "更新")
+	if settingsBox != idleSettings {
+		t.Fatalf("settings row bounds changed when update appeared: idle %+v, active %+v", idleSettings, settingsBox)
+	}
+	if button.X <= settingsBox.X || button.X+button.W >= settingsBox.X+settingsBox.W ||
+		button.Y <= settingsBox.Y || button.Y+button.H >= settingsBox.Y+settingsBox.H {
+		t.Fatalf("update badge %+v is not nested inside settings row %+v", button, settingsBox)
+	}
 	if tt.FrameRequested() {
 		t.Fatal("available update requests continuous frames")
 	}
@@ -86,8 +100,11 @@ func TestUpdateSidebarLifecycle(t *testing.T) {
 	tt.MoveTo(ui.Point{X: x, Y: y})
 	tt.Advance(updateHoverDelay)
 	descriptionBox(t, tt, "更新说明")
-	if err := tt.Click("新版本"); err != nil {
+	if err := tt.Click("更新"); err != nil {
 		t.Fatal(err)
+	}
+	if a.route.page == pageSettings {
+		t.Fatal("clicking update badge accidentally opened settings")
 	}
 	if a.update.state != updateDownloading {
 		t.Fatal("click did not start the download")
@@ -100,6 +117,9 @@ func TestUpdateSidebarLifecycle(t *testing.T) {
 	if !tt.HasText("42%") || a.update.downloaded != 42 || a.update.total != 100 || !tt.FrameRequested() {
 		t.Fatal("download progress was not published or animated")
 	}
+	if dl := descriptionBox(t, tt, "更新中"); dl.W != button.W {
+		t.Fatalf("update button width changed while downloading: available %+v, downloading %+v", button, dl)
+	}
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tt.Frame()
 	if tt.FrameRequested() || !tt.HasText("42%") {
@@ -108,20 +128,28 @@ func TestUpdateSidebarLifecycle(t *testing.T) {
 	finishDownload <- struct{}{}
 	runUpdatePost(t, posted)
 	tt.Frame()
-	descriptionBox(t, tt, "安装中")
+	if inst := descriptionBox(t, tt, "安装中"); inst.W != button.W {
+		t.Fatalf("update button width changed while installing: available %+v, installing %+v", button, inst)
+	}
+	if st := descriptionBox(t, tt, "设置"); st.W != settingsBox.W {
+		t.Fatalf("settings button width shifted while installing: available %+v, installing %+v", settingsBox, st)
+	}
 	if tt.FrameRequested() {
 		t.Fatal("reduced motion did not stop the animation during installation")
 	}
 	finishInstall <- struct{}{}
 	runUpdatePost(t, posted)
 	tt.Frame()
+	if ready := descriptionBox(t, tt, "重启"); ready.W != button.W {
+		t.Fatalf("update button width changed when ready: available %+v, ready %+v", button, ready)
+	}
 	if tt.FrameRequested() {
 		t.Fatal("ready update requests continuous frames")
 	}
 	relaunch, relaunched := updaterRelaunch, false
 	defer func() { updaterRelaunch = relaunch }()
 	updaterRelaunch = func() { relaunched = true }
-	if err := tt.Click("重启更新"); err != nil {
+	if err := tt.Click("重启"); err != nil {
 		t.Fatal(err)
 	}
 	if !relaunched {
@@ -144,7 +172,7 @@ func TestUpdateRetry(t *testing.T) {
 	a.update.state, a.update.release = updateAvailable, release
 	tt := ui.NewTester(a.view, 900, 650)
 	tt.Frame()
-	if err := tt.Click("新版本"); err != nil {
+	if err := tt.Click("更新"); err != nil {
 		t.Fatal(err)
 	}
 	runUpdatePost(t, posted)
@@ -152,7 +180,7 @@ func TestUpdateRetry(t *testing.T) {
 	if a.update.state != updateFailed || a.update.release != release || !tt.HasText("更新失败，点击可重试") {
 		t.Fatal("failed update lost the release or its feedback")
 	}
-	if err := tt.Click("重试更新"); err != nil {
+	if err := tt.Click("重试"); err != nil {
 		t.Fatal(err)
 	}
 	runUpdatePost(t, posted)
@@ -194,5 +222,80 @@ func TestUpdateManualCheckFeedback(t *testing.T) {
 				t.Fatal("manual check or timestamp did not respect updater availability")
 			}
 		})
+	}
+}
+
+// With NM_FRAMES set, saves the sidebar settings/update row across all update states in both appearances.
+func TestUpdateSidebarFrames(t *testing.T) {
+	dir := os.Getenv("NM_FRAMES")
+	if dir == "" {
+		t.Skip()
+	}
+	release := &updateRelease{
+		Version: "0.5.3",
+		Date:    time.Date(2026, 4, 10, 0, 0, 0, 0, time.UTC),
+		Notes:   "## 改进\n\n- **播放更顺畅**\n- 修复侧边栏样式细节",
+	}
+	type frameCase struct {
+		state    updateState
+		progress float32
+		total    int64
+		settings bool
+	}
+	cases := []frameCase{
+		{state: updateIdle},
+		{state: updateAvailable},
+		{state: updateAvailable, settings: true},
+		{state: updateDownloading, progress: 0.42, total: 100},
+		{state: updateDownloading, progress: 0.78, total: 100, settings: true},
+		{state: updateInstalling, settings: true},
+		{state: updateReady},
+		{state: updateReady, settings: true},
+		{state: updateFailed, settings: true},
+	}
+	for _, dark := range []bool{false, true} {
+		a := newTestApp()
+		a.settings = defaultSettings()
+		tt := ui.NewTester(a.view, 900, 600)
+		tt.SetScale(2)
+		tt.SetDark(dark)
+		tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+		var strip *image.RGBA
+		for i, tc := range cases {
+			a.route = route{page: pageHome}
+			if tc.settings {
+				a.route = route{page: pageSettings}
+			}
+			a.update.state = tc.state
+			a.update.release = release
+			if tc.state == updateIdle {
+				a.update.release = nil
+			}
+			a.update.progress = tc.progress
+			a.update.total = tc.total
+			a.refreshView()
+			tt.Frame()
+			img := tt.Image()
+			s := float32(img.Bounds().Dx()) / 900
+			crop := image.Rect(0, int(430*s), int((sidebarWidth+8)*s), img.Bounds().Dy())
+			if strip == nil {
+				strip = image.NewRGBA(image.Rect(0, 0, crop.Dx()*len(cases), crop.Dy()))
+			}
+			dst := image.Rect(i*crop.Dx(), 0, (i+1)*crop.Dx(), crop.Dy())
+			draw.Draw(strip, dst, img, crop.Min, draw.Src)
+		}
+		appearance := "light"
+		if dark {
+			appearance = "dark"
+		}
+		f, err := os.Create(filepath.Join(dir, "update-sidebar-"+appearance+".png"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = png.Encode(f, strip)
+		closeErr := f.Close()
+		if err != nil || closeErr != nil {
+			t.Fatalf("save frame: %v, %v", err, closeErr)
+		}
 	}
 }

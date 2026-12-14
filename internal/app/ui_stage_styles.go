@@ -30,7 +30,17 @@ var stageStyles = []struct{ id, label, hint string }{
 // others.
 func (a *app) stageStyleButton() {
 	open, choice, sparks := ui.NewSignal(a.stageStyleOpen), ui.NewSignal(a.settings.StageStyle), ui.NewSignal(a.settings.StageSparks)
-	ui.Watch(open.Get, func(on, _ bool) { a.stageStyleOpen = on; a.refreshView() })
+	ui.Watch(a.npOpenFlag, func(on, _ bool) {
+		if !on {
+			open.Set(false)
+		}
+	})
+	ui.Watch(open.Get, func(on, _ bool) {
+		if a.stageStyleOpen != on {
+			a.stageStyleOpen = on
+			a.refreshView()
+		}
+	})
 	ui.Watch(choice.Get, func(id, _ string) {
 		if a.settings.StageStyle != id {
 			a.settings.StageStyle = id

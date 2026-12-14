@@ -73,7 +73,7 @@ func (a *app) albumHeader(al *qqmusic.AlbumProfile) {
 		})
 		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(8)).Children(func() {
 			ui.Text("专辑").Style(style.FontSize(12), style.FontWeight(600), style.TextColor(p.accent))
-			ui.Text(al.Name).Style(style.FontSize(30), style.FontWeight(800), style.LetterSpacing(-0.6), style.MaxLines(2), style.LineHeight(1.2))
+			musicText(al.Name).Style(style.FontSize(30), style.FontWeight(800), style.LetterSpacing(-0.6), style.MaxLines(2), style.LineHeight(1.2))
 			a.albumMetaRow(al)
 			a.collectionDescription(al.Description)
 			ui.Row().Style(style.Gap(10), style.Margin(10, 0, 0, 0)).Children(func() {
@@ -120,7 +120,7 @@ func (a *app) albumCard(al *qqmusic.AlbumProfile) {
 	card.OnHover(hovered.Set)
 	card.Children(func() {
 		a.liftingCover(hovered.Get).Children(func() { a.coverFill(al.PicURL, 400, 10) })
-		ui.Text(al.Name).Style(style.FontSize(13), style.FontWeight(500), style.MaxLines(2), style.LineHeight(1.35))
+		mediumMusicText(al.Name).Style(style.FontSize(13), style.MaxLines(2), style.LineHeight(1.35))
 		var meta []string
 		if a.route.page != pageArtist {
 			meta = append(meta, al.ArtistNames())
@@ -128,7 +128,7 @@ func (a *app) albumCard(al *qqmusic.AlbumProfile) {
 		if al.PublishTime > 0 {
 			meta = append(meta, time.UnixMilli(al.PublishTime).Format("2006"))
 		}
-		ui.Text(strings.Join(meta, " · ")).Style(style.FontSize(12), style.TextColor(p.muted), style.SingleLine(true), style.Margin(-6, 0, 0, 0))
+		musicText(strings.Join(meta, " · ")).Style(style.FontSize(12), style.TextColor(p.muted), style.SingleLine(true), style.Margin(-6, 0, 0, 0))
 	})
 	card.OnClick(func() {
 		a.open(route{page: pageAlbum, id: al.ID})

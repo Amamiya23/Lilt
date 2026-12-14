@@ -13,9 +13,12 @@
 // audio/mp3 for MP3, which register themselves as image's formats do.
 //
 // The output opens when something first plays and closes a few seconds
-// after everything stopped. Where no output can open, players still play
-// on time, unheard, and Err says why. Every function and method is safe
-// to call from any goroutine.
+// after everything stopped. It plays at the rate of the voice that starts
+// it, so that a sound of 44.1 kHz is not resampled to 48 kHz first, and
+// an app that plays music and effects marks the music primary
+// (Player.SetPrimary). Where no output can open, players still play on
+// time, unheard, and Err says why. Every function and method is safe to
+// call from any goroutine.
 package audio
 
 import (
@@ -298,20 +301,8 @@ func (p *Player) Play() {
 		return
 	}
 	if v.ended() {
-		v.src.seek(0)
+		v.src.seek(0, false)
 		v.reset(0)
-	}
-	if desktopAudioFeatures {
-		// A primary music player takes priority over effects and old fade-outs.
-		other := slices.ContainsFunc(voices, func(other *voice) bool {
-			return other != v && other.playing && !other.closed
-		})
-		if (v.primary || !other) && int(v.rate) > 0 {
-			outputRate = int(v.rate)
-		}
-		if v.preRoll && (outputState != outputReady || deviceRate != outputRate) {
-			warmupFrames = outputRate / 5
-		}
 	}
 	v.playing = true
 	if !v.active {
@@ -324,16 +315,17 @@ func (p *Player) Play() {
 		voices = append(voices, v)
 		wakeOutput()
 	}
-}
-
-// SetPrimary lets this music player select the output rate even while
-// effects or a previous track's fade-out are still active. It has no effect
-// on Web, Android, iOS or unsupported backends.
-func (p *Player) SetPrimary(primary bool) *Player {
-	mu.Lock()
-	defer mu.Unlock()
-	p.v.primary = primary
-	return p
+	if desktopAudioFeatures {
+		// Resuming a primary track makes it the current music source again.
+		if v.primary {
+			v.primaryAt = nextPrimary()
+		}
+		previous := outputRate
+		outputRate = playbackRateLocked()
+		if v.preRoll && (outputState != outputReady || previous != outputRate) {
+			warmupFrames = outputRate / 5
+		}
+	}
 }
 
 // SetPreRoll enables 200 ms of output silence when the device opens or reopens
@@ -355,7 +347,8 @@ func (p *Player) SetPreRoll(enabled bool) *Player {
 func (p *Player) Pause() {
 	mu.Lock()
 	defer mu.Unlock()
-	p.v.playing = false
+	v := p.v
+	v.playing = false
 }
 
 // Stop pauses the player and moves it to the start.
@@ -367,7 +360,8 @@ func (p *Player) Stop() {
 		return
 	}
 	v.playing = false
-	v.src.seek(0)
+	v.seekRampLeft = 0
+	v.src.seek(0, false)
 	v.reset(0)
 }
 
@@ -386,10 +380,10 @@ type endListener struct {
 }
 
 // OnEnd calls fn on a goroutine of its own each time the player plays to
-// its end, which a looping player never does, as a playlist plays the
-// next track then. On desktop outputs, natural-end notification waits for
-// queued tail audio to play; Pause, Stop and Close do not wait for it.
-// off removes the listener.
+// its end, including when a stream decoder reports an error. A looping
+// player never ends. Check Err in fn to distinguish an error from a clean
+// end. On desktop outputs, natural-end notification waits for queued
+// audio to play. Pause, Stop and Close do not wait. off removes it.
 func (p *Player) OnEnd(fn func()) (off func()) {
 	mu.Lock()
 	defer mu.Unlock()
@@ -404,6 +398,19 @@ func (p *Player) OnEnd(fn func()) (off func()) {
 	}
 }
 
+// Err reports the first non-io.EOF error from a stream's decoder, or nil when
+// it ended cleanly. A sound player always returns nil. OnEnd still calls its
+// listeners after a decoder error, so they can check Err to distinguish an
+// error from a clean end. A successful Seek clears a stream error.
+func (p *Player) Err() error {
+	mu.Lock()
+	defer mu.Unlock()
+	if s, ok := p.v.src.(interface{ err() error }); ok {
+		return s.err()
+	}
+	return nil
+}
+
 // Seek moves the player to t from the start.
 func (p *Player) Seek(t time.Duration) {
 	mu.Lock()
@@ -416,8 +423,15 @@ func (p *Player) Seek(t time.Duration) {
 	if v.length >= 0 {
 		f = min(f, v.length)
 	}
-	v.src.seek(f)
+	ramp := v.active
+	tailL, tailR := v.lastL, v.lastR
+	v.src.seek(f, true)
 	v.reset(f)
+	if ramp {
+		v.seekTailL, v.seekTailR = tailL, tailR
+		v.lastL, v.lastR = tailL, tailR
+		v.seekRampLeft = rampFrames()
+	}
 }
 
 // Position returns how far the player is from the start, in what is heard:
@@ -522,6 +536,37 @@ func (p *Player) PreservesPitch() bool {
 	return p.v.pitch
 }
 
+// SetPrimary sets whether the output follows this player's rate: it opens
+// the system's output at the rate the player plays at, and opens it again
+// when the rate changes, which drops what it held. An app that plays
+// music and effects marks the music primary, so that the output takes the
+// music's rate and the effects are mixed into it. The last primary player
+// started or marked during playback takes priority.
+func (p *Player) SetPrimary(on bool) *Player {
+	mu.Lock()
+	defer mu.Unlock()
+	if p.v.closed {
+		return p
+	}
+	if on {
+		p.v.primary = true
+		p.v.primaryAt = nextPrimary()
+	} else {
+		p.v.primary = false
+	}
+	if desktopAudioFeatures && p.v.playing {
+		outputRate = playbackRateLocked()
+	}
+	return p
+}
+
+// Primary reports whether the output follows this player's rate.
+func (p *Player) Primary() bool {
+	mu.Lock()
+	defer mu.Unlock()
+	return p.v.primary
+}
+
 // SetLoop sets whether the player starts again from the start when it
 // ends, without a gap, or from its loop's start (SetLoopRange). A change
 // is heard after what the player decoded ahead: a few milliseconds of a
@@ -573,6 +618,7 @@ func (p *Player) Close() {
 	mu.Lock()
 	defer mu.Unlock()
 	p.v.playing = false
+	p.v.seekRampLeft = 0
 	p.v.close()
 }
 

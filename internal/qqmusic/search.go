@@ -72,7 +72,7 @@ func SearchPageContext(ctx context.Context, query string, kind SearchType, limit
 	if len([]rune(query)) > 60 {
 		return SearchResult{}, errors.New("qqmusic: search exceeds 60 characters")
 	}
-	if kind != SearchSongs && kind != SearchArtists && kind != SearchAlbums {
+	if kind != SearchSongs && kind != SearchArtists && kind != SearchAlbums && kind != SearchPlaylists {
 		return SearchResult{}, ErrUnsupported
 	}
 	if source != SearchAuto && source != SearchLite && source != SearchLegacy && source != SearchDesktop {

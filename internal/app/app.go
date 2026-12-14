@@ -1,6 +1,7 @@
 package app
 
 import (
+	"path/filepath"
 	"runtime"
 	"time"
 
@@ -64,26 +65,26 @@ func (a *app) pageState() *pageScrollState {
 // on the main thread: by the views, and by goroutines through post.
 // sessionWrites owns the synchronized state of its persistence worker.
 type app struct {
-	viewChanges   *ui.Signal[uint64]
-	artChanges    *ui.Signal[uint64]
-	volumeChanges *ui.Signal[float64]
-	win           *mygo.Window
-	mainHidden    bool
-	notch         *notch
-	desktopLyrics *desktopLyrics
-	taskbarLyrics *taskbarLyrics
-	thumbnailBar  thumbnailBar
-	tray          *mygo.Tray // the icon in the menu bar or notification area, while it shows
-	art           *artCache
-	pl            *player.Player
-	pal           palette
+	viewChanges     *ui.Signal[uint64]
+	artChanges      *ui.Signal[uint64]
+	commentsChanges *ui.Signal[uint64]
+	volumeChanges   *ui.Signal[float64]
+	win             *mygo.Window
+	mainHidden      bool
+	notch           *notch
+	desktopLyrics   *desktopLyrics
+	taskbarLyrics   *taskbarLyrics
+	thumbnailBar    thumbnailBar
+	tray            *mygo.Tray // the icon in the menu bar or notification area, while it shows
+	art             *artCache
+	pl              *player.Player
+	pal             palette
 
 	refreshWindowChrome func()
 	systemAppearance    mygo.ThemeSource
 
 	route   route
-	history []route
-	forward []route // the pages gone back from, the last first to go to
+	history []route // sidebar root first, immediate parent last
 
 	profile        *qqmusic.Profile
 	mine, saved    []qqmusic.Playlist // the listener's playlists: made, and saved
@@ -143,13 +144,15 @@ type app struct {
 
 	mineCollapsed, savedCollapsed bool
 
-	query         string
-	searchBox     ui.Element
-	searchDraft   *ui.Signal[string]
-	historyScroll *ui.ScrollState
-	searches      map[route]*searchData // the results of each search, by its page
-	searched      route                 // the search last shown, which the sidebar goes back to
-	suggestions   suggestState          // what the search field's query may be after
+	query       string
+	searchBox   ui.Element
+	searchInput *ui.TextInputElement
+	searchFocus ui.Element
+	searchDraft *ui.Signal[string]
+	searches    map[route]*searchData // the results of each search, by its page
+	searched    route                 // the search last shown, which the sidebar goes back to
+	suggestions suggestState          // what the search field's query may be after
+	hotSearches hotSearchState        // PC hot search keywords shown on the empty search page
 
 	nowPlaying  bool
 	npView      *nowPlayingState
@@ -202,13 +205,13 @@ type app struct {
 	npArt            *artwork      // the cover whose colors Now Playing shows
 	npCoverState     coverState    // the cover of Now Playing, as it is tilted and flicked
 	wallState        wallState     // the wall of the queue's covers, as it is dragged
-	quiet            quietState    // the quiet parts of the song playing, for its hot comments
 	sig              playerSig
 	quitting         bool
 
 	settings                      settings
 	settingsWin                   *mygo.Window
 	settingsPane                  ui.Element
+	appearanceSlide               segmentSlide
 	cacheUsed                     int64  // the bytes the song cache takes, -1 until measured
 	cacheDirError                 string // a directory selection that could not be applied
 	cacheMoving                   bool
@@ -233,6 +236,9 @@ func (a *app) viewRevision() uint64 {
 }
 
 func (a *app) refreshView() {
+	if a.npView != nil {
+		a.npView.open.Set(a.nowPlaying)
+	}
 	if a.volumeChanges != nil && a.volumeChanges.Peek() != a.volume {
 		a.volumeChanges.Set(a.volume)
 	}
@@ -261,6 +267,19 @@ func (a *app) refreshArt() {
 	}
 }
 
+func (a *app) commentsRevision() uint64 {
+	if a.commentsChanges == nil {
+		a.commentsChanges = ui.NewSignal(uint64(0))
+	}
+	return a.commentsChanges.Get()
+}
+
+func (a *app) refreshComments() {
+	if a.commentsChanges != nil {
+		a.commentsChanges.Set(a.commentsChanges.Peek() + 1)
+	}
+}
+
 func (a *app) action(fn func()) func() {
 	return func() {
 		if a.cacheMoving {
@@ -268,6 +287,16 @@ func (a *app) action(fn func()) func() {
 		}
 		fn()
 		a.refreshView()
+	}
+}
+
+func (a *app) commentAction(fn func()) func() {
+	return func() {
+		if a.cacheMoving {
+			return
+		}
+		fn()
+		a.refreshComments()
 	}
 }
 
@@ -338,6 +367,31 @@ func (a *app) postArt(fn func()) {
 		}
 		if d := a.taskbarLyrics; d != nil && d.controls != nil && d.controlsOpen {
 			invalidateWindow(d.controls)
+		}
+	})
+}
+
+// postComments runs fn on the main thread and refreshes comment bindings when
+// fn reports a state change, keeping background comment loads from rebuilding
+// the page covered by Now Playing.
+func (a *app) postComments(fn func() bool) {
+	apply := func() bool {
+		if !fn() {
+			return false
+		}
+		a.refreshComments()
+		return true
+	}
+	if a.postFn != nil {
+		a.postFn(func() { apply() })
+		return
+	}
+	if a.win == nil {
+		return
+	}
+	a.win.Update(func() {
+		if apply() {
+			invalidateWindow(a.win)
 		}
 	})
 }
@@ -443,6 +497,9 @@ func Run() error {
 		return nil
 	}
 	moveOldData()
+	if dir, err := mygo.App.Path(mygo.PathUserData); err == nil {
+		migrateWindowStates(filepath.Join(dir, "window-state.json"))
+	}
 	a := &app{
 		homeLoading: true,
 		playlists:   map[int64]*qqmusic.Playlist{},

@@ -28,12 +28,12 @@ func TestShutdownFadesClosesAndNeverReopens(t *testing.T) {
 				testMode = false
 				d := &reviewDrainingDevice{}
 				opens := 0
-				openOutput = func(_ time.Duration, got int) (device, int, error) {
+				openOutput = func(_ time.Duration, got int) (device, int, int, error) {
 					opens++
 					if got != rate {
 						t.Fatal("wrong shutdown device rate")
 					}
-					return d, min(rate/100, 512), nil
+					return d, min(rate/100, 512), rate, nil
 				}
 				var request *outputShutdown
 				tail := 0
@@ -88,7 +88,7 @@ func TestShutdownWithoutMusicFade(t *testing.T) {
 	runOnce.Do(func() {})
 	testMode = false
 	d := &reviewDrainingDevice{}
-	openOutput = func(time.Duration, int) (device, int, error) { return d, 480, nil }
+	openOutput = func(_ time.Duration, rate int) (device, int, int, error) { return d, 480, rate, nil }
 	writes := 0
 	var position float64
 	d.writeFn = func([]float32) error {
@@ -114,7 +114,7 @@ func TestShutdownDuringPrerollDoesNotStartMusic(t *testing.T) {
 	runOnce.Do(func() {})
 	testMode = false
 	d := &reviewDrainingDevice{}
-	openOutput = func(time.Duration, int) (device, int, error) { return d, 480, nil }
+	openOutput = func(_ time.Duration, rate int) (device, int, int, error) { return d, 480, rate, nil }
 	writes := 0
 	d.writeFn = func([]float32) error { writes++; beginShutdown(100 * time.Millisecond); return nil }
 	playOutput()
@@ -131,7 +131,7 @@ func TestShutdownDuringRateChangeOnlyFadesOriginalMusic(t *testing.T) {
 	runOnce.Do(func() {})
 	testMode = false
 	d := &reviewDrainingDevice{}
-	openOutput = func(time.Duration, int) (device, int, error) { return d, 480, nil }
+	openOutput = func(_ time.Duration, rate int) (device, int, int, error) { return d, 480, rate, nil }
 	writes := 0
 	d.writeFn = func([]float32) error {
 		writes++
@@ -159,7 +159,7 @@ func TestShutdownEOFDoesNotStartNextSong(t *testing.T) {
 	runOnce.Do(func() {})
 	testMode = false
 	d := &reviewDrainingDevice{}
-	openOutput = func(time.Duration, int) (device, int, error) { return d, 480, nil }
+	openOutput = func(_ time.Duration, rate int) (device, int, int, error) { return d, 480, rate, nil }
 	d.writeFn = func([]float32) error { beginShutdown(100 * time.Millisecond); return nil }
 	playOutput()
 	if !p.v.closed || !d.closed || p.v.position(p.v.at()) != 600 {
@@ -174,7 +174,10 @@ func TestShutdownEOFDoesNotStartNextSong(t *testing.T) {
 
 func TestShutdownClosedOutputDoesNotOpen(t *testing.T) {
 	resetOutputTest(t)
-	openOutput = func(time.Duration, int) (device, int, error) { t.Fatal("opened on quit"); return nil, 0, nil }
+	openOutput = func(_ time.Duration, rate int) (device, int, int, error) {
+		t.Fatal("opened on quit")
+		return nil, 0, rate, nil
+	}
 	if err := Shutdown(context.Background(), 100*time.Millisecond); err != nil {
 		t.Fatal(err)
 	}
@@ -190,9 +193,9 @@ func TestShutdownDuringOpenClosesWithoutWriting(t *testing.T) {
 	runOnce.Do(func() {})
 	testMode = false
 	d := &rateTestDevice{writeFn: func([]float32) error { t.Fatal("wrote after shutdown during open"); return nil }}
-	openOutput = func(time.Duration, int) (device, int, error) {
+	openOutput = func(_ time.Duration, rate int) (device, int, int, error) {
 		beginShutdown(100 * time.Millisecond)
-		return d, 960, nil
+		return d, 960, rate, nil
 	}
 	playOutput()
 	if !d.closed || outputState != outputClosed {
@@ -258,7 +261,7 @@ func TestShutdownWaitsForOwningThreadToClose(t *testing.T) {
 	runOnce.Do(func() {})
 	testMode = false
 	d := &shutdownCloseDevice{closing: make(chan struct{}), release: make(chan struct{})}
-	openOutput = func(time.Duration, int) (device, int, error) { return d, 480, nil }
+	openOutput = func(_ time.Duration, rate int) (device, int, int, error) { return d, 480, rate, nil }
 	d.writeFn = func([]float32) error { beginShutdown(100 * time.Millisecond); return nil }
 	workerDone := make(chan struct{})
 	go func() { playOutput(); close(workerDone) }()
@@ -290,7 +293,7 @@ func TestShutdownPausedSilentOutputNeedsNoExtraDrain(t *testing.T) {
 	runOnce.Do(func() {})
 	testMode = false
 	d := &reviewDrainingDevice{}
-	openOutput = func(time.Duration, int) (device, int, error) { return d, 480, nil }
+	openOutput = func(_ time.Duration, rate int) (device, int, int, error) { return d, 480, rate, nil }
 	writes := 0
 	d.writeFn = func([]float32) error {
 		writes++

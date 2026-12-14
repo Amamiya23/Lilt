@@ -78,6 +78,11 @@ func listBuildInputs(c *Config) (*buildInputs, error) {
 	if c.Icon != "" {
 		in.files = append(in.files, c.path(c.Icon))
 	}
+	for _, icon := range []string{c.IOS.DarkIcon, c.IOS.TintedIcon} {
+		if icon != "" {
+			in.files = append(in.files, c.path(icon))
+		}
+	}
 	if icon := c.MacOS.Icon; icon != "" {
 		// Watch the missing sibling too, so adding it switches the dev icon.
 		icons := []string{c.path(icon), c.path(devIconPath(icon))}

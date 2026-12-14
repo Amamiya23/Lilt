@@ -47,7 +47,7 @@ func (a *app) dailyArt(now time.Time, size float32) {
 func (a *app) dailyCard(now time.Time, allowHover func() bool) {
 	c := ui.Current()
 	songs := a.daily
-	if len(songs) == 0 {
+	if a.profile == nil || len(songs) == 0 {
 		return
 	}
 	// The catalog mounts a new layout when the window size changes.
@@ -149,14 +149,9 @@ func (a *app) dailyCard(now time.Time, allowHover func() bool) {
 			ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(6)).Children(func() {
 				ui.Textf("%d月%d日 %s · %s", now.Month(), now.Day(), weekday(now), a.dailyNote()).Style(style.FontSize(12), style.FontWeight(600), style.LetterSpacing(0.3), style.TextColor(white.Alpha(0.68)), style.MaxLines(1))
 				ui.Text("每日推荐").Style(style.FontSize(32), style.FontWeight(800), style.LetterSpacing(-0.8), style.LineHeight(1.15))
-				ui.Text(dailyArtists(songs)).Style(style.FontSize(13), style.TextColor(white.Alpha(0.82)), style.MaxLines(1))
+				ui.Spans(dailyArtistSpans(songs)).Style(style.FontSize(13), style.TextColor(white.Alpha(0.82)), style.MaxLines(1))
 				ui.Row().Style(style.Gap(10), style.Margin(12, 0, 0, 0)).Children(func() {
 					a.dailyPlayButton(songs, ours, playing)
-					if a.profile == nil {
-						pillButton(iconUser, "登录", white.Alpha(0.16), white).OnClick(a.action(func() {
-							a.openLogin()
-						}))
-					}
 				})
 			})
 			if showPicks {
@@ -535,8 +530,9 @@ func (s *spinState) step(now time.Time, to float64) bool {
 	return s.speed > 0
 }
 
-// dailyArtists names the first few singers of songs, and how many songs.
-func dailyArtists(songs []qqmusic.Track) string {
+// dailyArtistSpans names the first few singers of songs, keeping the trailing
+// Chinese count in the default font even when the last singer is Japanese or Korean.
+func dailyArtistSpans(songs []qqmusic.Track) []ui.Span {
 	var names []string
 	seen := map[string]bool{}
 	for i := range songs {
@@ -554,9 +550,10 @@ func dailyArtists(songs []qqmusic.Track) string {
 		}
 	}
 	if len(names) == 0 {
-		return fmt.Sprintf("今日 %d 首", len(songs))
+		return []ui.Span{{Text: fmt.Sprintf("今日 %d 首", len(songs))}}
 	}
-	return fmt.Sprintf("%s 等 %d 首", strings.Join(names, "、"), len(songs))
+	spans := musicSpans(strings.Join(names, "、"), false)
+	return append(spans, ui.Span{Text: fmt.Sprintf(" 等 %d 首", len(songs))})
 }
 
 // dailyPlayButton plays the day's songs; while they play it says so, its
@@ -641,7 +638,7 @@ func (a *app) dailyPicks(songs []qqmusic.Track, allowHover func() bool) {
 					})
 				})
 				ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(1)).Children(func() {
-					ui.Text(tr.Name).Style(style.FontSize(13), style.FontWeight(600), style.MaxLines(1))
+					musicText(tr.Name).Style(style.FontSize(13), style.FontWeight(600), style.MaxLines(1))
 					a.artistLinks(tr, white.Alpha(0.64), white).Style(style.FontSize(11.5), style.MaxLines(1))
 				})
 			})
@@ -770,14 +767,39 @@ func (a *app) dailyBlurb() string {
 	return "根据你的音乐口味生成"
 }
 
+// Keep the date with the songs while an overnight refresh is pending or offline.
+func (a *app) dailyCardDate(now time.Time) time.Time {
+	if len(a.daily) > 0 && !a.homeCache.dailyAt.IsZero() {
+		return a.homeCache.dailyAt.In(beijing)
+	}
+	return now.In(beijing)
+}
+
+// A page left open across midnight receives no navigation or focus event.
+func (a *app) watchDailyRollover() {
+	c := ui.Current()
+	var cancel func()
+	var schedule func()
+	schedule = func() {
+		now := c.Now()
+		cancel = c.After(beijingMidnight(now).AddDate(0, 0, 1).Sub(now), func() {
+			schedule()
+			a.freshenHome()
+		})
+	}
+	schedule()
+	ui.OnCleanup(func() { cancel() })
+}
+
 func (a *app) dailyPage() {
+	a.watchDailyRollover()
 	c := ui.Current()
 	loading := len(a.daily) == 0
 	if loading && !a.homeLoading {
 		a.centered("暂时没有推荐", a.loadHome)
 		return
 	}
-	now := c.Now()
+	now := a.dailyCardDate(c.Now())
 	songs := a.daily
 	s := a.pageShimmer()
 	header := func() {

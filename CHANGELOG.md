@@ -1,5 +1,23 @@
 # 更新日志
 
+## 0.6.3
+
+- 优化整体性能，降低内存开销
+- 打磨界面与交互细节，修复多项问题
+- 移除间奏热评功能
+- 修复 Linux 窗口按钮与系统外观同步等体验问题
+
+> 感谢 [@FQDianYan](https://github.com/FQDianYan) 对本版本的贡献（PR #7、#8、#9）。
+
+### 下载指南
+
+| 处理器架构 | Windows | macOS | Linux |
+| :--- | :--- | :--- | :--- |
+| amd64 | [安装包 .exe](https://github.com/Amamiya23/Lilt/releases/download/v0.6.3/lilt-setup-0.6.3-amd64.exe) | [安装包 .dmg](https://github.com/Amamiya23/Lilt/releases/download/v0.6.3/lilt-0.6.3-amd64.dmg) | [.deb](https://github.com/Amamiya23/Lilt/releases/download/v0.6.3/lilt_0.6.3_amd64.deb) · [.tar.gz](https://github.com/Amamiya23/Lilt/releases/download/v0.6.3/lilt-0.6.3-linux-amd64.tar.gz) |
+| arm64 | [安装包 .exe](https://github.com/Amamiya23/Lilt/releases/download/v0.6.3/lilt-setup-0.6.3-arm64.exe) | [安装包 .dmg](https://github.com/Amamiya23/Lilt/releases/download/v0.6.3/lilt-0.6.3-arm64.dmg) | [.deb](https://github.com/Amamiya23/Lilt/releases/download/v0.6.3/lilt_0.6.3_arm64.deb) · [.tar.gz](https://github.com/Amamiya23/Lilt/releases/download/v0.6.3/lilt-0.6.3-linux-arm64.tar.gz) |
+
+> Linux：Ubuntu / Debian 等支持 deb 的发行版选 `.deb`，其他发行版选 `.tar.gz`。
+
 ## 0.6.2
 
 - 修复 v0.6.1 为衔接仓库迁移而仓促发版所遗留的多项体验问题

@@ -85,22 +85,22 @@ func (d *taskbarLyrics) controlsBody(dark bool) {
 				})
 			})
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(4)).Children(func() {
-				title := func() string {
+				title := ui.NewMemo(func() string {
 					d.observeView()
 					if tr := pl.Current(); tr != nil {
 						return tr.Name
 					}
 					return ""
-				}
-				artist := func() string {
+				})
+				artist := ui.NewMemo(func() string {
 					d.observeView()
 					if tr := pl.Current(); tr != nil {
 						return tr.ArtistNames()
 					}
 					return ""
-				}
-				ui.Text(title).Style(s.FontSize(14), s.FontWeight(600), s.LineHeight(1.15), s.SingleLine(true)).TooltipTruncated()
-				ui.Text(artist).Style(s.FontSize(13), s.LineHeight(1.15), s.TextColor(muted), s.SingleLine(true)).TooltipTruncated()
+				})
+				ui.Spans(func() []ui.Span { return musicSpans(title.Get(), false) }).Style(s.FontSize(14), s.FontWeight(600), s.LineHeight(1.15), s.SingleLine(true)).TooltipTruncated()
+				ui.Spans(func() []ui.Span { return musicSpans(artist.Get(), false) }).Style(s.FontSize(13), s.LineHeight(1.15), s.TextColor(muted), s.SingleLine(true)).TooltipTruncated()
 			})
 			ui.Row().Style(s.NoShrink(true), s.Gap(8), s.Align(s.Center)).Children(func() {
 				iconButton(iconPrev, 18, text, "上一首", surface).Style(s.Width(28), s.Height(28), s.NoShrink(true)).

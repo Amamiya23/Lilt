@@ -40,13 +40,13 @@ func TestStoppedDrainReopensWithConfiguredPreroll(t *testing.T) {
 			first := &stoppedAfterDrainDevice{}
 			second := &rateTestDevice{}
 			opens := 0
-			openOutput = func(_ time.Duration, gotRate int) (device, int, error) {
+			openOutput = func(_ time.Duration, gotRate int) (device, int, int, error) {
 				opens++
 				if gotRate != rate {
 					t.Fatalf("rate = %d", gotRate)
 				}
 				if opens == 1 {
-					return first, rate / 100, nil
+					return first, rate / 100, rate, nil
 				}
 				if !first.closed || opens != 2 {
 					t.Fatal("reopened without closing the stopped output")
@@ -55,7 +55,7 @@ func TestStoppedDrainReopensWithConfiguredPreroll(t *testing.T) {
 				if tc.preRoll {
 					n += rate / 5
 				}
-				return second, n, nil
+				return second, n, rate, nil
 			}
 			first.writeFn = func([]float32) error {
 				if !old.Playing() {

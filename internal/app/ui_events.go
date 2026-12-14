@@ -82,8 +82,8 @@ func (a *app) shared(name, sub, pic string, r route) {
 	card.Children(func() {
 		a.cover(pic, 120, 44, 6)
 		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(3)).Children(func() {
-			ui.Text(name).Style(style.FontSize(13.5), style.FontWeight(600), style.SingleLine(true))
-			ui.Text(sub).Style(style.FontSize(12), style.TextColor(p.muted), style.SingleLine(true))
+			musicText(name).Style(style.FontSize(13.5), style.FontWeight(600), style.SingleLine(true))
+			musicText(sub).Style(style.FontSize(12), style.TextColor(p.muted), style.SingleLine(true))
 		})
 	})
 	card.OnClick(func() {

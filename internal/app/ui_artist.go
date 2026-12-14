@@ -24,7 +24,7 @@ func (a *app) artistLinks(tr *qqmusic.Track, color, hover style.Color, album ...
 			if ar.ID != 0 {
 				a.link(ar.Name, color, hover, route{page: pageArtist, id: ar.ID})
 			} else {
-				ui.Text(ar.Name)
+				musicText(ar.Name)
 			}
 		}
 		if len(album) > 0 && album[0] && tr.Album.Name != "" {
@@ -32,7 +32,7 @@ func (a *app) artistLinks(tr *qqmusic.Track, color, hover style.Color, album ...
 			if tr.Album.ID != 0 {
 				a.link(tr.Album.Name, color, hover, route{page: pageAlbum, id: tr.Album.ID})
 			} else {
-				ui.Text(tr.Album.Name)
+				musicText(tr.Album.Name)
 			}
 		}
 	}).Style(style.TextColor(color))
@@ -40,7 +40,11 @@ func (a *app) artistLinks(tr *qqmusic.Track, color, hover style.Color, album ...
 
 // link is text in a RichText that opens a page.
 func (a *app) link(text string, color, hover style.Color, r route) {
-	ui.Link(text, "").Style(style.TextColor(color), style.Hover(style.TextColor(hover))).
+	link := ui.Link(text, "")
+	if font := musicFont(musicLanguage(text)); font != "" {
+		link.Style(style.Font(font))
+	}
+	link.Style(style.TextColor(color), style.Hover(style.TextColor(hover))).
 		OnClick(func() { a.openPage(r) })
 }
 
@@ -360,7 +364,7 @@ func (a *app) artistHeader(d *artistData) {
 		})
 		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(8)).Children(func() {
 			ui.Text("歌手").Style(style.FontSize(12), style.FontWeight(600), style.TextColor(p.accent))
-			ui.Text(ar.Name).Style(style.FontSize(30), style.FontWeight(800), style.LetterSpacing(-0.6), style.MaxLines(2), style.LineHeight(1.2))
+			musicText(ar.Name).Style(style.FontSize(30), style.FontWeight(800), style.LetterSpacing(-0.6), style.MaxLines(2), style.LineHeight(1.2))
 			var meta []string
 			if aka := distinct(append([]string{ar.Trans}, ar.Alias...)); len(aka) > 0 {
 				meta = append(meta, strings.Join(aka, " / "))
@@ -371,7 +375,7 @@ func (a *app) artistHeader(d *artistData) {
 			if ar.AlbumSize > 0 {
 				meta = append(meta, fmt.Sprintf("%d 张专辑", ar.AlbumSize))
 			}
-			ui.Text(strings.Join(meta, " · ")).Style(style.FontSize(13), style.TextColor(p.muted))
+			musicText(strings.Join(meta, " · ")).Style(style.FontSize(13), style.TextColor(p.muted))
 			if d := strings.TrimSpace(ar.BriefDesc); d != "" {
 				ui.Text(strings.ReplaceAll(d, "\n", " ")).Style(style.FontSize(12.5), style.TextColor(p.muted), style.MaxLines(2), style.LineHeight(1.45), style.Margin(2, 0, 0, 0))
 			}

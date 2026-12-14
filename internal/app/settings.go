@@ -80,9 +80,6 @@ type settings struct {
 	Normalize bool `json:"volumeBalance"`
 	// VolumeBalance selects how far QQ's measured loudness is lifted.
 	VolumeBalance string `json:"volumeBalanceMode,omitempty"`
-	// HotComments shows a song's hot comments in its quiet parts, in
-	// place of the lyrics (quietComment): the listener turns it on.
-	HotComments bool `json:"hotComments"`
 	// Fog is the old backdrop switch, kept for settings saved before the selector.
 	Fog bool `json:"fog"`
 	// BackdropStyle selects how Now Playing paints the cover behind it.
@@ -290,7 +287,12 @@ func (s settings) save() error {
 	if path == "" {
 		return nil
 	}
-	b, err := json.MarshalIndent(s, "", "  ")
+	return saveJSONFile(path, s)
+}
+
+// saveJSONFile replaces path only after the entire document has been written.
+func saveJSONFile(path string, value any) error {
+	b, err := json.MarshalIndent(value, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -298,7 +300,7 @@ func (s settings) save() error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, "settings-*.tmp")
+	tmp, err := os.CreateTemp(dir, filepath.Base(path)+"-*.tmp")
 	if err != nil {
 		return err
 	}

@@ -28,9 +28,13 @@ func TestMineMatches(t *testing.T) {
 		{ID: 1, Name: "春日影", Artists: mygo, Album: qqmusic.Album{Name: "迷跡波"}},
 	}}
 	lists := []*qqmusic.Playlist{liked, other}
+	liked.ID, liked.Name, other.ID, other.Name = 10, "喜欢", 11, "练习"
+	if got := mineMatches(lists, "春日影").sources[1]; !slices.Equal(got, []playlistSource{{10, "喜欢"}, {11, "练习"}}) {
+		t.Fatalf("sources %v", got)
+	}
 	ids := func(q string) []int64 {
 		var out []int64
-		for _, tr := range mineMatches(lists, q) {
+		for _, tr := range mineMatches(lists, q).songs {
 			out = append(out, tr.ID)
 		}
 		return out
@@ -60,16 +64,16 @@ func TestSearchMine(t *testing.T) {
 		asked <- id
 		return &qqmusic.Playlist{ID: id}, nil
 	}
-	searchResults = func(string, qqmusic.SearchType, int, int) (qqmusic.SearchResult, error) {
+	searchResults = func(context.Context, string, qqmusic.SearchType, int, int, qqmusic.SearchSource) (qqmusic.SearchResult, error) {
 		return qqmusic.SearchResult{}, nil
 	}
-	defer func() { mineDetail, searchResults = qqmusic.PlaylistDetail, qqmusic.SearchPage }()
+	defer func() { mineDetail, searchResults = qqmusic.PlaylistDetail, qqmusic.SearchPageContext }()
 
 	a := newTestApp()
 	a.settings = defaultSettings()
 	a.profile = &qqmusic.Profile{UserID: 1, Nickname: "灯"}
 	a.mine = []qqmusic.Playlist{{ID: 10, Name: "我喜欢", SpecialType: 5}, {ID: 11, Name: "练习曲"}}
-	a.playlists[10] = &qqmusic.Playlist{ID: 10, Tracks: []qqmusic.Track{
+	a.playlists[10] = &qqmusic.Playlist{ID: 10, Name: "我喜欢", Tracks: []qqmusic.Track{
 		{ID: 1, Name: "春日影", Artists: []qqmusic.Artist{{Name: "MyGO!!!!!"}}, Duration: 200000},
 		{ID: 2, Name: "Ether", Artists: []qqmusic.Artist{{Name: "Ave Mujica"}}, Duration: 200000},
 		{ID: 3, Name: "碧天伴走", Artists: []qqmusic.Artist{{Name: "MyGO!!!!!"}}, Duration: 200000},
@@ -108,8 +112,14 @@ func TestSearchMine(t *testing.T) {
 	for _, tr := range a.pl.Queue() {
 		queue = append(queue, tr.ID)
 	}
-	if cur := a.pl.Current(); cur == nil || cur.ID != 3 || !slices.Equal(queue, []int64{1, 3, 4}) {
+	if cur := a.pl.Current(); cur == nil || cur.ID != 3 || !slices.Equal(queue, []int64{3}) {
 		t.Fatalf("playing %+v of %v", cur, queue)
+	}
+	if err := tt.Click("我喜欢"); err != nil {
+		t.Fatal(err)
+	}
+	if a.route.page != pagePlaylist || a.route.id != 10 {
+		t.Fatalf("source opened %+v", a.route)
 	}
 }
 
@@ -236,14 +246,10 @@ type sourceSearchRequest struct {
 
 // Filtering unusable rows must not move pagination off its upstream boundary or switch the chosen backend.
 func TestSearchPaginationPinsSourceAndOffset(t *testing.T) {
-	oldSearch, oldFrom := searchResults, searchResultsFrom
-	t.Cleanup(func() { searchResults, searchResultsFrom = oldSearch, oldFrom })
+	oldSearch := searchResults
+	t.Cleanup(func() { searchResults = oldSearch })
 	called := make(chan sourceSearchRequest, 4)
-	searchResults = func(q string, kind qqmusic.SearchType, limit, offset int) (qqmusic.SearchResult, error) {
-		called <- sourceSearchRequest{q, kind, limit, offset, qqmusic.SearchAuto}
-		return qqmusic.SearchResult{}, errors.New("offline")
-	}
-	searchResultsFrom = func(q string, kind qqmusic.SearchType, limit, offset int, source qqmusic.SearchSource) (qqmusic.SearchResult, error) {
+	searchResults = func(_ context.Context, q string, kind qqmusic.SearchType, limit, offset int, source qqmusic.SearchSource) (qqmusic.SearchResult, error) {
 		called <- sourceSearchRequest{q, kind, limit, offset, source}
 		return qqmusic.SearchResult{}, errors.New("offline")
 	}
@@ -406,5 +412,8 @@ func TestSuggestionMIDIdentity(t *testing.T) {
 	tt.Frame()
 	if got := wait(t, queries, "chosen song search"); got.query != "春日影" {
 		t.Fatalf("searched %q", got.query)
+	}
+	if songs := a.searches[a.route].displaySongs(); len(songs) != 1 || songs[0].MID != "second" {
+		t.Fatalf("lost selection: %+v", songs)
 	}
 }

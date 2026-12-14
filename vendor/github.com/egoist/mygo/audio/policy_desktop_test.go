@@ -39,11 +39,11 @@ func TestEffectColdOpenHasNoPreroll(t *testing.T) {
 	runOnce.Do(func() {})
 	testMode = false
 	d := &rateTestDevice{}
-	openOutput = func(_ time.Duration, rate int) (device, int, error) {
+	openOutput = func(_ time.Duration, rate int) (device, int, int, error) {
 		if rate != 96000 {
 			t.Fatal("effect cold rate")
 		}
-		return d, 960, nil
+		return d, 960, rate, nil
 	}
 	d.writeFn = func(out []float32) error {
 		if p.v.at() != 960 || warmupFrames != 0 || out[0] == 0 {

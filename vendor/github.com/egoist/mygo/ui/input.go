@@ -117,7 +117,8 @@ type shortcut struct {
 
 // Shortcut runs fn when key is pressed with mods, anywhere in the window,
 // unless the element with the focus takes it, for as long as the component
-// calling it lasts.
+// calling it lasts. A field taking text takes the keys that type, as J or
+// Shift+J (FocusTakesText): Cmd+S runs in it, S types.
 func Shortcut(mods Modifiers, key Key, fn func()) {
 	shortcutWhen(here(), mods, key, nil, fn)
 }
@@ -390,6 +391,12 @@ func (e *engine) event(ev platform.SurfaceEvent) bool {
 		// What the user did is told assistive technology at once
 		// (putOffAccess), as a box they checked.
 		e.accessUrgent = true
+		// It may have changed the focused editor's selection, which the
+		// next frame offers as PRIMARY (updatePrimary).
+		e.primaryStale = true
+	case platform.PointerMove:
+		// A drag selects.
+		e.primaryStale = e.primaryStale || e.pressed != 0
 	}
 	if ev.Kind >= platform.PointerMove && ev.Kind <= platform.PointerUp {
 		e.ptr, e.pressure = pointerOf(&ev, e.pressed != 0 || ev.Kind == platform.PointerDown)
@@ -924,6 +931,9 @@ func (e *engine) pointerDown(p Point, button, clicks int, mods Modifiers) {
 	if target == 0 {
 		return
 	}
+	if button == 2 && middlePaste != nil && middlePaste(e, target, focus, p, keep) {
+		return
+	}
 	e.pressed, e.pressButton, e.pressMods = target, button, mods
 	e.pressTaken = false
 	if e.pressChain != nil {
@@ -1216,6 +1226,9 @@ func (e *engine) key(k KeyEvent) bool {
 	if k.Key == KeyEscape && e.gesture != nil && e.gesture.escape() {
 		return true
 	}
+	if e.spatial != nil && e.spatial.key(k, true) {
+		return true
+	}
 	took := false
 	e.keyTypes = false
 	e.chain(e.focused, func(a nodeID) bool {
@@ -1234,9 +1247,10 @@ func (e *engine) key(k KeyEvent) bool {
 	if took {
 		return true
 	}
-	// The arrows a focus group moves the focus with (FocusGroup), and the
+	// The arrows that move the focus by where the elements are
+	// (SetSpatialFocus) or among a focus group's (FocusGroup), and the
 	// keys of overlays (OverlayShortcut).
-	if e.groupKeys != nil && e.groupKeys(k) || e.overlayKeys != nil && e.overlayKeys(k) {
+	if e.spatial != nil && e.spatial.key(k, false) || e.groupKeys != nil && e.groupKeys(k) || e.overlayKeys != nil && e.overlayKeys(k) {
 		return true
 	}
 	// Escape closes the layer on top, the menu key or Shift+F10 opens the
@@ -1269,7 +1283,7 @@ func (e *engine) key(k KeyEvent) bool {
 		e.activateKey(k) {
 		return true
 	}
-	if s := e.shortcutFor(k.Mods, k.Key); s != nil {
+	if s := e.shortcutFor(k.Mods, k.Key); s != nil && !e.leavesToText(k) {
 		e.repeat = k.Repeat
 		e.handle(s.fn)
 		e.repeat = false
@@ -1289,16 +1303,16 @@ func (e *engine) key(k KeyEvent) bool {
 			return true
 		}
 	case k.Key == KeyEscape && (e.focused != 0 || k.Mods == 0 && e.escape != nil):
-		e.setFocus(0, false)
 		// An Escape nothing took is the window's too: a flyout closes on
-		// it (surface.Conn.Escape).
+		// it (surface.Conn.Escape). The focus stays where it is, as in a
+		// browser, and the next Tab goes on from it.
 		if k.Mods == 0 && e.escape != nil && e.escape() {
 			return true
 		}
 		// On a touch screen it is the system's back (Android's), which
-		// goes on to the Back key: letting go of the focus, or a window
-		// closing nothing, is not taking it.
-		return e.touch == nil
+		// goes on to the Back key: a window closing nothing is not taking
+		// it. A remote's Back is too (SetSpatialFocus).
+		return e.touch == nil && (e.spatial == nil || !e.spatial.on())
 	}
 	// What nothing took scrolls the container around the focus, or under
 	// the pointer.
@@ -1312,9 +1326,16 @@ func (e *engine) activateKey(k KeyEvent) bool {
 	x := e.ext[e.focused]
 	link := k.Key == KeySpace && x != nil && x.role == RoleLink
 	id := e.focused
-	if e.n(id).flags&flagTextInput != 0 || link ||
-		!(k.Key == KeySpace && e.spaceDown(id, k.Repeat) || k.Key == KeyEnter && e.activate(id)) {
+	if e.n(id).flags&flagTextInput != 0 || link || x == nil || x.onClick == nil || e.disabledIn(id, 0) {
 		return false
+	}
+	// The keyboard presses it: its ring shows, and that of what its click
+	// focuses (Focus), as a browser shows them after a key.
+	e.setFocus(id, true)
+	if k.Key == KeySpace {
+		e.spaceDown(id, k.Repeat)
+	} else {
+		e.activate(id)
 	}
 	// A click by the keys hides the tip, as one by the pointer does.
 	if e.tips != nil {
@@ -1349,6 +1370,16 @@ func typingKey(k KeyEvent) bool {
 		return true
 	}
 	return k.Key >= Key0 && k.Key <= Key9 || k.Key >= KeyA && k.Key <= KeyZ
+}
+
+// leavesToText reports whether k types and the focus takes text, which a
+// shortcut of k leaves the key to: a field takes the keys that type
+// before the shortcuts of the window and of its ancestors, as AppKit's
+// text views and the web's fields do, else J moving down a list would
+// never type in its filter. Alt types only as the Mac's Option, in a
+// browser too; elsewhere Alt+F is a chord.
+func (e *engine) leavesToText(k KeyEvent) bool {
+	return typingKey(k) && (k.Mods&Alt == 0 || platform.MacKeys || platform.MacBrowser) && e.ctx.FocusTakesText()
 }
 
 // moveFocus moves the focus to the next node that takes it, in tree
@@ -1435,9 +1466,10 @@ func (e *engine) revealRect(id nodeID, r Rect, pad float32) {
 		// The pad gives way to r, which shows whole when it fits.
 		px := min(pad*k, max((box.W-r.W)/2, 0))
 		py := min(pad*k, max((box.H-r.H)/2, 0))
-		// What goes on under the bottom inset, as under the keyboard,
-		// is out of view there.
-		box.H = max(box.H-x.under*k, 0)
+		// What goes on under the top or bottom inset, as under a bar or the
+		// keyboard, is out of view there.
+		box.Y += x.underTop * k
+		box.H = max(box.H-(x.under+x.underTop)*k, 0)
 		if x.virt != nil {
 			// A virtual container scrolls itself; where the row lands is
 			// known once it has placed its rows again.

@@ -19,7 +19,7 @@ import (
 	"lilt/internal/qqmusic"
 )
 
-// Returning from a scrolled playlist used to reset the home and chart grids, and Forward lost the playlist's place too.
+// Back restores both the playlist and its parent grid after a multi-level visit.
 func TestNavigationRestoresScroll(t *testing.T) {
 	for _, page := range []pageKind{pageHome, pageCharts} {
 		t.Run(fmt.Sprint(page), func(t *testing.T) {
@@ -43,7 +43,7 @@ func TestNavigationRestoresScroll(t *testing.T) {
 					a.charts = append(a.charts, pl)
 				}
 			}
-			a.open(route{page: page})
+			a.switchRoot(route{page: page})
 			tt := ui.NewTester(a.view, 1200, 800)
 			tt.Frame()
 			tt.Scroll(ui.Point{X: 1000, Y: 550}, 0, 600)
@@ -66,24 +66,23 @@ func TestNavigationRestoresScroll(t *testing.T) {
 			if !a.topEdge() {
 				t.Fatal("playlist did not scroll")
 			}
-			for range 2 {
-				if err := tt.Click("返回"); err != nil {
-					t.Fatal(err)
-				}
-				tt.Frame()
-				if a.route.page != page {
-					t.Fatalf("returned to %+v", a.route)
-				}
-				assertNavigationPosition(t, tt, card, cardAt)
-				if err := tt.Click("前进"); err != nil {
-					t.Fatal(err)
-				}
-				tt.Frame()
-				if a.route != playlistRoute {
-					t.Fatalf("forward opened %+v, want %+v", a.route, playlistRoute)
-				}
-				assertNavigationPosition(t, tt, song, songAt)
+			a.albums[8] = catalogApp().albums[8]
+			a.open(route{page: pageAlbum, id: 8})
+			tt.Frame()
+			root := map[pageKind]string{pageHome: "首页", pageCharts: "排行榜"}[page]
+			if !tt.Checked(root) || len(a.history) != 2 {
+				t.Fatalf("lost root %s in %v", root, a.history)
 			}
+			clickNavigation(t, tt, "返回")
+			if a.route != playlistRoute {
+				t.Fatalf("returned to %+v", a.route)
+			}
+			assertNavigationPosition(t, tt, song, songAt)
+			clickNavigation(t, tt, "返回")
+			if _, back := tt.Find("返回"); back || a.route.page != page {
+				t.Fatalf("returned to %+v with Back visible: %v", a.route, back)
+			}
+			assertNavigationPosition(t, tt, card, cardAt)
 		})
 	}
 }
@@ -115,13 +114,17 @@ func TestPlaylistsKeepIndependentScroll(t *testing.T) {
 	}
 	tt.Scroll(ui.Point{X: 1000, Y: 550}, 0, 1000)
 	tt.Frame()
-	second, secondAt := visibleNavigationItem(t, tt, names[1])
+	if !a.topEdge() {
+		t.Fatal("second playlist did not scroll")
+	}
 	tt.Key(0, ui.KeyBack)
 	tt.Frame()
 	assertNavigationPosition(t, tt, first, firstAt)
-	tt.Key(0, ui.KeyForward)
+	a.open(route{page: pagePlaylist, id: 2})
 	tt.Frame()
-	assertNavigationPosition(t, tt, second, secondAt)
+	if a.topEdge() {
+		t.Fatal("reopening a popped playlist restored stale scroll")
+	}
 }
 
 // visibleNavigationItem finds a fully visible card or row below the navigation bar and above the player.
@@ -162,7 +165,7 @@ func TestCoveredPageKeepsItsPlace(t *testing.T) {
 	tt := ui.NewTester(a.view, 1200, 800)
 
 	for _, r := range []route{{page: pagePlaylist, id: 42}, {page: pageCharts}} {
-		a.open(r)
+		a.switchRoot(r)
 		tt.Frame()
 		var names []string
 		if r.page == pagePlaylist {
@@ -276,27 +279,24 @@ func TestAccountMenuKeepsPlayerEdge(t *testing.T) {
 	}
 }
 
-// The side buttons of a mouse go back and forward between pages.
-func TestBackAndForward(t *testing.T) {
+func clickNavigation(t *testing.T, tt *ui.Tester, label string) {
+	t.Helper()
+	if err := tt.Click(label); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+}
+
+// Back dismisses Now Playing before popping details and Forward never reopens them.
+func TestNavigationBackOnly(t *testing.T) {
 	a := newTestApp()
 	a.settings = defaultSettings()
 	a.playlists[42] = &qqmusic.Playlist{ID: 42, Name: "飙升榜", Tracks: []qqmusic.Track{{ID: 1, Name: "一张相片"}}}
 	tt := ui.NewTester(a.view, 1200, 800)
 	charts, list := route{page: pageCharts}, route{page: pagePlaylist, id: 42}
-	a.open(charts)
+	a.switchRoot(charts)
 	a.open(list)
 	tt.Frame()
-
-	tt.Key(0, ui.KeyBack)
-	tt.Frame()
-	if a.route != charts {
-		t.Fatalf("back went to %+v", a.route)
-	}
-	tt.Key(0, ui.KeyForward)
-	tt.Frame()
-	if a.route != list {
-		t.Fatalf("forward went to %+v", a.route)
-	}
 
 	// Back closes Now Playing before it leaves the page under it.
 	a.pl.Cue([]qqmusic.Track{{ID: 1, Name: "一张相片"}})
@@ -308,14 +308,79 @@ func TestBackAndForward(t *testing.T) {
 		t.Fatalf("back with Now Playing open: open %v, page %+v", a.nowPlaying, a.route)
 	}
 
-	// A new page leaves nothing to go forward to.
-	tt.Key(0, ui.KeyBack)
+	tt.Key(ui.Cmd, ui.KeyBracketLeft)
 	tt.Frame()
-	a.open(route{page: pageHome})
+	if _, ok := tt.Find("前进"); ok || a.route != charts {
+		t.Fatalf("unexpected navigation after Back: %+v", a.route)
+	}
 	tt.Key(0, ui.KeyForward)
+	tt.Key(ui.Cmd, ui.KeyBracketRight)
 	tt.Frame()
-	if a.route != (route{page: pageHome}) {
-		t.Fatalf("forward after a new page went to %+v", a.route)
+	if a.route != charts {
+		t.Fatalf("Forward went to %+v", a.route)
+	}
+}
+
+// A playlist opened from content retains Home, while sidebar clicks always end the detail visit.
+func TestSidebarPlaylistRoot(t *testing.T) {
+	a := editTestApp()
+	a.featured = []qqmusic.Playlist{{ID: 10, Name: "首页通勤推荐"}}
+	a.switchRoot(route{page: pageHome})
+	tt := ui.NewTester(a.view, 1200, 800)
+	defer tt.Close()
+	tt.Frame()
+	clickNavigation(t, tt, "首页通勤推荐")
+	if _, back := tt.Find("返回"); !back || !tt.Checked("首页") || tt.Checked("通勤") || a.route.id != 10 {
+		t.Fatalf("content playlist lost its origin: %+v", a.route)
+	}
+	clickNavigation(t, tt, "首页")
+	if len(a.history) != 0 || a.route.page != pageHome {
+		t.Fatal("active root did not unwind details")
+	}
+	clickNavigation(t, tt, "首页通勤推荐")
+	clickNavigation(t, tt, "通勤")
+	if _, back := tt.Find("返回"); back || !tt.Checked("通勤") || len(a.history) != 0 || a.route.id != 10 {
+		t.Fatalf("sidebar did not promote the playlist to a root: %+v", a.route)
+	}
+	tt.Key(0, ui.KeyBack)
+	tt.Key(ui.Cmd, ui.KeyBracketLeft)
+	tt.Frame()
+	if a.route.id != 10 {
+		t.Fatal("Back crossed sidebar roots")
+	}
+}
+
+// Only a signed-in Home with daily songs offers the card, which opens under Home.
+func TestDailyHomeNavigation(t *testing.T) {
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.featured = []qqmusic.Playlist{{ID: 1, Name: "精选歌单"}}
+	a.daily = []qqmusic.Track{{ID: 2, Name: "今日歌曲"}}
+	tt := ui.NewTester(a.view, 1200, 800)
+	defer tt.Close()
+	tt.Frame()
+	if _, ok := tt.Find("每日推荐"); ok {
+		t.Fatal("guest can open daily recommendations")
+	}
+	a.profile = &qqmusic.Profile{UserID: 1, Nickname: "听众"}
+	a.refreshView()
+	tt.Frame()
+	clickNavigation(t, tt, "每日推荐")
+	if a.route.page != pageDaily || !tt.Checked("首页") || len(a.history) != 1 {
+		t.Fatalf("daily route %+v, history %v", a.route, a.history)
+	}
+	clickNavigation(t, tt, "返回")
+	if a.route.page != pageHome || len(a.history) != 0 {
+		t.Fatal("Back did not return Home")
+	}
+	clickNavigation(t, tt, "排行榜")
+	if _, ok := tt.Find("每日推荐"); ok {
+		t.Fatal("daily still available in sidebar")
+	}
+	a.daily = nil
+	clickNavigation(t, tt, "首页")
+	if _, ok := tt.Find("每日推荐"); ok {
+		t.Fatal("empty daily card is still available")
 	}
 }
 
@@ -360,8 +425,8 @@ func TestAcrylicSidebarFrames(t *testing.T) {
 			tt.SetVibrancy(material != "solid")
 			tt.Advance(400 * time.Millisecond)
 			tt.Frame()
-			if daily, ok := tt.Find("每日推荐"); ok {
-				tt.MoveTo(ui.Point{X: daily.X + 30, Y: daily.Y + daily.H/2})
+			if radio, ok := tt.Find("电台"); ok {
+				tt.MoveTo(ui.Point{X: radio.X + 30, Y: radio.Y + radio.H/2})
 				tt.Advance(300 * time.Millisecond)
 				tt.Frame()
 			}

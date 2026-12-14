@@ -20,7 +20,7 @@ func TestQuietHoverHomePlaylistCard(t *testing.T) {
 	for i := range 40 {
 		a.featured = append(a.featured, qqmusic.Playlist{ID: int64(i + 1), Name: fmt.Sprintf("Playlist %02d", i)})
 	}
-	a.open(route{page: pageHome})
+	a.switchRoot(route{page: pageHome})
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tt.Frame()
@@ -417,9 +417,9 @@ func TestQuietHoverSidebarGlide(t *testing.T) {
 			if !ok {
 				t.Fatal("home sidebar item missing")
 			}
-			daily, ok := tt.Find("每日推荐")
+			search, ok := tt.Find("搜索")
 			if !ok {
-				t.Fatal("daily sidebar item missing")
+				t.Fatal("search sidebar item missing")
 			}
 			radio, ok := tt.Find("电台")
 			if !ok {
@@ -427,27 +427,27 @@ func TestQuietHoverSidebarGlide(t *testing.T) {
 			}
 			rest := tt.Image()
 			homeEdgeX, homeEdgeY := int(home.X+4), int(home.Y+home.H/2)
-			dailyEdgeX, dailyEdgeY := int(daily.X+4), int(daily.Y+daily.H/2)
+			searchEdgeX, searchEdgeY := int(search.X+4), int(search.Y+search.H/2)
 			radioEdgeX, radioEdgeY := int(radio.X+4), int(radio.Y+radio.H/2)
-			bg := rest.RGBAAt(dailyEdgeX, dailyEdgeY)
+			bg := rest.RGBAAt(searchEdgeX, searchEdgeY)
 			if rest.RGBAAt(homeEdgeX, homeEdgeY) == bg {
 				t.Fatalf("selected sidebar item did not stand out from background (%s)", material)
 			}
 
-			tt.MoveTo(ui.Point{X: daily.X + 30, Y: daily.Y + daily.H/2})
+			tt.MoveTo(ui.Point{X: search.X + 30, Y: search.Y + search.H/2})
 			tt.Advance(300 * time.Millisecond)
-			onDaily := tt.Image()
-			if onDaily.RGBAAt(dailyEdgeX, dailyEdgeY) == bg {
+			onSearch := tt.Image()
+			if onSearch.RGBAAt(searchEdgeX, searchEdgeY) == bg {
 				t.Fatalf("glide capsule did not appear on hovered sidebar item (%s)", material)
 			}
-			if onDaily.RGBAAt(radioEdgeX, radioEdgeY) != bg {
+			if onSearch.RGBAAt(radioEdgeX, radioEdgeY) != bg {
 				t.Fatalf("glide capsule unexpectedly lit another sidebar item (%s)", material)
 			}
 
 			tt.MoveTo(ui.Point{X: radio.X + 30, Y: radio.Y + radio.H/2})
 			// A separate row fill used to flash ahead of the sliding capsule.
 			assertHoverHidden(t, tt, rest, radio)
-			assertHoverGlides(t, tt, rest, daily, radio)
+			assertHoverGlides(t, tt, rest, search, radio)
 
 			tt.MoveTo(ui.Point{X: 2, Y: 2})
 			tt.Advance(300 * time.Millisecond)
@@ -470,6 +470,127 @@ func TestQuietHoverSidebarGlide(t *testing.T) {
 			assertHoverHidden(t, tt, rest, account)
 			assertHoverGlides(t, tt, rest, settings, account)
 		})
+	}
+}
+
+// Retargeting the hover glide spring mid-sweep preserves momentum without stalling or overshooting;
+// previously each row change zeroed velocity and skipped a frame, causing rhythmic jitter.
+func TestHoverGlideSpringPreservesVelocityOnRetarget(t *testing.T) {
+	omega := 6.64 / listHoverGlideDuration.Seconds()
+	const dt = 1.0 / 60.0
+	var axis hoverGlideAxis
+	axis.set(0)
+
+	prevPos := axis.pos
+	targets := []float32{54, 54, 108, 108, 162, 162, 216, 216}
+	for i, target := range targets {
+		moving := axis.step(target, omega, dt)
+		if !moving {
+			t.Fatalf("frame %d stopped early at pos=%v (target=%v)", i, axis.pos, target)
+		}
+		if axis.pos <= prevPos {
+			t.Fatalf("frame %d stalled or reversed on retarget: prev=%v got=%v", i, prevPos, axis.pos)
+		}
+		if i > 0 && axis.vel <= 0 {
+			t.Fatalf("frame %d lost forward velocity: vel=%v", i, axis.vel)
+		}
+		prevPos = axis.pos
+	}
+
+	settled := false
+	for range 30 {
+		moving := axis.step(216, omega, dt)
+		if axis.pos > 216.25 {
+			t.Fatalf("spring overshot target row: pos=%v", axis.pos)
+		}
+		if !moving {
+			settled = true
+			break
+		}
+	}
+	if !settled || axis.pos != 216 || axis.vel != 0 {
+		t.Fatalf("spring did not settle cleanly: settled=%v pos=%v vel=%v", settled, axis.pos, axis.vel)
+	}
+}
+
+// Crossing the gap between sidebar items keeps the hover capsule steady instead of blinking out;
+// previously entering a 4 DIP gap immediately faded the capsule and snapped on re-entry.
+func TestQuietHoverGapCrossingKeepsCapsuleSteady(t *testing.T) {
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.settings.SidebarMaterial = "solid"
+	a.route.page = pageHome
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		a.pal = paletteFor(c.Theme())
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(radixGray(a.pal.dark, 3))).Children(func() { a.sidebar() })
+	}, 240, 480)
+	tt.SetDark(true)
+	tt.Frame()
+
+	search := find(t, tt, "搜索")
+	radio := find(t, tt, "电台")
+	rest := tt.Image()
+	sx, sy := hoverSample(search)
+
+	tt.MoveTo(ui.Point{X: search.X + 30, Y: search.Y + search.H/2})
+	tt.Advance(300 * time.Millisecond)
+	steady := tt.Image().RGBAAt(sx, sy)
+	if steady == rest.RGBAAt(sx, sy) {
+		t.Fatal("capsule did not appear on initial sidebar item")
+	}
+
+	// Pause briefly inside the 4 DIP gap between search and radio.
+	gapY := (search.Y + search.H + radio.Y) / 2
+	tt.MoveTo(ui.Point{X: search.X + 30, Y: gapY})
+	tt.Advance(16 * time.Millisecond)
+	if got := tt.Image().RGBAAt(sx, sy); got != steady {
+		t.Fatalf("capsule dimmed while crossing row gap: got %v, want %v", got, steady)
+	}
+
+	tt.MoveTo(ui.Point{X: radio.X + 30, Y: radio.Y + radio.H/2})
+	assertHoverGlides(t, tt, rest, search, radio)
+}
+
+// Sweeping across the currently playing track glides smoothly past it and fades cleanly when resting on it;
+// previously hitting the playing row hard-cut opacity to zero and teleported the capsule.
+func TestQuietHoverSweepAcrossPlayingRow(t *testing.T) {
+	a, tt := quietHoverTrackTester()
+	tracks := make([]qqmusic.Track, 5)
+	for i := range tracks {
+		tracks[i] = qqmusic.Track{ID: int64(i + 1), Name: fmt.Sprintf("Dwell track %d", i+1)}
+	}
+	a.pl.Cue(tracks)
+	a.pl.Jump(1) // Dwell track 2 is currently playing
+	a.refreshView()
+	tt.Frame()
+
+	row1 := find(t, tt, "Dwell track 1")
+	row2 := find(t, tt, "Dwell track 2")
+	row3 := find(t, tt, "Dwell track 3")
+	rest := tt.Image()
+
+	tt.MoveTo(ui.Point{X: row1.X + 20, Y: row1.Y + row1.H/2})
+	tt.Advance(300 * time.Millisecond)
+	// Move onto the playing row: the capsule should fade smoothly rather than hard-cut in zero time.
+	tt.MoveTo(ui.Point{X: row2.X + 20, Y: row2.Y + row2.H/2})
+	tt.Advance(16 * time.Millisecond)
+	if !tt.FrameRequested() {
+		t.Fatal("entering the playing row did not smoothly fade the capsule")
+	}
+	// Continue straight onto row 3 and confirm the capsule glides into row 3 and settles.
+	tt.MoveTo(ui.Point{X: row3.X + 20, Y: row3.Y + row3.H/2})
+	tt.Advance(400 * time.Millisecond)
+	assertHoverHidden(t, tt, rest, row1)
+	rx, ry := hoverSample(row3)
+	if tt.Image().RGBAAt(rx, ry) == rest.RGBAAt(rx, ry) || tt.FrameRequested() {
+		t.Fatal("capsule did not settle on row 3 after sweeping across the playing row")
+	}
+	// Resting on the playing row must eventually settle to zero idle frames.
+	tt.MoveTo(ui.Point{X: row2.X + 20, Y: row2.Y + row2.H/2})
+	tt.Advance(300 * time.Millisecond)
+	if tt.FrameRequested() {
+		t.Fatal("capsule kept requesting frames after settling on the playing row")
 	}
 }
 

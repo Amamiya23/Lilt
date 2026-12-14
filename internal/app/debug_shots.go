@@ -66,9 +66,9 @@ func init() {
 				if os.Getenv("NM_DAILY") != "" {
 					// The home page, its daily card's record turning, for a
 					// while; then another page, without it, loaded first.
-					step(0, func() { a.open(route{page: pageCharts}) })
+					step(0, func() { a.switchRoot(route{page: pageCharts}) })
 					time.Sleep(6 * time.Second)
-					step(0, func() { a.open(route{page: pageHome}) })
+					step(0, func() { a.switchRoot(route{page: pageHome}) })
 					time.Sleep(2 * time.Second)
 					if f, err := os.Create(filepath.Join(dir, "daily.pprof")); err == nil {
 						pprof.StartCPUProfile(f)
@@ -81,7 +81,7 @@ func init() {
 					mark("home")
 					time.Sleep(10 * time.Second)
 					mark("charts")
-					step(0, func() { a.open(route{page: pageCharts}) })
+					step(0, func() { a.switchRoot(route{page: pageCharts}) })
 					time.Sleep(10 * time.Second)
 					mark("end")
 					mygo.RunOnMain(mygo.App.Quit)
@@ -200,7 +200,7 @@ func init() {
 			})
 			shot("1-home", a.win)
 			shot("1-notch-idle", a.notch.win)
-			step(0, func() { a.open(route{page: pageCharts}) })
+			step(0, func() { a.switchRoot(route{page: pageCharts}) })
 			time.Sleep(time.Second)
 			shot("2-charts", a.win)
 			step(0, func() { a.open(route{page: pagePlaylist, id: a.charts[1].ID}) })

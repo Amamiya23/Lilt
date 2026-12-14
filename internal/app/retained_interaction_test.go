@@ -114,7 +114,7 @@ func TestFindFromNowPlayingFocusesSearch(t *testing.T) {
 	}
 	tt.Key(ui.Cmd, ui.KeyF)
 	tt.Frame()
-	if a.nowPlaying || !tt.Focused("搜索") {
+	if a.nowPlaying || !tt.Focused("搜索输入框") {
 		t.Fatal("Find closed Now Playing without focusing search")
 	}
 	tt.Type("Lilt")
@@ -207,7 +207,7 @@ func TestLyricsNativeScrollEntersBrowse(t *testing.T) {
 			sb := ui.ScrollbarStyle{TrackWidth: 14, ThumbWidth: 14, Flush: true, MinLength: 20}
 			tt := ui.NewTester(func() {
 				scroll = a.lyricScroller(a.pl.Current(), 500, "lyrics").KeepScrollbars(true).ScrollbarStyle(sb)
-				a.timedLines(scroll, lines, func() linesStyle { return linesStyle{size: 28} }, nil, nil, nil, nil)
+				a.timedLines(scroll, lines, func() linesStyle { return linesStyle{size: 28} }, nil, nil, nil)
 			}, 600, 500)
 			defer tt.Close()
 			tt.Advance(time.Second)

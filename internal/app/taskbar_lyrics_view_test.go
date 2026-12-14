@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"lilt/internal/lyrics"
@@ -19,6 +20,95 @@ func taskbarLyricsViewFixture() (*app, *taskbarLyrics) {
 	a.settings.TaskbarLyrics = true
 	d := &taskbarLyrics{a: a, visible: true, dark: true}
 	return a, d
+}
+
+// The first lyric after a prelude used to start completely outside the canvas until another update.
+func TestTaskbarLyricsFirstLineAfterPrelude(t *testing.T) {
+	a, d := taskbarLyricsViewFixture()
+	a.pl.Hold(time.Second - 100*time.Millisecond)
+	tt := ui.NewTester(d.view, 280, 42)
+	if taskbarFrameHasInk(tt.Image()) {
+		t.Fatal("showed lyrics before the first timestamp")
+	}
+
+	// Advance only the audio clock. The scheduled lyric boundary must wake the canvas.
+	before := tt.Stats().Painted
+	a.pl.Hold(time.Second)
+	for i := 0; i < 10 && tt.Stats().Painted == before; i++ {
+		tt.Frame()
+	}
+	if !taskbarFrameHasInk(tt.Image()) {
+		t.Fatal("first lyric was blank at its scheduled wakeup")
+	}
+}
+
+// A canvas mounted while hidden must resume scheduled lyric updates when shown.
+func TestTaskbarLyricsAdvancesAfterHiddenMount(t *testing.T) {
+	a, d := taskbarLyricsViewFixture()
+	d.visible = false
+	a.pl.Hold(900 * time.Millisecond)
+
+	tt := ui.NewTester(d.view, 280, 42)
+	tt.SetWindowHidden(true)
+	d.visible = true
+	d.refreshView()
+	tt.Frame()
+	before := tt.Stats().Painted
+	tt.Advance(time.Second)
+	if tt.Stats().Painted != before {
+		t.Fatal("hidden taskbar kept repainting at the lyric boundary")
+	}
+
+	tt.SetWindowHidden(false)
+	tt.Frame()
+	if taskbarFrameHasInk(tt.Image()) {
+		t.Fatal("showing the taskbar skipped the prelude")
+	}
+	// Only the scheduled wakeup can reveal the first line without a playback event.
+	a.pl.Hold(time.Second)
+	tt.Advance(150 * time.Millisecond)
+	if !taskbarFrameHasInk(tt.Image()) {
+		t.Fatal("taskbar lyrics did not resume after showing the window")
+	}
+}
+
+// present must show the native taskbar window before setting visible and mounting
+// lyricCanvas; mounting while hidden used to initialize MyGo's WindowHidden to true
+// before Windows' first SurfaceShown was elided, freezing playback updates.
+func TestTaskbarLyricsPresentShowsBeforeMountingCanvas(t *testing.T) {
+	a, d := taskbarLyricsViewFixture()
+	a.win = nil
+	d.win, d.ready, d.visible = new(mygo.Window), true, false
+	d.placement = taskbarLyricsPlacement{parent: 1, width: 280, height: 42}
+
+	origPlace, origShow := placeTaskbarLyrics, showTaskbarLyrics
+	defer func() { placeTaskbarLyrics, showTaskbarLyrics = origPlace, origShow }()
+
+	placeTaskbarLyrics = func(*mygo.Window, taskbarLyricsPlacement) error { return nil }
+	var steps []string
+	showTaskbarLyrics = func(*mygo.Window) {
+		if d.visible {
+			t.Error("d.visible was already true when showing the taskbar window")
+		}
+		steps = append(steps, "show")
+	}
+
+	tt := ui.NewTester(func() {
+		d.view()
+		ui.Effect(func() {
+			d.observeView()
+			if d.visible {
+				steps = append(steps, "mount")
+			}
+		})
+	}, 280, 42)
+	tt.Frame()
+
+	d.present()
+	tt.Frame()
+	if len(steps) != 2 || steps[0] != "show" || steps[1] != "mount" {
+		t.Fatalf("present order = %v, want [show mount]", steps)
+	}
 }
 
 // An unrelated app update does not repaint the paused taskbar lyric canvas.
@@ -344,6 +434,7 @@ func TestTaskbarLyricsFrames(t *testing.T) {
 		{"chinese-compact-light", "[00:01]我们一起听音乐\n[00:12]让歌声陪伴远方", "", "", 240, 28, false, 3 * time.Second, false, false},
 		{"chinese-unrecognized-light", "[00:44.16]那个样子\n[00:48.39]友情 在积蓄", "", "", 280, 42, false, 45 * time.Second, false, false},
 		{"instrumental-light", "[00:00:00]此歌曲为没有填词的纯音乐，请您欣赏", "", "", 280, 42, false, 0, false, false},
+		{"japanese-compact", "", "[00:01]不要停止描绘明天", "[1000,6000]明日(1000,2000)を描くことを止めないで(3000,4000)", 240, 28, true, 3 * time.Second, false, false},
 		{"translation-dark", "[00:01]君をのせて 空へ続く道", "[00:01]伴随着你，走向天空的路", "", 280, 42, true, 3 * time.Second, false, false},
 		{"long-dark", "", "", "[1000,10000]我们一起走过漫长道路(1000,5000)直到音乐带我们走向远方(6000,5000)\n[20000,4000]让歌声陪伴远方(20000,4000)", 160, 42, true, 8 * time.Second, false, false},
 		{"compact-light", "[00:01]Stay with me through the night", "[00:01]留在我身边", "", 240, 28, false, 3 * time.Second, false, false},

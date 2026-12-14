@@ -21,6 +21,9 @@ func (d *taskbarLyrics) observeView() {
 func (d *taskbarLyrics) view() {
 	c := ui.Current()
 	c.Root().Style(s.Background(s.Transparent))
+	// Subscribe during the initial frame (while surface.out is still false) so
+	// WindowHidden never misses the first hidden-to-shown transition.
+	_ = c.WindowHidden()
 	ui.Show(func() bool {
 		d.observeView()
 		return d.a.settings.TaskbarLyrics && d.visible && d.a.pl.Current() != nil
@@ -69,7 +72,6 @@ func (d *taskbarLyrics) lyricCanvas(c *ui.Context) {
 		}
 		now, position, playing := c.Now(), d.a.pl.Position(), d.a.pl.Playing()
 		content := d.content(position)
-		state.step(track.ID, track.MID, d.revision, content, position, now, playing, c.Preferences().ReduceMotion || !playing)
 		var next time.Duration
 		if playing {
 			next = desktopLyricWake(content, position)
@@ -77,8 +79,12 @@ func (d *taskbarLyrics) lyricCanvas(c *ui.Context) {
 		current, previous, offset = taskbarLyricLayout{}, taskbarLyricLayout{}, 0
 		canvas.Repaint()
 		if content.text == "" || content.index < 0 && !d.a.pl.Instrumental() {
+			// Loading and prelude frames show nothing. Only scroll from a
+			// visible lyric, so the first line is already in place on arrival.
+			state = desktopLyricViewState{}
 			return next
 		}
+		state.step(track.ID, track.MID, d.revision, content, position, now, playing, c.Preferences().ReduceMotion || !playing)
 		size := c.Size().Peek()
 		rightAligned, dark = d.placement.rightAligned, d.dark
 		inset = taskbarLyricsCoverInset
@@ -86,16 +92,17 @@ func (d *taskbarLyrics) lyricCanvas(c *ui.Context) {
 			inset += taskbarInlineCoverSize(size.Height) + taskbarLyricsCoverGap
 		}
 		available = max(1, size.Width-inset-6)
-		family := d.a.settings.LyricsFont
-		if family == "" {
-			family = c.Theme().Font
+		lang := ""
+		if content.index >= 0 {
+			lang = d.translationPolicy.lang
 		}
+		families := d.a.lyricFamilies(c, lang)
 		reveal := state.rowReveal(now, content.activeRow, content.secondaryLine.Timed)
-		current = cache.taskbarLayout(content, position, dark, size.Height, reveal, family)
+		current = cache.taskbarLayout(content, position, dark, size.Height, reveal, families)
 		if !state.changed.IsZero() {
 			progress := min(1, float32(max(0, now.Sub(state.changed)))/float32(desktopLyricsFade))
 			offset = size.Height * (1 - progress) * (1 - progress) * (1 - progress)
-			previous = cache.taskbarLayout(state.previous, position, dark, size.Height, 1, family)
+			previous = cache.taskbarLayout(state.previous, position, dark, size.Height, 1, families)
 		}
 		activeLine, activeWidth := content.line, current.width
 		if content.activeRow == 1 {
@@ -198,10 +205,11 @@ func (d *taskbarLyrics) content(position time.Duration) desktopLyricContent {
 		return desktopLyricContent{index: -1}
 	}
 	lines, loaded := d.a.pl.Lyrics()
+	translation := d.translationPolicy.get(lines, taskbarLyricsTranslation)
 	if loaded && d.a.pl.Instrumental() {
 		return desktopLyricContent{index: -1, text: "纯音乐，请欣赏"}
 	}
-	return lyricAt(lines, loaded, position, true, d.translationPolicy.get(lines, taskbarLyricsTranslation))
+	return lyricAt(lines, loaded, position, true, translation)
 }
 
 // Han lyrics without a translation use current/next even when they contain none
@@ -243,14 +251,14 @@ type taskbarLyricLayout struct {
 }
 
 func (cache *externalLyricLayoutCache) taskbarLayoutDefault(content desktopLyricContent, position time.Duration, dark bool, height float32) taskbarLyricLayout {
-	return cache.taskbarLayout(content, position, dark, height, 1, "")
+	return cache.taskbarLayout(content, position, dark, height, 1, lyricFamilies{})
 }
 
-func (cache *externalLyricLayoutCache) taskbarLayout(content desktopLyricContent, position time.Duration, dark bool, height float32, rowReveal float32, family string) taskbarLyricLayout {
+func (cache *externalLyricLayoutCache) taskbarLayout(content desktopLyricContent, position time.Duration, dark bool, height float32, rowReveal float32, families lyricFamilies) taskbarLyricLayout {
 	if content.text == "" {
 		return taskbarLyricLayout{}
 	}
-	layout := cache.fittedTaskbarLayout(content, height, family)
+	layout := cache.fittedTaskbarLayout(content, height, families)
 	layout.activeRow = content.activeRow
 	color := radixGray(dark, 12)
 	if layout.words != nil {

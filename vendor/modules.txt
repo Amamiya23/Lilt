@@ -36,6 +36,10 @@ github.com/cloudflare/circl/math/mlsbset
 github.com/cloudflare/circl/sign
 github.com/cloudflare/circl/sign/ed25519
 github.com/cloudflare/circl/sign/ed448
+github.com/cloudflare/circl/sign/slhdsa
+github.com/cloudflare/circl/simd/keccakf1600
+github.com/cloudflare/circl/xof
+github.com/cloudflare/circl/xof/k12
 # github.com/ebitengine/purego v0.11.1
 ## explicit; go 1.25.0
 github.com/ebitengine/purego
@@ -43,13 +47,14 @@ github.com/ebitengine/purego/internal/cgo
 github.com/ebitengine/purego/internal/fakecgo
 github.com/ebitengine/purego/internal/strings
 github.com/ebitengine/purego/objc
-# github.com/egoist/mygo v1.0.0-beta.10
+# github.com/egoist/mygo v1.0.0-beta.12
 ## explicit; go 1.27.3
 github.com/egoist/mygo
 github.com/egoist/mygo/audio
 github.com/egoist/mygo/cmd/mygo
 github.com/egoist/mygo/i18n
 github.com/egoist/mygo/internal/accelerator
+github.com/egoist/mygo/internal/appbackend
 github.com/egoist/mygo/internal/bridge
 github.com/egoist/mygo/internal/contentrules
 github.com/egoist/mygo/internal/darwin
@@ -66,6 +71,7 @@ github.com/egoist/mygo/internal/i18ngen
 github.com/egoist/mygo/internal/i18nlink
 github.com/egoist/mygo/internal/imagesrc
 github.com/egoist/mygo/internal/inotify
+github.com/egoist/mygo/internal/jsexpr
 github.com/egoist/mygo/internal/keepstate
 github.com/egoist/mygo/internal/kqueue
 github.com/egoist/mygo/internal/l10n
@@ -88,6 +94,7 @@ github.com/egoist/mygo/internal/rope
 github.com/egoist/mygo/internal/scene
 github.com/egoist/mygo/internal/schemehost
 github.com/egoist/mygo/internal/schemestream
+github.com/egoist/mygo/internal/sessionproxy
 github.com/egoist/mygo/internal/shader
 github.com/egoist/mygo/internal/shaderir
 github.com/egoist/mygo/internal/shaderir/glsl
@@ -105,6 +112,7 @@ github.com/egoist/mygo/internal/uimigrate
 github.com/egoist/mygo/internal/uivet
 github.com/egoist/mygo/internal/unsupported
 github.com/egoist/mygo/internal/update
+github.com/egoist/mygo/internal/update/pq
 github.com/egoist/mygo/internal/vec
 github.com/egoist/mygo/internal/viewhost
 github.com/egoist/mygo/internal/watchdriver
@@ -182,6 +190,7 @@ go.digitalxero.dev/rpm
 ## explicit; go 1.26.0
 golang.org/x/crypto/argon2
 golang.org/x/crypto/blake2b
+golang.org/x/crypto/blake2s
 golang.org/x/crypto/cast5
 golang.org/x/crypto/cryptobyte
 golang.org/x/crypto/cryptobyte/asn1
@@ -200,9 +209,10 @@ golang.org/x/image/webp
 golang.org/x/net/http/httpproxy
 golang.org/x/net/idna
 golang.org/x/net/publicsuffix
-# golang.org/x/sys v0.48.0
+# golang.org/x/sys v0.50.0
 ## explicit; go 1.26.0
 golang.org/x/sys/cpu
+golang.org/x/sys/unix
 # golang.org/x/text v0.43.0
 ## explicit; go 1.26.0
 golang.org/x/text/encoding

@@ -552,7 +552,7 @@ func (a *app) playerBar() {
 							})
 					})
 					ui.Column().Style(style.Shrink(1), style.MinWidth(0), style.Gap(3)).Children(func() {
-						ui.Text(tr.Name).Style(style.FontSize(13.5), style.FontWeight(600), style.SingleLine(true))
+						musicText(tr.Name).Style(style.FontSize(13.5), style.FontWeight(600), style.SingleLine(true))
 						subtitle := ui.NewMemo(func() string {
 							a.viewRevision()
 							switch {
@@ -581,8 +581,7 @@ func (a *app) playerBar() {
 				})
 				info.OnClick(func() {
 					a.npFrom = cover.LayoutBounds()
-					a.nowPlaying = true
-					a.refreshView()
+					a.setNowPlaying(true)
 				})
 				a.likeButton(tr, 16, p.muted, playerSurface).Style(style.Margin(0, 0, 0, 4), style.NoShrink(true))
 			})

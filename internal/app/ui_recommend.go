@@ -61,21 +61,17 @@ func (a *app) songShelvesAnswered(d *songShelfData, shelves []qqmusic.SongShelf,
 	a.shelfPagers = nil
 }
 
-// Account changes discard personal snapshots, including those in Back and Forward.
+// Account changes discard personal snapshots, including those in history.
 func (a *app) clearSongShelves() {
 	a.songShelves = nil
 	a.shelfPagers = nil
 	if a.route.page == pageSongShelf {
 		a.route = route{page: pageHome}
+		a.history = nil
 	}
 	isShelf := func(r route) bool { return r.page == pageSongShelf }
 	a.history = slices.DeleteFunc(a.history, isShelf)
-	a.forward = slices.DeleteFunc(a.forward, isShelf)
-	for r := range a.pageStates {
-		if isShelf(r) {
-			delete(a.pageStates, r)
-		}
-	}
+	a.prunePageStates()
 }
 
 func songShelfColumns(w float32) int {
@@ -293,8 +289,8 @@ func (a *app) songShelfRow(shelf *qqmusic.SongShelf, i int, allowHover func() bo
 				if current {
 					name = radixGreen(p.dark, 11)
 				}
-				ui.Text(tr.Name).Style(style.FontSize(13.5), style.FontWeight(500), style.TextColor(name), style.SingleLine(true))
-				ui.Text(tr.ArtistNames()).Style(style.FontSize(12), style.TextColor(p.muted), style.SingleLine(true))
+				mediumMusicText(tr.Name).Style(style.FontSize(13.5), style.TextColor(name), style.SingleLine(true))
+				musicText(tr.ArtistNames()).Style(style.FontSize(12), style.TextColor(p.muted), style.SingleLine(true))
 			})
 		})
 		a.rowLikeButton(tr, 14, p.muted, revealed)

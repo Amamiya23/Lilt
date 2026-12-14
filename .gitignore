@@ -1,13 +1,11 @@
 /build/
 /.mygo/
 mygo_windows_*.syso
-/netease-music-mygo
 /node_modules/
 /.tools/
 /lilt
 /lilt.exe
 /design/
-/docs/plans/
 
 debug.log
 RELEASING.md

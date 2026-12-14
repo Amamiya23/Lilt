@@ -79,7 +79,7 @@ func TestSidebarSettingsPage(t *testing.T) {
 				if a.route.page != pageSettings || a.settingsWin != nil || a.accountMenuOpen().Peek() || a.login.open {
 					t.Fatalf("settings did not open in the main window: route %+v", a.route)
 				}
-				if len(a.history) != 1 {
+				if len(a.history) != 0 {
 					t.Fatalf("settings history = %v", a.history)
 				}
 			}
@@ -87,50 +87,42 @@ func TestSidebarSettingsPage(t *testing.T) {
 			a.nowPlaying = true
 			a.openSettings()
 			tt.Frame()
-			if a.nowPlaying || len(a.history) != 1 {
+			if a.nowPlaying || len(a.history) != 0 {
 				t.Fatal("reopening settings did not dismiss Now Playing without duplicating history")
 			}
 		})
 	}
 }
 
-// Back and Forward restore the actual scroll positions of both settings and the music page.
-func TestSettingsNavigationRestoresScroll(t *testing.T) {
+// Switching between Settings and Charts starts each root at the top and leaves Back inactive.
+func TestSettingsNavigationResetsScroll(t *testing.T) {
 	if runtime.GOOS == "darwin" {
 		t.Skip("macOS opens a native settings window")
 	}
 	a := newTestApp()
 	a.settings = defaultSettings()
-	var cards []string
 	for i := range 40 {
 		name := fmt.Sprintf("浏览歌单%02d", i+1)
-		cards = append(cards, name)
 		a.charts = append(a.charts, qqmusic.Playlist{ID: int64(i + 1), Name: name})
 	}
-	a.open(route{page: pageCharts})
+	a.switchRoot(route{page: pageCharts})
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
-	tt.Scroll(ui.Point{X: 1000, Y: 550}, 0, 600)
-	tt.Frame()
-	card, cardAt := visibleNavigationItem(t, tt, cards)
-	a.openSettings()
-	tt.Frame()
-	tt.Scroll(ui.Point{X: 1000, Y: 550}, 0, 500)
-	tt.Frame()
-	control, controlAt := visibleNavigationItem(t, tt, []string{"更改缓存目录", "选择进度条特效", "选择动态背景"})
-	for range 2 {
+	for _, label := range []string{"设置", "排行榜", "设置"} {
+		tt.Scroll(ui.Point{X: 1000, Y: 550}, 0, 500)
+		tt.Frame()
+		if !a.topEdge() {
+			t.Fatalf("%+v did not scroll", a.route)
+		}
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
 		tt.Key(0, ui.KeyBack)
 		tt.Frame()
-		if a.route.page != pageCharts {
-			t.Fatalf("Back opened %+v", a.route)
+		if !tt.Checked(label) || a.topEdge() || len(a.history) != 0 {
+			t.Fatalf("%s: route %+v, scrolled %v, history %v", label, a.route, a.topEdge(), a.history)
 		}
-		assertNavigationPosition(t, tt, card, cardAt)
-		tt.Key(0, ui.KeyForward)
-		tt.Frame()
-		if a.route.page != pageSettings {
-			t.Fatalf("Forward opened %+v", a.route)
-		}
-		assertNavigationPosition(t, tt, control, controlAt)
 	}
 }
 
@@ -147,14 +139,14 @@ func TestSettingsPageSpaceTogglesControl(t *testing.T) {
 	a.pl.Attach(out)
 	defer out.Close()
 	tt := ui.NewTester(a.view, 1180, 780)
-	if err := tt.Click("切换热评"); err != nil {
+	if err := tt.Click("切换播放操作淡入淡出"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	before := a.settings.HotComments
+	before := a.settings.PlaybackFade
 	tt.Key(0, ui.KeySpace)
 	tt.Frame()
-	if a.settings.HotComments == before || !a.pl.Playing() {
+	if a.settings.PlaybackFade == before || !a.pl.Playing() {
 		t.Fatal("Space was taken from the focused setting by the playback shortcut")
 	}
 	b, err := os.ReadFile(a.settings.path)
@@ -162,8 +154,108 @@ func TestSettingsPageSpaceTogglesControl(t *testing.T) {
 		t.Fatal(err)
 	}
 	var saved settings
-	if err := json.Unmarshal(b, &saved); err != nil || saved.HotComments != a.settings.HotComments {
+	if err := json.Unmarshal(b, &saved); err != nil || saved.PlaybackFade != a.settings.PlaybackFade {
 		t.Fatalf("keyboard change was not saved: %v", err)
+	}
+}
+
+func saveSettingsFrame(t *testing.T, name string, tt *ui.Tester) {
+	t.Helper()
+	dir := os.Getenv("NM_FRAMES")
+	if dir == "" {
+		return
+	}
+	f, err := os.Create(filepath.Join(dir, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = png.Encode(f, tt.Image())
+	closeErr := f.Close()
+	if err != nil || closeErr != nil {
+		t.Fatalf("write frame: %v, %v", err, closeErr)
+	}
+}
+
+// Switching appearance across a theme rebuild keeps the segmented capsule sliding from its live position.
+func TestSettingsAppearanceSlideAcrossTheme(t *testing.T) {
+	originalSetSource := setThemeSource
+	t.Cleanup(func() { setThemeSource = originalSetSource })
+	setThemeSource = func(mygo.ThemeSource) {}
+
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.settings.Appearance = "light"
+	a.settings.path = filepath.Join(t.TempDir(), "settings.json")
+	a.route = route{page: pageSettings}
+	tt := ui.NewTester(a.view, 1100, 780)
+	tt.SetDark(false)
+	tt.Frame()
+	if err := tt.Click("深色"); err != nil {
+		t.Fatal(err)
+	}
+	tt.SetDark(true)
+	tt.Frame()
+	if !tt.Animating() {
+		t.Fatal("switching appearance across themes lost the segmented slide animation")
+	}
+	// Clicking back mid-slide should continue from the live intermediate position rather than jumping back to index 2.
+	tt.Advance(60 * time.Millisecond)
+	if err := tt.Click("浅色"); err != nil {
+		t.Fatal(err)
+	}
+	if a.appearanceSlide.from <= 1 || a.appearanceSlide.from >= 2 {
+		t.Fatalf("mid-slide rebuild started from %v, want an intermediate position in (1, 2)", a.appearanceSlide.from)
+	}
+	tt.SetDark(false)
+	tt.Frame()
+	if !tt.Animating() {
+		t.Fatal("reversing appearance mid-slide lost the segmented slide animation")
+	}
+	tt.Advance(450 * time.Millisecond)
+	if tt.Animating() || tt.FrameRequested() {
+		t.Fatal("appearance slide did not settle after theme switch")
+	}
+}
+
+// Navigating the quality menu leaves playback settings alone until Enter commits the choice.
+func TestSettingsQualityKeyboard(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		a := newTestApp()
+		a.settings = defaultSettings()
+		a.settings.Quality = "lossless"
+		a.settings.path = filepath.Join(t.TempDir(), "settings.json")
+		a.tray = &mygo.Tray{}
+		a.route = route{page: pageSettings}
+		tt := ui.NewTester(a.view, 1100, 780)
+		tt.SetDark(dark)
+		tt.Frame()
+		if err := tt.Focus("选择音质"); err != nil {
+			t.Fatal(err)
+		}
+		for _, key := range []ui.Key{ui.KeyEscape, ui.KeyEnter} {
+			tt.Key(0, ui.KeyEnter)
+			tt.Frame()
+			tt.Key(0, ui.KeyDown)
+			tt.Frame()
+			if a.settings.Quality != "lossless" || !tt.Focused("Hi-Res（FLAC）") {
+				t.Fatal("moving focus should preview Hi-Res and keep the lossless setting")
+			}
+			if key == ui.KeyEscape {
+				name := "settings-quality-keyboard-light.png"
+				if dark {
+					name = "settings-quality-keyboard-dark.png"
+				}
+				saveSettingsFrame(t, name, tt)
+			}
+			tt.Key(0, key)
+			tt.Frame()
+			if !tt.Focused("选择音质") || a.route.page != pageSettings {
+				t.Fatal("closing the quality menu did not return to the settings control")
+			}
+		}
+		if a.settings.Quality != "hires" {
+			t.Fatal("Enter did not apply Hi-Res")
+		}
 	}
 }
 
@@ -229,7 +321,7 @@ func TestSettingsPageFrames(t *testing.T) {
 			a.settings = defaultSettings()
 			a.tray = &mygo.Tray{}
 			a.pl.Cue([]qqmusic.Track{{ID: 1, Name: "宝船", Artists: []qqmusic.Artist{{Name: "DOUDOU"}}, Duration: 200000}})
-			a.open(route{page: pageSettings})
+			a.switchRoot(route{page: pageSettings})
 			tt := ui.NewTester(a.view, float32(width), 780)
 			tt.SetDark(dark)
 			tt.Frame()
@@ -239,15 +331,7 @@ func TestSettingsPageFrames(t *testing.T) {
 					tt.Frame()
 				}
 				name := fmt.Sprintf("settings-page-%d-dark-%t-bottom-%t.png", width, dark, bottom)
-				f, err := os.Create(filepath.Join(dir, name))
-				if err != nil {
-					t.Fatal(err)
-				}
-				err = png.Encode(f, tt.Image())
-				closeErr := f.Close()
-				if err != nil || closeErr != nil {
-					t.Fatalf("write frame: %v, %v", err, closeErr)
-				}
+				saveSettingsFrame(t, name, tt)
 			}
 		}
 	}
@@ -672,9 +756,16 @@ func TestMainWindowCloseUsesConfiguredExitBehavior(t *testing.T) {
 	tt := ui.NewTester(a.settingsView, 560, 2000)
 	tt.Frame()
 	// Verify both the default hide behavior and the real settings control.
+	hideLabel := "关闭主窗口时最小化到托盘"
+	switch runtime.GOOS {
+	case "darwin":
+		hideLabel = "关闭主窗口时保持后台运行"
+	case "linux":
+		hideLabel = "关闭主窗口时隐藏到托盘"
+	}
 	for _, exit := range []bool{false, true} {
 		if exit {
-			if err := tt.Click("退出应用"); err != nil {
+			if err := tt.Click(hideLabel); err != nil {
 				t.Fatal(err)
 			}
 			tt.Frame()

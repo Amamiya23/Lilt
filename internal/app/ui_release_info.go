@@ -42,7 +42,19 @@ func (a *app) albumMetaRow(al *qqmusic.AlbumProfile) {
 				return false
 			}
 			font := style.Of(style.Font(c.Theme().Font), style.FontSize(13))
-			return width > 0 && ui.ShapeText(al.ArtistNames()+meta+" · "+notice, font, 0).Width <= width-2
+			spans := make([]ui.Span, 0, len(al.Artists)*2+1)
+			for i, artist := range al.Artists {
+				if i > 0 {
+					spans = append(spans, ui.Span{Text: ", "})
+				}
+				var st style.Attr
+				if f := musicFont(musicLanguage(artist.Name)); f != "" {
+					st = style.Font(f)
+				}
+				spans = append(spans, ui.Span{Text: artist.Name, Style: st})
+			}
+			spans = append(spans, ui.Span{Text: meta + " · " + notice})
+			return width > 0 && ui.ShapeRichText(spans, font, 0).Width <= width-2
 		}, func(inline bool) {
 			ui.RichText(func() {
 				for i, artist := range al.Artists {
@@ -77,7 +89,7 @@ func (a *app) releaseInfoButton(notice string) {
 	}
 	p := a.pal
 	b := ui.ButtonBase().Key("release-info").Label("发行信息")
-	open := readingPopover(b, nil, readingHoverDelay, false, func(panel ui.Element) {
+	open := a.readingPopover(b, nil, readingHoverDelay, false, func(panel ui.Element) {
 		const textSize, leading, gutter, chrome = 13, 1.6, 12, 34
 		font := func() style.Attr {
 			return style.Of(style.Font(c.Theme().Font), style.FontSize(textSize), style.LineHeight(leading))
@@ -91,7 +103,7 @@ func (a *app) releaseInfoButton(notice string) {
 			}
 		})
 		a.styleReadingPopover(panel, func() float32 { return measure.Get().Width }).Label("发行信息详情")
-		ui.ScrollView().Key("release-info-scroll").Style(style.Height(func() style.Length {
+		ui.ScrollView().Key("release-info-scroll").ScrollbarStyle(compactScrollbarStyle()).Style(style.Height(func() style.Length {
 			height := min(measure.Get().Height, max(textSize*leading, min(float32(320), c.Size().Get().Height*0.45)-32))
 			return style.Px(height)
 		}), style.Padding(0, gutter, 0, 0)).Focusable().Label("发行信息内容").Children(func() {

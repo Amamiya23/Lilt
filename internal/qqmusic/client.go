@@ -464,6 +464,9 @@ func albumCover(mid string) string {
 	}
 	return "https://y.gtimg.cn/music/photo_new/T002R500x500M000" + mid + ".jpg?max_age=2592000"
 }
+// Cover returns the portrait used by artist detail and Smartbox.
+func (ar Artist) Cover() string { return artistCover(ar.MID) }
+
 func artistCover(mid string) string {
 	if mid == "" {
 		return ""

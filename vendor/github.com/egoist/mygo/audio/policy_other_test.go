@@ -53,7 +53,7 @@ func TestOtherPlatformsColdOpenRemainsFixedRate(t *testing.T) {
 	outputRate = 96000 // simulate stale state before a reopen
 	runOnce.Do(func() {})
 	testMode = false
-	openOutput = func(_ time.Duration, rate int) (device, int, error) {
+	openOutput = func(_ time.Duration, rate int) (device, int, int, error) {
 		if rate != defaultOutputRate {
 			t.Fatalf("non-desktop opened at %d", rate)
 		}
@@ -62,7 +62,7 @@ func TestOtherPlatformsColdOpenRemainsFixedRate(t *testing.T) {
 				t.Fatal("non-desktop cold open inserted silence")
 			}
 			return errRetry
-		}}, 480, nil
+		}}, 480, rate, nil
 	}
 	playOutput()
 }

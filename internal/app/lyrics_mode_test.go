@@ -324,7 +324,7 @@ func TestLyricTranslationPolicyPublication(t *testing.T) {
 		var cache lyricTranslationPolicy
 		chinese := []lyrics.Line{{Text: "我们"}}
 		japanese := []lyrics.Line{{Text: "かな", Translation: "我们"}}
-		if cache.get(chinese, policy) || !cache.get(japanese, policy) || cache.get(chinese, policy) {
+		if cache.get(chinese, policy) || !cache.get(japanese, policy) || cache.lang != "ja" || cache.get(chinese, policy) || cache.lang != "" {
 			t.Fatal("language decision remained attached to an earlier lyric publication")
 		}
 	}
@@ -362,7 +362,7 @@ func TestLyricLayoutCacheInputs(t *testing.T) {
 // Changing desktop content, size, width or theme must replace its corresponding retained layers.
 func TestDesktopLyricLayoutsRefreshInputs(t *testing.T) {
 	content := desktopLyricContent{text: "Stay with me", translation: "留在我身边"}
-	size, width, color, family := float32(32), float32(300), radixPaper, "sans-serif"
+	size, width, color, family := float32(32), float32(300), radixPaper, lyricFamilies{"sans-serif", "sans-serif"}
 	var cache externalLyricLayoutCache
 	layout := cache.desktopLayouts(content, 0, size, width, color, 1, family)
 	for _, change := range []struct {
@@ -375,7 +375,7 @@ func TestDesktopLyricLayoutsRefreshInputs(t *testing.T) {
 		{"preview", func() { content.translation, content.preview = "", "Next sentence" }, func(a, b desktopLyricLayouts) bool { return b.translation == nil && b.preview != nil }},
 		{"font size", func() { size = 40 }, func(a, b desktopLyricLayouts) bool { return a.outline != b.outline && a.preview != b.preview }},
 		{"width", func() { width = 150 }, func(a, b desktopLyricLayouts) bool { return a.outline != b.outline && a.preview != b.preview }},
-		{"font family", func() { family = "serif" }, func(a, b desktopLyricLayouts) bool { return a.outline != b.outline }},
+		{"font family", func() { family.original = "serif" }, func(a, b desktopLyricLayouts) bool { return a.outline != b.outline && a.preview != b.preview }},
 		{"color", func() { color = radixGray(true, 12) }, func(a, b desktopLyricLayouts) bool {
 			return a.text == b.text && a.preview == b.preview && a.color != b.color && a.previewColor != b.previewColor
 		}},
@@ -388,6 +388,43 @@ func TestDesktopLyricLayoutsRefreshInputs(t *testing.T) {
 				t.Fatal("desktop lyric retained a stale content or style layer")
 			}
 		})
+	}
+}
+
+// Changing the original font must reshape sung words and outlines without changing the translation.
+func TestExternalLyricOriginalFont(t *testing.T) {
+	content := desktopLyricContent{text: "明日を", translation: "明天", line: lyrics.Line{
+		Timed: true, Words: []lyrics.Word{{Text: "明日"}, {Text: "を"}},
+	}}
+	var cache externalLyricLayoutCache
+	render := func(original string) (desktopLyricLayouts, taskbarLyricLayout) {
+		families := lyricFamilies{original: original, translation: "sans-serif"}
+		return cache.desktopLayouts(content, 0, 32, 500, radixPaper, 1, families),
+			cache.taskbarLayout(content, 0, true, 64, 1, families)
+	}
+	d1, t1 := render("sans-serif")
+	d2, t2 := render("serif")
+	if d1.words == d2.words || d1.outline == d2.outline || d1.translation != d2.translation {
+		t.Fatal("desktop original and translation did not retain independent fonts")
+	}
+	if t1.words == t2.words || t1.outline == t2.outline || t1.secondary != t2.secondary {
+		t.Fatal("taskbar original and translation did not retain independent fonts")
+	}
+}
+
+// Switching lyric publications must refresh cached language detection, including clearing back to empty.
+func TestLyricLanguageCachePublication(t *testing.T) {
+	var cache lyricLanguageCache
+	chinese := []lyrics.Line{{Text: "我们"}}
+	japanese := []lyrics.Line{{Text: "かな"}}
+	if got := cache.get(chinese); got != "" {
+		t.Fatalf("chinese language = %q, want empty", got)
+	}
+	if got := cache.get(japanese); got != "ja" {
+		t.Fatalf("japanese language = %q, want ja", got)
+	}
+	if got := cache.get(nil); got != "" {
+		t.Fatalf("empty lyrics language = %q, want empty", got)
 	}
 }
 

@@ -9,6 +9,62 @@ import (
 	"time"
 )
 
+// A device that rejects the source rate must use its fallback clock for both pre-roll and music.
+func TestFallbackOutputClock(t *testing.T) {
+	resetOutputTest(t)
+	p := testSong(96000).SetPrimary(true)
+	p.Play()
+	runOnce.Do(func() {})
+	testMode = false
+	d := &rateTestDevice{}
+	var attempts []int
+	openOutput = func(_ time.Duration, rate int) (device, int, int, error) {
+		attempts = append(attempts, rate)
+		if rate != 48000 {
+			return nil, 0, 0, errUnsupported
+		}
+		return d, rate/5 + 480, rate, nil
+	}
+	d.writeFn = func(out []float32) error {
+		if OutputRate() != 48000 || p.v.at() != 960 {
+			t.Fatalf("output %d Hz, source advanced by %v frames", OutputRate(), p.v.at())
+		}
+		if slices.ContainsFunc(out[:48000/5*channels], func(s float32) bool { return s != 0 }) {
+			t.Fatal("music started before the end of pre-roll")
+		}
+		return errRetry
+	}
+	playOutput()
+	if !slices.Equal(attempts, []int{96000, 48000}) || !d.closed || OutputRate() != 0 || p.v.at() != 960 {
+		t.Fatalf("opens %v, closed %v, rate %d, position %v", attempts, d.closed, OutputRate(), p.v.at())
+	}
+}
+
+// Seeking at a native rate must blend the old and new samples over five milliseconds.
+func TestNativeRateSeekRamp(t *testing.T) {
+	for _, rate := range []int{44100, 96000} {
+		t.Run(fmt.Sprint(rate), func(t *testing.T) {
+			resetOutputTest(t)
+			samples := make([]float32, rate*channels)
+			for i := range samples {
+				samples[i] = .5
+				if i >= len(samples)/2 {
+					samples[i] = -.5
+				}
+			}
+			p := NewSound(rate, channels, samples).Play()
+			mixTest(make([]float32, 16*channels))
+			p.Seek(time.Second / 2)
+			n := rate / 200
+			out := make([]float32, (n+1)*channels)
+			mixTest(out)
+			if out[0] != .5 || out[(n/2)*channels] != 0 || out[n*channels] != -.5 {
+				t.Fatalf("seek ramp at start, midpoint and end: %v, %v, %v", out[0], out[(n/2)*channels], out[n*channels])
+			}
+		})
+	}
+}
+
 func TestNativeRatePreroll(t *testing.T) {
 	for _, rate := range []int{44100, 48000, 88200, 96000, 192000} {
 		t.Run(fmt.Sprint(rate), func(t *testing.T) {
@@ -92,7 +148,7 @@ func TestRateChangeClosesIdleDeviceAndColdStartWarms(t *testing.T) {
 	testMode = false
 	next := testSong(96000).SetPrimary(true)
 	var devices []*rateTestDevice
-	openOutput = func(ahead time.Duration, rate int) (device, int, error) {
+	openOutput = func(ahead time.Duration, rate int) (device, int, int, error) {
 		if len(devices) > 0 && !devices[len(devices)-1].closed {
 			t.Fatal("opened before closing previous device")
 		}
@@ -125,7 +181,7 @@ func TestRateChangeClosesIdleDeviceAndColdStartWarms(t *testing.T) {
 			return nil
 		}
 		devices = append(devices, d)
-		return d, rate / 100, nil
+		return d, rate / 100, rate, nil
 	}
 	playOutput()
 	if !devices[0].closed {
@@ -178,11 +234,11 @@ func TestColdReopenAtSameRate(t *testing.T) {
 	runOnce.Do(func() {})
 	testMode = false
 	d := &rateTestDevice{}
-	openOutput = func(ahead time.Duration, rate int) (device, int, error) {
+	openOutput = func(ahead time.Duration, rate int) (device, int, int, error) {
 		if rate != 96000 {
 			t.Fatalf("reopened at %d", rate)
 		}
-		return d, 96000/5 + 7, nil
+		return d, 96000/5 + 7, rate, nil
 	}
 	d.writeFn = func(b []float32) error {
 		if slices.ContainsFunc(b[:96000/5*2], func(x float32) bool { return x != 0 }) {
@@ -221,7 +277,7 @@ func TestLongPauseClosesAndResumesAtNativeRate(t *testing.T) {
 				writes := 0
 				pausedAt := float64(0)
 				var previous *rateTestDevice
-				openOutput = func(ahead time.Duration, gotRate int) (device, int, error) {
+				openOutput = func(ahead time.Duration, gotRate int) (device, int, int, error) {
 					if gotRate != rate {
 						t.Fatalf("open rate %d, want native %d", gotRate, rate)
 					}
@@ -268,7 +324,7 @@ func TestLongPauseClosesAndResumesAtNativeRate(t *testing.T) {
 						return nil
 					}
 					previous = d
-					return d, rate / 100, nil
+					return d, rate / 100, rate, nil
 				}
 				playOutput()
 				if !previous.closed || outputState != outputClosed || deviceRate != 0 || p.v.active || p.Playing() {
@@ -303,9 +359,9 @@ func TestShortPauseResumesWithoutPrerollOrReopen(t *testing.T) {
 	writes := 0
 	opens := 0
 	d := &rateTestDevice{}
-	openOutput = func(ahead time.Duration, rate int) (device, int, error) {
+	openOutput = func(ahead time.Duration, rate int) (device, int, int, error) {
 		opens++
-		return d, rate / 100, nil
+		return d, rate / 100, rate, nil
 	}
 	d.writeFn = func(buf []float32) error {
 		writes++
@@ -345,24 +401,24 @@ func TestTrackChangesDuringDeviceOpen(t *testing.T) {
 	testMode = false
 	next := testSong(96000).SetPrimary(true)
 	stale := &rateTestDevice{writeFn: func([]float32) error { t.Fatal("consumed music before reopening at new rate"); return nil }}
-	openOutput = func(ahead time.Duration, rate int) (device, int, error) {
+	openOutput = func(ahead time.Duration, rate int) (device, int, int, error) {
 		if rate != 44100 || outputState != outputOpening {
 			t.Fatal("unexpected opening state")
 		}
 		first.Pause()
 		next.Play()
-		return stale, 441, nil
+		return stale, 441, rate, nil
 	}
 	playOutput()
 	if !stale.closed || next.v.at() != 0 || outputState != outputClosed {
 		t.Fatal("stale opening was not discarded safely")
 	}
 	fresh := &rateTestDevice{}
-	openOutput = func(ahead time.Duration, rate int) (device, int, error) {
+	openOutput = func(ahead time.Duration, rate int) (device, int, int, error) {
 		if rate != 96000 {
 			t.Fatal("replacement did not use new rate")
 		}
-		return fresh, 960, nil
+		return fresh, 960, rate, nil
 	}
 	fresh.writeFn = func(buf []float32) error {
 		if slices.ContainsFunc(buf, func(x float32) bool { return x != 0 }) || next.v.at() != 0 {

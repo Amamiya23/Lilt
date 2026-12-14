@@ -156,20 +156,33 @@ func (cache *externalLyricLayoutCache) retainedWords(words []lyrics.Word, font l
 }
 
 // Player publishes complete replacement slices. Holding the first line keeps
-// that publication alive and lets each external window scan its language once.
+// that publication alive and lets each view scan its language once.
+type lyricLanguageCache struct {
+	first *lyrics.Line
+	count int
+	lang  string
+}
+
+func (cache *lyricLanguageCache) get(lines []lyrics.Line) string {
+	first := firstLine(lines)
+	if first != cache.first || len(lines) != cache.count {
+		cache.first, cache.count, cache.lang = first, len(lines), originalLyricsLanguage(lines)
+	}
+	return cache.lang
+}
+
 type lyricTranslationPolicy struct {
 	first *lyrics.Line
 	count int
 	value bool
+	lang  string
 }
 
 func (cache *lyricTranslationPolicy) get(lines []lyrics.Line, policy func([]lyrics.Line) bool) bool {
-	var first *lyrics.Line
-	if len(lines) > 0 {
-		first = &lines[0]
-	}
+	first := firstLine(lines)
 	if first != cache.first || len(lines) != cache.count {
 		cache.first, cache.count, cache.value = first, len(lines), policy(lines)
+		cache.lang = originalLyricsLanguage(lines)
 	} else if first == nil {
 		return policy(lines)
 	}

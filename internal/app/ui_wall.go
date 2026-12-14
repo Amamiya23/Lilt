@@ -155,12 +155,20 @@ func (a *app) wallSong(tr *qqmusic.Track, art *artwork, top, h float32) {
 				}
 			})
 			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-				ui.Text(tr.Name).Style(s.FontSize(26), s.FontWeight(800), s.LetterSpacing(-0.4), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+				musicText(tr.Name).Style(s.FontSize(26), s.FontWeight(800), s.LetterSpacing(-0.4), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 				a.likeButton(tr, 20, white.Alpha(0.7), mediaSurface)
 				a.songMenu(tr, 20, white.Alpha(0.7), mediaSurface).Style(s.Margin(0, -8, 0, 0))
 			})
 			a.artistLinks(tr, white.Alpha(0.6), white, true).Style(s.FontSize(14), s.SingleLine(true))
 			position := a.playbackPosition()
+			var langCache lyricLanguageCache
+			type wallLyricStyle struct{ font, lang string }
+			lyricStyle := ui.NewMemo(func() wallLyricStyle {
+				a.viewRevision()
+				lines, _ := pl.Lyrics()
+				lang := langCache.get(lines)
+				return wallLyricStyle{a.originalLyricsFont(lang, a.lyricsFamily(c)), lang}
+			})
 			stanza := ui.NewMemo(func() [2]string {
 				a.viewRevision()
 				lines, _ := pl.Lyrics()
@@ -174,9 +182,11 @@ func (a *app) wallSong(tr *qqmusic.Track, art *artwork, top, h float32) {
 				}
 				return result
 			})
-			ui.Text(func() string { return stanza.Get()[0] }).Style(s.FontSize(17), s.FontWeight(700), s.TextColor(white.Alpha(0.85)),
+			lyricFont := func() string { return lyricStyle.Get().font }
+			lyricLang := func() string { return lyricStyle.Get().lang }
+			ui.Text(func() string { return stanza.Get()[0] }).Lang(lyricLang).Style(s.Font(lyricFont), s.FontSize(17), s.FontWeight(700), s.TextColor(white.Alpha(0.85)),
 				s.MaxLines(2), s.Margin(14, 0, 0, 0), s.Invisible(func() bool { return stanza.Get()[0] == "" }))
-			ui.Text(func() string { return stanza.Get()[1] }).Style(s.FontSize(14), s.FontWeight(600), s.TextColor(white.Alpha(0.38)), s.SingleLine(true))
+			ui.Text(func() string { return stanza.Get()[1] }).Lang(lyricLang).Style(s.Font(lyricFont), s.FontSize(14), s.FontWeight(600), s.TextColor(white.Alpha(0.38)), s.SingleLine(true))
 		})
 	})
 }
@@ -437,9 +447,9 @@ func (a *app) wallTile(tr *qqmusic.Track, i int, x float32, playing, hovered, pr
 			ui.Column().Key("caption").Style(fullPlaybackLayer(), s.Radius(12), s.Padding(8), s.Gap(1), s.Justify(s.End),
 				s.TextColor(white), ui.GradientFill(ui.LinearGradient{From: radixInk.Alpha(0.78), To: s.Transparent, Angle: 0})).
 				PassThrough(true).Children(func() {
-				ui.Text(tr.Name).Style(s.FontSize(12), s.FontWeight(700), s.SingleLine(true))
+				musicText(tr.Name).Style(s.FontSize(12), s.FontWeight(700), s.SingleLine(true))
 				if names := tr.ArtistNames(); names != "" {
-					ui.Text(names).Style(s.FontSize(10.5), s.TextColor(white.Alpha(0.7)), s.SingleLine(true))
+					musicText(names).Style(s.FontSize(10.5), s.TextColor(white.Alpha(0.7)), s.SingleLine(true))
 				}
 			})
 		})

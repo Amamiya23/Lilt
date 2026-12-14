@@ -36,6 +36,7 @@ func (a *app) section(title string) ui.Element {
 }
 
 func (a *app) homePage() {
+	a.watchDailyRollover()
 	c := ui.Current()
 	hasShelves := a.songShelves != nil && len(a.songShelves.shelves) > 0
 	// Keep the daily card's first-load space until the rest of Home answers.
@@ -73,7 +74,7 @@ func (a *app) homePage() {
 			a.homeSkeleton(a.pageShimmer())
 			return
 		}
-		a.dailyCard(now, allowHover)
+		a.dailyCard(a.dailyCardDate(now), allowHover)
 		a.songShelfSection(0, 1, allowHover)
 
 		if len(a.recPlaylists) > 0 {
@@ -419,6 +420,11 @@ func (a *app) nowPlayingBars(color style.Color) {
 }
 
 func (a *app) trackRow(tracks []qqmusic.Track, i int, pid int64, playing, covers, wide bool, glide *hoverGlideTarget, allowHover func() bool) ui.Element {
+	return a.trackRowWithSource(tracks, i, pid, playing, covers, wide, glide, allowHover, a.route.page == pageSearch && a.route.kind == searchMine)
+}
+
+func (a *app) trackRowWithSource(tracks []qqmusic.Track, i int, pid int64, playing, covers, wide bool, glide *hoverGlideTarget, allowHover func() bool, local bool) ui.Element {
+	search := a.route.page == pageSearch
 	tr := &tracks[i]
 	p := a.pal
 	row := ui.ButtonBase().Style(style.Height(trackRowHeight), style.Padding(0, 12, 0, 12), style.Gap(14), style.Radius(10), style.Align(style.Center)).
@@ -429,54 +435,83 @@ func (a *app) trackRow(tracks []qqmusic.Track, i int, pid int64, playing, covers
 		row.Style(ui.LiveOpacity(0.42))
 	}
 	row.Children(func() {
-		ui.Box().Style(style.Width(26), style.Height(20), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-			if playing {
-				a.nowPlayingBars(p.accent)
-				return
-			}
-			playAlpha := ui.AnimateTo(func() float32 {
-				return b2f(revealed() && tr.Playable())
-			}, ui.Animation{Duration: rowHoverFadeDuration})
-			ui.Textf("%d", i+1).Style(style.FontSize(13), style.FontFeatures("tnum"), style.TextColor(p.faint),
-				ui.LiveOpacity(func() float32 { return 1 - playAlpha.Get() })).Hidden(func() bool { return playAlpha.Get() >= 0.99 })
-			ui.Box().Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center),
-				ui.LiveOpacity(playAlpha)).PassThrough(true).Children(func() {
-				ui.Icon(iconPlay).Style(style.Width(13), style.Height(13), style.TextColor(p.text))
+		if search {
+			ui.Box().Style(style.Width(38), style.Height(38)).Children(func() {
+				a.cover(tr.Album.PicURL, 96, 38, 6)
+				ui.Show(func() bool { return playing || revealed() && tr.Playable() }, func() {
+					ui.Box().Style(style.Position(style.Absolute), style.Width(38), style.Height(38), style.Radius(6), style.Background(radixInk.Alpha(.5)), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+						ui.Dynamic(func() {
+							a.viewRevision()
+							icon := iconPlay
+							if playing && a.pl.Playing() {
+								if !revealed() {
+									a.nowPlayingBars(radixPaper)
+									return
+								}
+								icon = iconPause
+							}
+							ui.Icon(icon).Style(style.Width(15), style.Height(15), style.TextColor(radixPaper))
+						})
+					})
+				})
 			})
-		})
-		if covers {
-			a.cover(tr.Album.PicURL, 96, 38, 6)
+		} else {
+			ui.Box().Style(style.Width(26), style.Height(20), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+				if playing {
+					a.nowPlayingBars(p.accent)
+					return
+				}
+				playAlpha := ui.AnimateTo(func() float32 {
+					return b2f(revealed() && tr.Playable())
+				}, ui.Animation{Duration: rowHoverFadeDuration})
+				ui.Textf("%d", i+1).Style(style.FontSize(13), style.FontFeatures("tnum"), style.TextColor(p.faint),
+					ui.LiveOpacity(func() float32 { return 1 - playAlpha.Get() })).Hidden(func() bool { return playAlpha.Get() >= 0.99 })
+				ui.Box().Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center),
+					ui.LiveOpacity(playAlpha)).PassThrough(true).Children(func() {
+					ui.Icon(iconPlay).Style(style.Width(13), style.Height(13), style.TextColor(p.text))
+				})
+			})
+			if covers {
+				a.cover(tr.Album.PicURL, 96, 38, 6)
+			}
 		}
 		ui.Column().Style(style.Grow(3), style.Basis(0), style.MinWidth(0), style.Gap(3)).Children(func() {
 			name := p.text
 			if playing {
 				name = radixGreen(p.dark, 11)
 			}
-			spans := []ui.Span{{Text: tr.Name, Style: style.Of(style.FontWeight(500), style.TextColor(name))}}
+			spans := musicSpans(tr.Name, true)
 			if len(tr.Alias) > 0 {
-				spans = append(spans, ui.Span{Text: "（" + tr.Alias[0] + "）", Style: style.TextColor(p.faint)})
+				alias := musicSpans("（"+tr.Alias[0]+"）", false)
+				for i := range alias {
+					alias[i].Style = style.Of(alias[i].Style, style.FontWeight(400), style.TextColor(p.faint))
+				}
+				spans = append(spans, alias...)
 			}
-			ui.Spans(spans).Style(style.FontSize(14), style.SingleLine(true))
+			ui.Spans(spans).Style(style.FontSize(14), style.FontWeight(500), style.TextColor(name), style.SingleLine(true))
 			ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
 				if !tr.Playable() {
 					ui.Text("VIP").Style(style.FontSize(9), style.FontWeight(800), style.TextColor(p.accent),
 						style.Padding(0, 4), style.Radius(3), style.BorderWidth(1), style.BorderColor(p.accent.Alpha(0.6)))
 				}
 				a.artistLinks(tr, p.muted, p.text).Style(style.FontSize(12.5), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
-				if tr.Reason != "" {
+				if !search && tr.Reason != "" {
 					ui.Text(tr.Reason).Style(style.FontSize(10.5), style.FontWeight(600), style.TextColor(p.accent),
 						style.Padding(1, 6), style.Radius(999), style.Background(p.accent.Alpha(0.1)), style.SingleLine(true))
 				}
 			})
 		})
-		if wide {
+		if wide || search && !local {
 			ui.RichText(func() {
 				if tr.Album.ID == 0 {
-					ui.Text(tr.Album.Name)
+					musicText(tr.Album.Name)
 				} else {
 					a.link(tr.Album.Name, p.muted, p.text, route{page: pageAlbum, id: tr.Album.ID})
 				}
 			}).Style(style.Grow(2), style.Basis(0), style.MinWidth(0), style.FontSize(12.5), style.TextColor(p.muted), style.SingleLine(true))
+		}
+		if local {
+			ui.Row().Style(style.Width(156), style.Shrink(1), style.MinWidth(0), style.Justify(style.End)).Children(func() { a.sourceLabel(tr) })
 		}
 		a.rowLikeButton(tr, 15, p.muted, revealed)
 		ui.Text(clock(tr.Length())).Style(style.FontSize(12.5), style.FontFeatures("tnum"), style.TextColor(p.faint), style.Width(44), style.TextAlign(style.End))
@@ -485,6 +520,8 @@ func (a *app) trackRow(tracks []qqmusic.Track, i int, pid int64, playing, covers
 		if tr.Playable() {
 			if playing {
 				a.pl.TogglePlay()
+			} else if search {
+				a.pl.PlayNow(*tr)
 			} else {
 				a.pl.PlayQueue(tracks, i)
 			}

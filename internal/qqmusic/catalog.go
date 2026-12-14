@@ -429,6 +429,8 @@ func searchMusicu(ctx context.Context, source SearchSource, query string, kind S
 		code, key = 2, "item_album"
 	case SearchArtists:
 		code, key = 1, "singer"
+	case SearchPlaylists:
+		code, key = 3, "item_songlist"
 	default:
 		return SearchResult{}, ErrUnsupported
 	}
@@ -448,7 +450,8 @@ func searchMusicu(ctx context.Context, source SearchSource, query string, kind S
 	}
 	if s.valid() {
 		comm = map[string]any{"ct": 24, "cv": 0, "uin": s.MusicID, "qq": s.MusicID, "authst": s.MusicKey, "tmeLoginType": s.LoginType, "format": "json"}
-		if source == SearchDesktop {
+		if source == SearchDesktop || kind == SearchPlaylists {
+			// Playlist search silently returns empty when comm.ct == 24.
 			comm["ct"] = 11
 		}
 		headers = map[string]string{"Cookie": searchCookie(s)}
@@ -485,6 +488,8 @@ func searchMusicu(ctx context.Context, source SearchSource, query string, kind S
 			key = "singer"
 		case SearchAlbums:
 			key = "album"
+		case SearchPlaylists:
+			key = "songlist"
 		}
 	}
 	rawEntries := body[key]
@@ -503,7 +508,15 @@ func searchMusicu(ctx context.Context, source SearchSource, query string, kind S
 	if filter := int(number(meta, "is_filter")); len(entries) == 0 && filter < 0 {
 		return SearchResult{}, &SearchFilterError{Filter: filter}
 	}
-	return decodeSearchEntries(entries, kind, int(number(meta, "sum")), source, limit, offset), nil
+	res := decodeSearchEntries(entries, kind, int(number(meta, "sum")), source, limit, offset)
+	if kind == SearchPlaylists {
+		nextPage := int(number(meta, "nextpage"))
+		if len(entries) == 0 || nextPage <= 0 {
+			nextPage = -1
+		}
+		res.NextPage = nextPage
+	}
+	return res, nil
 }
 
 func decodeSearchEntries(entries []object, kind SearchType, total int, source SearchSource, limit, offset int) SearchResult {
@@ -543,8 +556,49 @@ func decodeSearchEntries(entries []object, kind SearchType, total int, source Se
 			}
 			result.Artists = append(result.Artists, ArtistProfile{Artist: a, Avatar: pic, PicURL: pic, MusicSize: int(number(o, "songNum")), AlbumSize: int(number(o, "albumNum"))})
 		}
+	case SearchPlaylists:
+		seen := make(map[int64]bool, len(entries))
+		for _, o := range entries {
+			id := number(o, "dissid", "docid")
+			name := strings.TrimSpace(text(o, "dissname", "name"))
+			if id <= 0 || name == "" || seen[id] {
+				continue
+			}
+			seen[id] = true
+			cover := normalizePlaylistCover(text(o, "imgurl", "picurl", "logo"))
+			pl := Playlist{
+				ID:          id,
+				Name:        name,
+				CoverURL:    cover,
+				PicURL:      cover,
+				Description: strings.TrimSpace(text(o, "introduction")),
+				PlayCount:   float64(number(o, "listennum")),
+				TrackCount:  int(number(o, "song_count")),
+			}
+			if creator := obj(o["creator"]); creator != nil {
+				pl.Creator.Nickname = strings.TrimSpace(text(creator, "name"))
+			}
+			result.Playlists = append(result.Playlists, pl)
+		}
 	}
 	return result
+}
+
+func normalizePlaylistCover(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	if strings.HasPrefix(raw, "http://") {
+		raw = "https://" + raw[len("http://"):]
+	}
+	if idx := strings.Index(raw, "/300?"); idx >= 0 {
+		return raw[:idx] + "/600?" + raw[idx+len("/300?"):]
+	}
+	if strings.HasSuffix(raw, "/300") {
+		return raw[:len(raw)-len("/300")] + "/600"
+	}
+	return raw
 }
 func Search(query string, limit int) ([]Track, error) {
 	r, err := SearchPage(query, SearchSongs, limit, 0)

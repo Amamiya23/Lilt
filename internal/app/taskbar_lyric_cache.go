@@ -5,10 +5,11 @@ import (
 )
 
 type taskbarLyricLayoutKey struct {
-	text, secondary, family string
-	height                  float32
-	preview, timed          bool
-	secondaryTimed          bool
+	text, secondary string
+	families        lyricFamilies
+	height          float32
+	preview, timed  bool
+	secondaryTimed  bool
 }
 
 type taskbarLyricLayoutEntry struct {
@@ -23,14 +24,14 @@ type taskbarLyricLayoutCache struct {
 
 // Retain the final fitted size, not just its text. A compact taskbar otherwise
 // measures the large sentence and then its smaller replacement on every tick.
-func (cache *externalLyricLayoutCache) fittedTaskbarLayout(content desktopLyricContent, height float32, family string) taskbarLyricLayout {
+func (cache *externalLyricLayoutCache) fittedTaskbarLayout(content desktopLyricContent, height float32, families lyricFamilies) taskbarLyricLayout {
 	secondary := content.translation
 	preview := secondary == "" && content.preview != ""
 	if preview {
 		secondary = content.preview
 	}
 	key := taskbarLyricLayoutKey{
-		text: content.text, secondary: secondary, family: family,
+		text: content.text, secondary: secondary, families: families,
 		height: height, preview: preview,
 		timed:          content.line.Timed && len(content.line.Words) > 0,
 		secondaryTimed: preview && content.secondaryLine.Timed && len(content.secondaryLine.Words) > 0,
@@ -49,7 +50,7 @@ func (cache *externalLyricLayoutCache) fittedTaskbarLayout(content desktopLyricC
 	text := taskbarLyricSingleLine(content.text)
 	secondary = taskbarLyricSingleLine(secondary)
 	shape := func(size float32) taskbarLyricLayout {
-		font := lyricFont{Family: key.family, Size: size, Weight: 600, LineHeight: 1.15}
+		font := lyricFont{Family: families.original, Size: size, Weight: 600, LineHeight: 1.15}
 		layout := taskbarLyricLayout{
 			outline: cache.retainedText(text, font, ui.TextShape{}),
 			preview: preview,
@@ -63,6 +64,9 @@ func (cache *externalLyricLayoutCache) fittedTaskbarLayout(content desktopLyricC
 		layout.width, layout.originalHeight = layout.text.Width, layout.text.Height
 		layout.height = layout.originalHeight
 		if secondary != "" {
+			if !preview {
+				font.Family = families.translation
+			}
 			layout.secondaryOutline = cache.retainedText(secondary, font, ui.TextShape{})
 			if key.secondaryTimed {
 				layout.secondaryWords = cache.retainedWords(content.secondaryLine.Words, font, ui.TextShape{}, true, 0)
