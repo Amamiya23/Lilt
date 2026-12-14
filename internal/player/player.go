@@ -273,6 +273,17 @@ func (p *Player) PlayQueue(tracks []qqmusic.Track, start int) {
 // PlayNext inserts t after the current track in play order without changing
 // playback. With nothing playing, it queues t for when playback starts.
 func (p *Player) PlayNext(t qqmusic.Track) {
+	p.insertNext(t)
+	p.sync()
+}
+
+// PlayNow starts a track without replacing the current queue or radio.
+func (p *Player) PlayNow(t qqmusic.Track) {
+	p.insertNext(t)
+	p.load(p.at + 1)
+}
+
+func (p *Player) insertNext(t qqmusic.Track) {
 	i := len(p.queue)
 	p.queue = append(p.queue, t)
 	if p.radioIDs != nil {
@@ -282,7 +293,6 @@ func (p *Player) PlayNext(t qqmusic.Track) {
 	// of the old order intact until the next build.
 	p.order = slices.Insert(slices.Clone(p.order), p.at+1, i)
 	p.markQueueChanged()
-	p.sync()
 }
 
 // Remove deletes the queue's track i without mutating previously returned

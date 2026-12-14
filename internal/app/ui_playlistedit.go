@@ -82,6 +82,7 @@ func (a *app) loadMineWithRefresh(uid int64, force bool) {
 				a.post(func() {
 					if a.profile != nil && a.profile.UserID == uid && a.mine == nil && a.saved == nil {
 						a.mine, a.saved = made, saved
+						a.refreshMineSearch()
 					}
 				})
 				if !force && !at.IsZero() && time.Since(at) < 10*time.Minute {
@@ -96,6 +97,7 @@ func (a *app) loadMineWithRefresh(uid int64, force bool) {
 		a.post(func() {
 			if err == nil && a.profile != nil && a.profile.UserID == uid {
 				a.mine, a.saved = made, saved
+				a.refreshMineSearch()
 			}
 		})
 	}()

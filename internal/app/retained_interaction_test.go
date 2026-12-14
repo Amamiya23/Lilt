@@ -114,7 +114,7 @@ func TestFindFromNowPlayingFocusesSearch(t *testing.T) {
 	}
 	tt.Key(ui.Cmd, ui.KeyF)
 	tt.Frame()
-	if a.nowPlaying || !tt.Focused("搜索") {
+	if a.nowPlaying || !tt.Focused("搜索输入框") {
 		t.Fatal("Find closed Now Playing without focusing search")
 	}
 	tt.Type("Lilt")

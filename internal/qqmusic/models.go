@@ -165,30 +165,48 @@ func Lossless(level string) bool { return level == "lossless" || level == "hires
 type SearchType int
 
 const (
-	SearchSongs   SearchType = 1
-	SearchAlbums  SearchType = 10
-	SearchArtists SearchType = 100
-	SearchUsers   SearchType = 1002
+	SearchSongs     SearchType = 1
+	SearchAlbums    SearchType = 10
+	SearchArtists   SearchType = 100
+	SearchPlaylists SearchType = 1000
+	SearchUsers     SearchType = 1002
 )
 
 type SearchResult struct {
-	Songs   []Track
-	Albums  []AlbumProfile
-	Artists []ArtistProfile
-	Users   []User
-	Total   int
-	Source  SearchSource
+	Songs     []Track
+	Albums    []AlbumProfile
+	Artists   []ArtistProfile
+	Playlists []Playlist
+	Users     []User
+	Total     int
+	Source    SearchSource
 	// NextOffset follows the upstream page boundary after decoding filters.
 	NextOffset int
+	// NextPage is non-zero when upstream signals pagination via page numbers
+	// instead of a reliable Total (e.g. playlist search: >0 more, -1 end).
+	NextPage int
 }
 
 func (r *SearchResult) Len() int {
-	return len(r.Songs) + len(r.Albums) + len(r.Artists) + len(r.Users)
+	return len(r.Songs) + len(r.Albums) + len(r.Artists) + len(r.Playlists) + len(r.Users)
 }
 func (r *SearchResult) Append(n SearchResult) {
 	r.Songs = append(r.Songs, n.Songs...)
 	r.Albums = append(r.Albums, n.Albums...)
 	r.Artists = append(r.Artists, n.Artists...)
+	if len(n.Playlists) > 0 {
+		seen := make(map[int64]bool, len(r.Playlists))
+		for _, pl := range r.Playlists {
+			seen[pl.ID] = true
+		}
+		for _, pl := range n.Playlists {
+			if pl.ID <= 0 || seen[pl.ID] {
+				continue
+			}
+			seen[pl.ID] = true
+			r.Playlists = append(r.Playlists, pl)
+		}
+	}
 	r.Users = append(r.Users, n.Users...)
 	r.Total = n.Total
 	if n.Source != SearchAuto {
@@ -197,6 +215,19 @@ func (r *SearchResult) Append(n SearchResult) {
 	if n.NextOffset > 0 {
 		r.NextOffset = n.NextOffset
 	}
+	if n.NextPage != 0 {
+		r.NextPage = n.NextPage
+	}
+}
+
+type HotSearchItem struct {
+	Query       string
+	Title       string
+	Description string
+	CoverURL    string
+	DirectID    int64
+	Score       int64
+	Kind        int
 }
 
 type Suggestions struct {

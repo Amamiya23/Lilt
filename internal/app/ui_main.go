@@ -137,8 +137,13 @@ func (a *app) shortcuts() {
 	ui.Shortcut(ui.Cmd, ui.KeyBracketRight, guard(a.goForward))
 	ui.Shortcut(ui.Cmd, ui.KeyF, guard(func() {
 		a.setNowPlaying(false)
-		// The sidebar becomes focusable after the Now Playing bindings update.
-		c.Post(func() { a.searchBox.Focus() })
+		a.openSearch()
+		c.Post(func() {
+			if a.route.page == pageSearch && a.searchInput != nil {
+				a.searchBox.Focus()
+				a.searchInput.SetTextSelection(0, len(a.query))
+			}
+		})
 	}))
 	ui.Shortcut(0, ui.KeySpace, func() {
 		if !a.cacheMoving && !a.searchBox.Focused() && !a.settingsPane.FocusWithin() &&
@@ -147,6 +152,14 @@ func (a *app) shortcuts() {
 		}
 	})
 	ui.Shortcut(0, ui.KeyEscape, guard(func() {
+		if !a.nowPlaying && a.route.page == pageSearch && a.searchBox.Focused() {
+			a.query = a.route.query
+			if a.searchDraft != nil {
+				a.searchDraft.Set(a.query)
+			}
+			a.searchFocus.Focus()
+			return
+		}
 		a.setNowPlaying(false)
 	}))
 	for i, tab := range npTabs {
@@ -183,6 +196,9 @@ func (a *app) prunePageStates() {
 		keep[r] = struct{}{}
 	}
 	for r := range a.pageStates {
+		if r.page == pageSearch && r.query == a.searched.query {
+			continue
+		}
 		if _, ok := keep[r]; !ok {
 			delete(a.pageStates, r)
 		}
@@ -209,13 +225,13 @@ func (a *app) show(r route) {
 		a.square.tagsOpen = false
 	}
 	a.route = r
-	a.prunePageStates()
 	if r.page == pageSearch {
 		a.query, a.searched = r.query, r
 		if a.searchDraft != nil {
 			a.searchDraft.Set(a.query)
 		}
 	}
+	a.prunePageStates()
 	a.load(r)
 	a.refreshView()
 }
@@ -279,12 +295,10 @@ func (a *app) goForward() {
 }
 
 type sidebarNavKey struct {
-	page          pageKind
-	id            int64
-	searchedQuery string
-	searchedKind  qqmusic.SearchType
-	mineDigest    uint64
-	savedDigest   uint64
+	page        pageKind
+	id          int64
+	mineDigest  uint64
+	savedDigest uint64
 }
 
 func playlistListDigest(lists []qqmusic.Playlist) uint64 {
@@ -317,12 +331,10 @@ func (a *app) sidebarNavKey() sidebarNavKey {
 		id = a.route.id
 	}
 	return sidebarNavKey{
-		page:          a.route.page,
-		id:            id,
-		searchedQuery: a.searched.query,
-		searchedKind:  a.searched.kind,
-		mineDigest:    playlistListDigest(a.mine),
-		savedDigest:   playlistListDigest(a.saved),
+		page:        a.route.page,
+		id:          id,
+		mineDigest:  playlistListDigest(a.mine),
+		savedDigest: playlistListDigest(a.saved),
 	}
 }
 
@@ -345,21 +357,17 @@ func (a *app) sidebar() {
 		a.navScroll = ui.NewScrollState()
 	}
 	side.Children(func() {
-		a.searchField()
-
 		nav := ui.ScrollView().Key("nav").TrackScroll(a.navScroll).ScrollbarStyle(compactScrollbarStyle()).Style(s.Grow(1), s.Margin(0, -6), s.Padding(0, 6), s.Gap(4))
 		navGlide := glide.within(nav)
 		nav.Children(func() {
 			ui.DynamicOn(a.sidebarNavKey, func(sidebarNavKey) {
 				allowHover := true
 				a.navItem(iconHome, "首页", route{page: pageHome}, allowHover, navGlide)
+				a.navItem(iconSearch, "搜索", route{page: pageSearch}, allowHover, navGlide)
 				a.navItem(iconDaily, "每日推荐", route{page: pageDaily}, allowHover, navGlide)
 				a.navItem(iconRadio, "电台", route{page: pageFM}, allowHover, navGlide)
 				a.navItem(iconCharts, "排行榜", route{page: pageCharts}, allowHover, navGlide)
 				a.navItem(iconPurchased, "已购音乐", route{page: pagePurchased, tab: purchasedAlbums}, allowHover, navGlide)
-				if a.searched.query != "" {
-					a.navItem(iconSearch, "搜索结果", a.searched, allowHover, navGlide)
-				}
 				a.myPlaylists("我的歌单", a.mine, true, &a.mineCollapsed, allowHover, navGlide)
 				a.myPlaylists("收藏的歌单", a.saved, false, &a.savedCollapsed, allowHover, navGlide)
 			})
@@ -400,7 +408,10 @@ func (a *app) navItem(icon *ui.SVG, label string, r route, allowHover bool, glid
 		ui.Text(label).Style(s.FontSize(13.5), s.FontWeight(500), s.SingleLine(true))
 	})
 	b.OnClick(a.action(func() {
-		if r.page == pageSettings {
+		if r.page == pageSearch {
+			a.openSearch()
+			ui.Current().Post(func() { a.searchBox.Focus() })
+		} else if r.page == pageSettings {
 			a.openSettings()
 		} else {
 			a.open(r)
@@ -437,10 +448,6 @@ type sidebarPalette struct {
 	hoverFill     s.Color
 	selectedBg    s.Color
 	accountOpenBg s.Color
-	searchBg      s.Color
-	searchHoverBg s.Color
-	searchBorder  s.Color
-	searchFocusBg s.Color
 	divider       s.Color
 }
 
@@ -469,10 +476,6 @@ func (a *app) sidebarColorsFor(vibrancyActive bool) sidebarPalette {
 				hoverFill:     radixInk.Alpha(0.05),
 				selectedBg:    radixInk.Alpha(0.095),
 				accountOpenBg: radixInk.Alpha(0.065),
-				searchBg:      radixPaper.Alpha(0.82),
-				searchHoverBg: radixPaper.Alpha(0.92),
-				searchBorder:  radixInk.Alpha(0.10),
-				searchFocusBg: radixPaper,
 				divider:       radixInk.Alpha(0.08),
 			}
 		case acrylic:
@@ -480,10 +483,6 @@ func (a *app) sidebarColorsFor(vibrancyActive bool) sidebarPalette {
 				hoverFill:     radixInk.Alpha(0.065),
 				selectedBg:    radixInk.Alpha(0.11),
 				accountOpenBg: radixInk.Alpha(0.075),
-				searchBg:      radixInk.Alpha(0.04),
-				searchHoverBg: radixInk.Alpha(0.065),
-				searchBorder:  s.Transparent,
-				searchFocusBg: radixPaper.Alpha(0.72),
 				divider:       radixInk.Alpha(0.07),
 			}
 		default: // Mica and macOS translucent sidebar
@@ -491,10 +490,6 @@ func (a *app) sidebarColorsFor(vibrancyActive bool) sidebarPalette {
 				hoverFill:     radixInk.Alpha(0.055),
 				selectedBg:    radixInk.Alpha(0.10),
 				accountOpenBg: radixInk.Alpha(0.07),
-				searchBg:      radixPaper.Alpha(0.74),
-				searchHoverBg: radixPaper.Alpha(0.88),
-				searchBorder:  radixInk.Alpha(0.10),
-				searchFocusBg: radixPaper,
 				divider:       radixInk.Alpha(0.07),
 			}
 		}
@@ -506,10 +501,6 @@ func (a *app) sidebarColorsFor(vibrancyActive bool) sidebarPalette {
 			hoverFill:     radixPaper.Alpha(0.065),
 			selectedBg:    radixPaper.Alpha(0.115),
 			accountOpenBg: radixPaper.Alpha(0.08),
-			searchBg:      radixPaper.Alpha(0.06),
-			searchHoverBg: radixPaper.Alpha(0.085),
-			searchBorder:  radixPaper.Alpha(0.09),
-			searchFocusBg: radixGray(true, 1),
 			divider:       radixPaper.Alpha(0.08),
 		}
 	case acrylic:
@@ -517,10 +508,6 @@ func (a *app) sidebarColorsFor(vibrancyActive bool) sidebarPalette {
 			hoverFill:     radixPaper.Alpha(0.075),
 			selectedBg:    radixPaper.Alpha(0.125),
 			accountOpenBg: radixPaper.Alpha(0.09),
-			searchBg:      radixPaper.Alpha(0.048),
-			searchHoverBg: radixPaper.Alpha(0.075),
-			searchBorder:  s.Transparent,
-			searchFocusBg: radixGray(true, 1).Alpha(0.60),
 			divider:       radixPaper.Alpha(0.075),
 		}
 	default: // Mica and macOS translucent sidebar
@@ -528,10 +515,6 @@ func (a *app) sidebarColorsFor(vibrancyActive bool) sidebarPalette {
 			hoverFill:     radixPaper.Alpha(0.07),
 			selectedBg:    radixPaper.Alpha(0.12),
 			accountOpenBg: radixPaper.Alpha(0.085),
-			searchBg:      radixPaper.Alpha(0.065),
-			searchHoverBg: radixPaper.Alpha(0.09),
-			searchBorder:  radixPaper.Alpha(0.09),
-			searchFocusBg: radixGray(true, 1).Alpha(0.72),
 			divider:       radixPaper.Alpha(0.075),
 		}
 	}
@@ -550,6 +533,9 @@ const pageGap = 12
 // insets returns the room the bars over a page take at its top and its
 // bottom: pages pad their content by it, and scroll under the bars.
 func (a *app) insets() (top, bottom float32) {
+	if a.route.page == pageSearch {
+		return 0, playerBarHeight
+	}
 	return pageInsets(ui.Current())
 }
 
@@ -637,6 +623,26 @@ func (a *app) pageTop() {
 		return s.Px(top)
 	}), ui.LiveOpacity(shown)).DragWindow().
 		Material(glass.ScrollEdge{Hard: true, Background: a.pal.bg})
+	ui.DynamicOn(func() bool { a.viewRevision(); return a.route.page == pageSearch }, func(active bool) {
+		if !active {
+			return
+		}
+		ui.Row().Style(s.Position(s.Absolute), s.Top(0), s.Left(func() s.Length {
+			a.viewRevision()
+			switch {
+			case len(a.forward) > 0:
+				return s.Px(98)
+			case len(a.history) > 0:
+				return s.Px(64)
+			default:
+				return s.Px(pagePad)
+			}
+		}), s.Right(140), s.Height(func() s.Length { return s.Px(topBarFor(c)) }), s.Align(s.Center)).PassThrough(true).Children(func() {
+			// Sibling focus target outside search-field so submitting/Escaping clears its FocusWithin ring.
+			ui.Box().Focusable().FocusRing(false).Ref(&a.searchFocus).Style(s.Width(0), s.Height(0))
+			a.searchField()
+		})
+	})
 	ui.DynamicOn(func() [2]bool {
 		a.viewRevision()
 		return [2]bool{len(a.history) > 0, len(a.forward) > 0}

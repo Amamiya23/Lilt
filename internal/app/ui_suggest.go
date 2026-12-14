@@ -33,6 +33,7 @@ type suggestion struct {
 	name, detail string
 	kind         string
 	route        route
+	track        *qqmusic.Track
 }
 
 // suggest asks for suggestions for q, once typing pauses.
@@ -87,25 +88,25 @@ func suggestionList(res qqmusic.Suggestions) []suggestion {
 			continue
 		}
 		byKind["songs"] = append(byKind["songs"], suggestion{key, t.Name, t.ArtistNames(), "单曲",
-			route{page: pageSearch, query: t.Name, kind: qqmusic.SearchSongs}})
+			route{page: pageSearch, query: t.Name, kind: qqmusic.SearchSongs}, &t})
 	}
 	for _, ar := range res.Artists {
 		if ar.ID <= 0 {
 			continue
 		}
 		byKind["artists"] = append(byKind["artists"], suggestion{suggestionKey("artist", ar.ID, ar.MID), ar.Name, "", "歌手",
-			route{page: pageArtist, id: ar.ID}})
+			route{page: pageArtist, id: ar.ID}, nil})
 	}
 	for _, al := range res.Albums {
 		if al.ID <= 0 {
 			continue
 		}
 		byKind["albums"] = append(byKind["albums"], suggestion{suggestionKey("album", al.ID, al.MID), al.Name, al.ArtistNames(), "专辑",
-			route{page: pageAlbum, id: al.ID}})
+			route{page: pageAlbum, id: al.ID}, nil})
 	}
 	for _, pl := range res.Playlists {
 		byKind["playlists"] = append(byKind["playlists"], suggestion{fmt.Sprint("playlist:", pl.ID), pl.Name, pl.Creator.Nickname, "歌单",
-			route{page: pagePlaylist, id: pl.ID}})
+			route{page: pagePlaylist, id: pl.ID}, nil})
 	}
 	var out []suggestion
 	for _, kind := range append(res.Order, "songs", "artists", "albums", "playlists") {
@@ -125,29 +126,29 @@ func suggestionKey(kind string, id int64, mid string) string {
 	return ""
 }
 
-// searchField is the search field atop the sidebar, which suggests what
-// its query may be after as it is typed, and, empty, lists the searches
-// before.
+// Keep the editor mounted while tabs and result pages change.
 func (a *app) searchField() {
-	c := ui.Current()
 	if a.searchDraft == nil {
 		a.searchDraft = ui.NewSignal(a.query)
 	}
-	if a.historyScroll == nil {
-		a.historyScroll = ui.NewScrollState()
+	p := a.pal
+	restBg, hoverBg, focusBg := radixSage(false, 3), radixSage(false, 4), radixPaper
+	restBorder, hoverBorder := radixInk.Alpha(0.065), radixInk.Alpha(0.11)
+	if p.dark {
+		restBg, hoverBg, focusBg = radixPaper.Alpha(0.055), radixPaper.Alpha(0.085), radixSage(true, 2)
+		restBorder, hoverBorder = radixPaper.Alpha(0.085), radixPaper.Alpha(0.13)
 	}
-	p, sp := a.pal, a.sidebarColorsPeek(c)
 	// Keep the input flush with field's top, bottom and trailing edges so
 	// cb.Popup (anchored to cb.Input) aligns cleanly under field with Align End.
 	field := ui.Row().Key("search-field").Style(
-		style.Height(32), style.Padding(0, 0, 0, 10), style.Gap(6), style.Radius(9), style.Align(style.Center), style.Margin(0, 0, 14, 0),
-		style.Background(sp.searchBg), style.BorderWidth(1), style.BorderColor(sp.searchBorder),
-		style.Hover(style.Background(sp.searchHoverBg)),
-		style.FocusWithin(style.Background(sp.searchFocusBg), style.BorderColor(p.accent.Alpha(0.55)),
-			style.Shadow(style.BoxShadow{Spread: 3, Color: p.accent.Alpha(0.18)})),
-		ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond}, Colors: true, Shadow: true}))
+		style.Width(420), style.Shrink(1), style.MinWidth(0), style.Height(28), style.Padding(0, 0, 0, 11), style.Gap(6), style.Radius(999), style.Align(style.Center),
+		style.Background(restBg), style.BorderWidth(1), style.BorderColor(restBorder),
+		style.Hover(style.Background(hoverBg), style.BorderColor(hoverBorder)),
+		style.FocusWithin(style.Background(focusBg), style.BorderColor(p.accent.Alpha(0.52)),
+			style.Shadow(style.BoxShadow{Spread: 2, Color: p.accent.Alpha(0.15)})),
+		ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 140 * time.Millisecond}, Colors: true, Shadow: true}))
 	field.Children(func() {
-		ui.Icon(iconSearch).Style(style.Width(14), style.Height(14), style.TextColor(func() style.Color {
+		ui.Icon(iconSearch).Style(style.Width(13), style.Height(13), style.TextColor(func() style.Color {
 			if field.FocusWithin() {
 				return p.text
 			}
@@ -162,9 +163,19 @@ func (a *app) searchField() {
 			cb.Close()
 			a.search(a.query)
 		}))
-		input.Key("search").Ref(&a.searchBox).Label("搜索").Style(
-			style.Grow(1), style.MinWidth(0), style.Height(32), style.Margin(-1, -1, -1, 0),
-			style.BorderWidth(1), style.BorderColor(style.Transparent), style.Padding(0, 10, 0, 0), style.FontSize(13))
+		a.searchInput = input
+		input.Key("search").Ref(&a.searchBox).Label("搜索输入框").Style(
+			style.Grow(1), style.MinWidth(0), style.Height(28), style.Margin(-1, -1, -1, 0),
+			style.BorderWidth(1), style.BorderColor(style.Transparent), style.Padding(0, 30, 0, 0), style.FontSize(13))
+		ui.Show(func() bool { return a.searchDraft.Get() != "" }, func() {
+			iconButton(iconX, 11, p.muted, "清除搜索").Style(style.Position(style.Absolute), style.Right(3), style.Width(22), style.Height(22)).OnClick(a.action(func() {
+				cb.Close()
+				a.dismissSuggestions()
+				a.show(route{page: pageSearch})
+				a.searchBox.Focus()
+			}))
+		})
+		ui.OnCleanup(a.dismissSuggestions)
 		ui.Watch(func() string {
 			if cb.Open() && a.searchBox.Focused() {
 				return strings.TrimSpace(a.searchDraft.Get())
@@ -192,24 +203,6 @@ func (a *app) searchField() {
 						OnClick(a.action(choose))
 				}
 				if q == "" {
-					panel.Label("搜索历史")
-					if len(a.settings.SearchHistory) == 0 {
-						return
-					}
-					ui.Row().Style(style.Padding(2, 4, 2, 10), style.Align(style.Center)).Children(func() {
-						ui.Text("搜索历史").Style(style.FontSize(12), style.TextColor(p.muted), style.Grow(1))
-						iconButton(iconTrash, 14, p.muted, "清空搜索历史").KeepFocus().OnClick(a.action(a.clearSearchHistory))
-					})
-					height := min(float32(len(a.settings.SearchHistory))*36, 8*36, max(36, c.Size().Get().Height-field.Bounds().Y-field.Bounds().H-80))
-					ui.ScrollView().Key("search-history").ScrollbarStyle(compactScrollbarStyle()).Style(style.Height(height), style.Padding(0, 12, 0, 0)).
-						TrackScroll(a.historyScroll).Children(func() {
-						for _, h := range a.settings.SearchHistory {
-							option("history:"+h, h, h, func() { a.search(h) }).Children(func() {
-								ui.Icon(iconSearch).Style(style.Width(13), style.Height(13), style.TextColor(p.muted))
-								ui.Text(h).Style(style.FontSize(13), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
-							})
-						}
-					})
 					return
 				}
 				panel.Label("搜索建议")
@@ -226,6 +219,9 @@ func (a *app) searchField() {
 						option(sg.key, value, sg.kind+"："+sg.name, func() {
 							if sg.route.page == pageSearch {
 								a.searchFor(sg.route)
+								if d := a.searches[sg.route]; d != nil {
+									d.pinned = sg.track
+								}
 								return
 							}
 							a.rememberSearch(q)

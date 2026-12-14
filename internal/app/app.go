@@ -145,13 +145,15 @@ type app struct {
 
 	mineCollapsed, savedCollapsed bool
 
-	query         string
-	searchBox     ui.Element
-	searchDraft   *ui.Signal[string]
-	historyScroll *ui.ScrollState
-	searches      map[route]*searchData // the results of each search, by its page
-	searched      route                 // the search last shown, which the sidebar goes back to
-	suggestions   suggestState          // what the search field's query may be after
+	query       string
+	searchBox   ui.Element
+	searchInput *ui.TextInputElement
+	searchFocus ui.Element
+	searchDraft *ui.Signal[string]
+	searches    map[route]*searchData // the results of each search, by its page
+	searched    route                 // the search last shown, which the sidebar goes back to
+	suggestions suggestState          // what the search field's query may be after
+	hotSearches hotSearchState        // PC hot search keywords shown on the empty search page
 
 	nowPlaying  bool
 	npView      *nowPlayingState
