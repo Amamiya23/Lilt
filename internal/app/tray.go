@@ -13,9 +13,8 @@ import (
 // Unless closing the window is set to quit, music keeps playing there;
 // the icon opens the window again.
 
-// trayTemplate is the record and tonearm of the app's icon, black on
-// transparent for macOS to tint: 15.6 points tall in the menu bar's 18, at
-// 2×, as assets/icon/tray draws it.
+// trayTemplate is a 15 pt record on an 18 pt canvas, drawn at 2× by
+// assets/icon/tray in black on transparent for macOS to tint.
 //
 //go:embed tray/tray-template.png
 var trayTemplate []byte

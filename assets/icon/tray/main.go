@@ -50,17 +50,14 @@ func render(size int) *image.NRGBA {
 	return img
 }
 
-// inMark is a record with an inner cutout and a lifted tonearm. It uses one
-// silhouette so the design survives menu-bar tinting and 16 px rendering.
+// Cut a 4.6 pt slot through the record so the 2.1 pt arm has 1.25 pt
+// of clear space on each side, even where it crosses the outer rim.
 func inMark(p point) bool {
-	c := point{7.1, 10.7}
+	c := point{9, 9}
 	d := distance(p, c)
-	disc := d < 7 && (d < 2.45 || d > 3.05)
-	arm := segmentDistance(p, point{12.2, 4.8}, point{15.15, 2.75}) < .7
-	pivot := distance(p, point{15.15, 2.75}) < 1.15
-	knockout := segmentDistance(p, point{10.3, 6.15}, point{13.2, 4.15}) < 1.15 ||
-		distance(p, point{15.15, 2.75}) < 1.95
-	return disc && !knockout || arm || pivot
+	arm := segmentDistance(p, c, point{15, 3})
+	disc := d < 7.5 && d > 3.5 && arm > 2.3
+	return disc || arm < 1.05 || d < 1.42
 }
 
 func segmentDistance(p, a, b point) float64 {
