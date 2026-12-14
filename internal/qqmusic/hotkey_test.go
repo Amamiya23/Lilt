@@ -137,7 +137,7 @@ func TestHotSearchesDecodeAndCache(t *testing.T) {
 	withQQServer(t, func(w http.ResponseWriter, r *http.Request) {
 		calls++
 		if r.Header.Get("Cookie") != "" {
-			t.Fatalf("unexpected cookie header: %q", r.Header.Get("Cookie"))
+			t.Error("hot search inherited the account cookie")
 		}
 		var body struct {
 			Req0 struct {
@@ -161,6 +161,7 @@ func TestHotSearchesDecodeAndCache(t *testing.T) {
 		})
 	})
 
+	setSession(Session{MusicID: "12345", MusicKey: "fixture-key", LoginType: 2})
 	items, err := HotSearchesContext(context.Background())
 	if err != nil {
 		t.Fatalf("HotSearchesContext: %v", err)

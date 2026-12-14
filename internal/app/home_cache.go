@@ -212,15 +212,15 @@ func (a *app) fetchStaleHome(gen int) {
 		if err == nil {
 			apply()
 			if a.homeAt.IsZero() {
-				a.homeAt = time.Now()
+				a.homeAt = now
 			}
 			a.persistHome()
 		}
 		pending--
-		a.homeLoading = pending > 0
 		if pending == 0 && len(a.featured) == 0 && len(a.charts) == 0 {
 			a.homeErr = "无法连接 QQ 音乐，请检查网络"
 		}
+		a.homeSectionAnswered(pending, now)
 	}
 	if featured {
 		fetch := homeFeatured
@@ -241,7 +241,7 @@ func (a *app) fetchStaleHome(gen int) {
 		go func() {
 			v, err := fetch()
 			a.post(func() {
-				answer(err, func() { a.daily = v; a.homeCache.dailyAt = time.Now(); a.homeAt = a.homeCache.dailyAt })
+				answer(err, func() { a.daily, a.homeCache.dailyAt, a.homeAt = v, now, now })
 			})
 		}()
 	}

@@ -100,6 +100,49 @@ func TestDailyRollover(t *testing.T) {
 	})
 }
 
+// A pre-midnight reply used to be stamped with the next day's date and suppress the refresh.
+func TestHomeLoadAcrossMidnight(t *testing.T) {
+	// Clean up only after synctest has joined the background cache writer.
+	dir := t.TempDir()
+	for _, cached := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			midnight := beijingMidnight(time.Now()).AddDate(0, 0, 1)
+			time.Sleep(time.Until(midnight) - time.Second)
+			a := newTestApp()
+			if cached {
+				a.pl.Cache = player.NewCache(dir, 8<<20)
+				a.homeCache.hydrated = true
+			}
+			featured, charts, daily := homeFeatured, homeCharts, homeDaily
+			defer func() { homeFeatured, homeCharts, homeDaily = featured, charts, daily }()
+			homeFeatured = func(int) ([]qqmusic.Playlist, error) { return []qqmusic.Playlist{{ID: 1}}, nil }
+			homeCharts = func() ([]qqmusic.Playlist, error) { return []qqmusic.Playlist{{ID: 2}}, nil }
+			homeDaily = func() ([]qqmusic.Track, error) {
+				return []qqmusic.Track{{ID: int64(time.Now().In(beijing).Day())}}, nil
+			}
+			posted := make(chan func(), 8)
+			a.postFn = func(fn func()) { posted <- fn }
+			a.loadHome()
+			synctest.Wait()
+			time.Sleep(2 * time.Second)
+			a.freshenHome()
+			for range len(posted) {
+				(<-posted)()
+			}
+			if !a.homeLoading || !a.homeCache.dailyAt.Before(midnight) {
+				t.Fatalf("cached=%v: yesterday's reply marked fresh or no catch-up scheduled", cached)
+			}
+			synctest.Wait()
+			for range len(posted) {
+				(<-posted)()
+			}
+			if a.homeLoading || a.homeCache.dailyAt.Before(midnight) || len(a.daily) != 1 || a.daily[0].ID != int64(midnight.Day()) {
+				t.Fatalf("cached=%v: daily songs did not catch up", cached)
+			}
+		})
+	}
+}
+
 // A failed stale chart refresh leaves the cached chart visible without an error.
 func TestHomeCacheStaleRefreshFailure(t *testing.T) {
 	cache := player.NewCache(t.TempDir(), 8<<20)

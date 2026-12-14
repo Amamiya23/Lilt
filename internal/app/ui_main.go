@@ -758,7 +758,15 @@ func (h *homeLoad) answered(a *app, apply func(), err error, catalogue bool) {
 		}
 	}
 	h.pending--
-	a.homeLoading = h.pending > 0
+	a.homeSectionAnswered(h.pending, h.at)
+}
+
+// The midnight timer skips an active load. Catch up once when that batch finishes.
+func (a *app) homeSectionAnswered(pending int, started time.Time) {
+	a.homeLoading = pending > 0
+	if pending == 0 && !started.IsZero() && dailyRenewed(started, time.Now()) {
+		a.loadHome()
+	}
 }
 
 func (a *app) loadHome() {

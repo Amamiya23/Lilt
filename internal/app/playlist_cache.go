@@ -39,7 +39,7 @@ func (a *app) resetPlaylistCacheState() {
 	a.plSyncedAt = map[int64]time.Time{}
 	a.plStale = map[int64]bool{}
 	a.refreshingPl = map[int64]bool{}
-	a.playAfterPl = map[int64]bool{}
+	a.playAfterPl = nil
 	a.loadingPl = map[int64]bool{}
 	a.plErr = map[int64]string{}
 }
@@ -124,11 +124,9 @@ func (a *app) setPlaylistStale(id int64) {
 }
 
 func (a *app) takePlayAfterPlaylist(id int64) bool {
-	if !a.playAfterPl[id] {
-		return false
-	}
+	current := a.playAfterPl[id]
 	delete(a.playAfterPl, id)
-	return true
+	return current != nil && current()
 }
 
 func (a *app) invalidatePlaylist(id int64) {
@@ -185,23 +183,18 @@ func (a *app) loadPlaylist(id int64, thenPlay bool) {
 	if a.plErr == nil {
 		a.plErr = map[int64]string{}
 	}
-	if a.loadingPl[id] {
-		if thenPlay {
-			if a.playAfterPl == nil {
-				a.playAfterPl = map[int64]bool{}
-			}
-			a.playAfterPl[id] = true
+	// A play click can join a detail read that started when opening the page.
+	if thenPlay {
+		if a.playAfterPl == nil {
+			a.playAfterPl = make(map[int64]func() bool)
 		}
+		a.playAfterPl[id] = a.pl.BeginQueueRequest()
+	}
+	if a.loadingPl[id] {
 		return
 	}
 	a.loadingPl[id] = true
 	delete(a.plErr, id)
-	if thenPlay {
-		if a.playAfterPl == nil {
-			a.playAfterPl = map[int64]bool{}
-		}
-		a.playAfterPl[id] = true
-	}
 	var cache *player.Cache
 	if a.pl != nil {
 		cache = a.pl.Cache

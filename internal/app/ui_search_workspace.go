@@ -12,21 +12,29 @@ import (
 	"lilt/internal/qqmusic"
 )
 
+// A MID alone identifies a suggestion but cannot be queued by the player.
+func (d *searchData) hasPinnedTrack() bool {
+	return d.pinned != nil && d.pinned.ID > 0
+}
+
 // Prefer the richer formal record when the chosen Smartbox song arrives.
 func (d *searchData) displaySongs() []qqmusic.Track {
 	if d.pinned == nil {
 		return d.res.Songs
 	}
 	t := *d.pinned
-	songs := slices.Clone(d.res.Songs)
-	for i, song := range songs {
+	for i, song := range d.res.Songs {
 		if (t.ID > 0 && song.ID == t.ID) || (t.MID != "" && song.MID == t.MID) {
-			t = song
-			songs = slices.Delete(songs, i, i+1)
-			break
+			songs := slices.Clone(d.res.Songs)
+			copy(songs[1:i+1], songs[:i])
+			songs[0] = song
+			return songs
 		}
 	}
-	return slices.Insert(songs, 0, t)
+	if !d.hasPinnedTrack() {
+		return d.res.Songs
+	}
+	return append([]qqmusic.Track{t}, d.res.Songs...)
 }
 
 func (a *app) searchTab(kind qqmusic.SearchType) {
@@ -319,6 +327,7 @@ func (a *app) playEntity(r route) {
 		return
 	}
 	artist, album := artistDetail, albumDetail
+	current := a.pl.BeginQueueRequest()
 	go func() {
 		var tracks []qqmusic.Track
 		if r.page == pageArtist {
@@ -329,6 +338,9 @@ func (a *app) playEntity(r route) {
 			tracks = al.Songs
 		}
 		a.post(func() {
+			if !current() {
+				return
+			}
 			if len(tracks) == 0 {
 				a.toast = "暂无可播放的歌曲"
 				return

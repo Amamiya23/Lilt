@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/egoist/mygo/style"
@@ -157,6 +156,11 @@ func (a *app) loadSearch(r route, again bool) {
 		}
 	}
 	d := &searchData{}
+	// Retain the local rows during a refresh so Back can restore the entire
+	// overview before the worker finishes matching the current playlists.
+	if old := a.searches[r]; r.kind == searchMine && old != nil && old.page.loaded && a.profile != nil {
+		d.res, d.sources, d.page.loaded = old.res, old.sources, true
+	}
 	a.searches[r] = d
 	a.touchSearchCache(r)
 	a.moreResults(r, d)
@@ -251,6 +255,42 @@ func (a *app) refreshMineSearch() {
 	}
 }
 
+// Queries share the same playlist read until its result reaches the UI thread.
+type minePlaylistLoad struct {
+	id         int64
+	epoch, gen int
+	done       chan struct{}
+	list       *qqmusic.Playlist
+}
+
+func (a *app) loadMineDetails(loads []*minePlaylistLoad) {
+	if a.mineSlots == nil {
+		a.mineSlots = make(chan struct{}, 4)
+	}
+	slots, cache, fetch := a.mineSlots, a.pl.Cache, mineDetail
+	go func() {
+		for _, load := range loads {
+			slots <- struct{}{}
+			go func() {
+				defer func() { <-slots; close(load.done) }()
+				if cache != nil {
+					if pl, _, ok := cache.LookupPlaylist(load.id); ok {
+						qqmusic.RememberTracks(pl.Tracks)
+						load.list = pl
+						return
+					}
+				}
+				if pl, err := fetch(load.id); err == nil && pl != nil {
+					if cache != nil {
+						cache.KeepPlaylist(pl)
+					}
+					load.list = pl
+				}
+			}()
+		}
+	}()
+}
+
 // searchMine finds the songs of the listener's playlists that match r's
 // query, loading first those playlists not loaded yet. Matching runs off the
 // UI thread so searching large cached playlists never hitches scrolling or typing.
@@ -259,16 +299,28 @@ func (a *app) searchMine(r route, d *searchData) {
 		d.page = paged{loaded: true}
 		return
 	}
-	order := make([]int64, len(a.mine))
-	cached := make(map[int64]*qqmusic.Playlist, len(a.mine))
-	var missing []int64
+	epoch := a.plEpoch
+	lists := make([]*qqmusic.Playlist, len(a.mine))
+	pending := make([]*minePlaylistLoad, len(a.mine))
+	var start []*minePlaylistLoad
+	hasPending := false
+	if a.mineLoads == nil {
+		a.mineLoads = make(map[int64]*minePlaylistLoad)
+	}
 	for i, pl := range a.mine {
-		order[i] = pl.ID
 		if p := a.playlists[pl.ID]; p != nil {
-			cached[pl.ID] = p
-		} else {
-			missing = append(missing, pl.ID)
+			snapshot := *p
+			lists[i] = &snapshot
+			continue
 		}
+		load := a.mineLoads[pl.ID]
+		if load == nil || !a.samePlaylistGen(pl.ID, load.epoch, load.gen) {
+			load = &minePlaylistLoad{id: pl.ID, epoch: epoch, gen: a.plGen[pl.ID], done: make(chan struct{})}
+			a.mineLoads[pl.ID] = load
+			start = append(start, load)
+		}
+		pending[i] = load
+		hasPending = true
 	}
 	apply := func(matches mineResult, failed int) {
 		if cur := a.searches[r]; cur != nil && cur != d {
@@ -282,75 +334,40 @@ func (a *app) searchMine(r route, d *searchData) {
 			d.page.err = fmt.Sprintf("%d 个歌单加载失败", failed)
 		}
 	}
-	buildLists := func(extra map[int64]*qqmusic.Playlist) []*qqmusic.Playlist {
-		lists := make([]*qqmusic.Playlist, 0, len(order))
-		for _, id := range order {
-			p := cached[id]
-			if p == nil {
-				p = extra[id]
-			}
-			if p != nil {
-				lists = append(lists, p)
-			}
-		}
-		return lists
-	}
-	if len(missing) == 0 && a.win == nil && a.postFn == nil {
-		apply(mineMatches(buildLists(nil), r.query), 0)
+	if len(start) > 0 {
+		a.loadMineDetails(start)
+	} else if !hasPending && a.win == nil && a.postFn == nil {
+		apply(mineMatches(lists, r.query), 0)
 		return
 	}
 	d.page.loading, d.page.err = true, ""
-	fetch := mineDetail
-	cache := a.pl.Cache
 	go func() {
-		var loaded []*qqmusic.Playlist
-		if len(missing) > 0 {
-			loaded = make([]*qqmusic.Playlist, len(missing))
-			// A few at a time, so a long list of playlists doesn't flood QQ Music.
-			slots := make(chan struct{}, 4)
-			var wg sync.WaitGroup
-			for i, id := range missing {
-				wg.Add(1)
-				slots <- struct{}{}
-				go func() {
-					defer func() { <-slots; wg.Done() }()
-					if cache != nil {
-						if cachedPl, _, ok := cache.LookupPlaylist(id); ok {
-							qqmusic.RememberTracks(cachedPl.Tracks)
-							loaded[i] = cachedPl
-							return
-						}
-					}
-					if pl, err := fetch(id); err == nil {
-						if cache != nil && pl != nil {
-							cache.KeepPlaylist(pl)
-						}
-						loaded[i] = pl
-					}
-				}()
-			}
-			wg.Wait()
-		}
 		failed := 0
-		var extra map[int64]*qqmusic.Playlist
-		if len(loaded) > 0 {
-			extra = make(map[int64]*qqmusic.Playlist, len(missing))
-			for i, pl := range loaded {
-				if pl == nil {
-					failed++
+		for i, load := range pending {
+			if load == nil {
+				continue
+			}
+			<-load.done
+			lists[i] = load.list
+			if load.list == nil {
+				failed++
+			}
+		}
+		songs := mineMatches(lists, r.query)
+		a.post(func() {
+			for _, load := range pending {
+				if load == nil || a.mineLoads[load.id] != load {
 					continue
 				}
-				extra[missing[i]] = pl
-			}
-		}
-		songs := mineMatches(buildLists(extra), r.query)
-		a.post(func() {
-			for i, pl := range loaded {
-				if pl != nil && a.playlists[missing[i]] == nil && len(a.playlists) < maxCachedPlaylists {
-					a.putPlaylist(pl)
+				delete(a.mineLoads, load.id)
+				if load.list != nil && a.samePlaylistGen(load.id, load.epoch, load.gen) && a.playlists[load.id] == nil && len(a.playlists) < maxCachedPlaylists {
+					snapshot := *load.list
+					a.putPlaylist(&snapshot)
 				}
 			}
-			apply(songs, failed)
+			if a.plEpoch == epoch {
+				apply(songs, failed)
+			}
 		})
 	}()
 }
@@ -371,6 +388,9 @@ func mineMatches(lists []*qqmusic.Playlist, q string) mineResult {
 	var songs []qqmusic.Track
 	var b strings.Builder
 	for _, pl := range lists {
+		if pl == nil {
+			continue
+		}
 		for _, t := range pl.Tracks {
 			if prev := sources[t.ID]; len(prev) > 0 {
 				if prev[len(prev)-1].id != pl.ID {
@@ -458,7 +478,7 @@ func (a *app) searchPage() {
 	header := func() {}
 	more := func() { a.moreResults(r, d) }
 	if r.kind == qqmusic.SearchSongs || r.kind == searchMine {
-		if !d.page.loaded && d.page.loading && d.pinned == nil {
+		if !d.page.loaded && d.page.loading && !d.hasPinnedTrack() {
 			a.trackSkeleton(a.pageShimmer(), true, header)
 			return
 		}
@@ -510,7 +530,7 @@ func (a *app) searchPage() {
 }
 
 func (a *app) searchEmpty(d *searchData) {
-	if d.page.loaded && d.page.err == "" && d.res.Len() == 0 && d.pinned == nil {
+	if d.page.loaded && d.page.err == "" && d.res.Len() == 0 && !d.hasPinnedTrack() {
 		if a.route.kind == searchMine && a.profile == nil {
 			pillButton(nil, "登录", a.pal.accent, radixPaper).Style(style.AlignSelf(style.Center)).OnClick(a.action(a.openLogin))
 			return

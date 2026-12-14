@@ -158,8 +158,18 @@ func (a *app) searchField() {
 			return p.faint
 		}))
 		cb := ui.ComboboxBase(a.searchDraft)
+		clearSearch := func() {
+			cb.Close()
+			a.dismissSuggestions()
+			a.show(route{page: pageSearch})
+			a.searchBox.Focus()
+		}
 		input := cb.Input.Placeholder("搜索").OnChange(func() { a.query = a.searchDraft.Peek() })
 		input.OnSubmit(a.action(func() {
+			if strings.TrimSpace(a.query) == "" {
+				clearSearch()
+				return
+			}
 			cb.Close()
 			a.search(a.query)
 		}))
@@ -168,12 +178,7 @@ func (a *app) searchField() {
 			style.Grow(1), style.MinWidth(0), style.Height(28), style.Margin(-1, -1, -1, 0),
 			style.BorderWidth(1), style.BorderColor(style.Transparent), style.Padding(0, 30, 0, 0), style.FontSize(13))
 		ui.Show(func() bool { return a.searchDraft.Get() != "" }, func() {
-			iconButton(iconX, 11, p.muted, "清除搜索").Style(style.Position(style.Absolute), style.Right(3), style.Width(22), style.Height(22)).OnClick(a.action(func() {
-				cb.Close()
-				a.dismissSuggestions()
-				a.show(route{page: pageSearch})
-				a.searchBox.Focus()
-			}))
+			iconButton(iconX, 11, p.muted, "清除搜索").Style(style.Position(style.Absolute), style.Right(3), style.Width(22), style.Height(22)).OnClick(a.action(clearSearch))
 		})
 		ui.OnCleanup(a.dismissSuggestions)
 		ui.Watch(func() string {

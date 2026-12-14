@@ -73,7 +73,7 @@ func (s *hotSearchService) put(items []HotSearchItem, now time.Time) {
 func fetchHotSearches(ctx context.Context) ([]HotSearchItem, error) {
 	comm := map[string]any{"format": "json", "ct": 24, "cv": 0}
 	var data object
-	if err := rpcWithCommContext(ctx, hotSearchModule, hotSearchMethod, map[string]any{}, &data, comm, nil); err != nil {
+	if err := rpcWithSession(ctx, Session{}, hotSearchModule, hotSearchMethod, map[string]any{}, &data, comm, nil); err != nil {
 		return nil, err
 	}
 	return decodeHotSearches(data)

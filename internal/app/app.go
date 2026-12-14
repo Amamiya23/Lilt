@@ -125,7 +125,7 @@ type app struct {
 	refreshingPl    map[int64]bool
 	plGen           map[int64]int
 	plEpoch         int
-	playAfterPl     map[int64]bool
+	playAfterPl     map[int64]func() bool
 	loadingPl       map[int64]bool
 	plErr           map[int64]string
 	postFn          func(func()) // test hook for main-thread callbacks without a window
@@ -153,6 +153,8 @@ type app struct {
 	searched    route                 // the search last shown, which the sidebar goes back to
 	suggestions suggestState          // what the search field's query may be after
 	hotSearches hotSearchState        // PC hot search keywords shown on the empty search page
+	mineLoads   map[int64]*minePlaylistLoad
+	mineSlots   chan struct{}
 
 	nowPlaying  bool
 	npView      *nowPlayingState

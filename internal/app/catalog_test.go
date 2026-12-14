@@ -176,6 +176,100 @@ func TestSearchEditing(t *testing.T) {
 	}
 }
 
+// Deleting the query and pressing Enter used to leave the old results without a clear button.
+func TestSearchEmptySubmission(t *testing.T) {
+	a := catalogApp()
+	a.settings.SearchHistory = []string{"MyGO"}
+	a.switchRoot(route{page: pageSearch, query: "MyGO", kind: qqmusic.SearchSongs})
+	tt := ui.NewTester(a.view, 1200, 800)
+	defer tt.Close()
+	tt.Frame()
+	tt.Key(ui.Cmd, ui.KeyF)
+	tt.Frame()
+	tt.Key(0, ui.KeyBackspace)
+	tt.Frame()
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	if a.route != (route{page: pageSearch}) || a.searched != a.route || !a.searchBox.Focused() || !slices.Equal(a.settings.SearchHistory, []string{"MyGO"}) {
+		t.Fatalf("empty submission left route %+v, history %v", a.route, a.settings.SearchHistory)
+	}
+}
+
+// A slow album reply used to replace the queue after a newer song had already been selected.
+func TestSearchPlayEntityOrder(t *testing.T) {
+	old := albumDetail
+	defer func() { albumDetail = old }()
+	albumDetail = func(id int64) (*qqmusic.AlbumProfile, error) {
+		return &qqmusic.AlbumProfile{Songs: []qqmusic.Track{{ID: id}}}, nil
+	}
+	a := newTestApp()
+	posts := make(chan func(), 2)
+	a.postFn = func(fn func()) { posts <- fn }
+	// Stop before stream and lyrics requests start.
+	a.pl.Changed = func() {
+		if a.pl.Loading() {
+			a.pl.SuspendForCacheMove()
+		}
+	}
+	a.pl.Cue([]qqmusic.Track{{ID: 1}, {ID: 2}})
+	a.playEntity(route{page: pageAlbum, id: 8})
+	first := wait(t, posts, "first album")
+	a.playEntity(route{page: pageAlbum, id: 9})
+	second := wait(t, posts, "second album")
+	first()
+	if a.pl.Current().ID != 1 {
+		t.Fatal("older selection replaced the queue while the latest album was pending")
+	}
+	a.pl.PlayNow(qqmusic.Track{ID: 3})
+	second()
+	if a.pl.Current().ID != 3 || len(a.pl.Queue()) != 3 {
+		t.Fatal("late album displaced the single")
+	}
+	a.playEntity(route{page: pageAlbum, id: 10})
+	wait(t, posts, "latest album")()
+	if a.pl.Current().ID != 10 || len(a.pl.Queue()) != 1 {
+		t.Fatal("latest album did not play")
+	}
+}
+
+// A late playlist used to displace a newer single, even when the play click joined a page load.
+func TestPlaylistPlayRequestOrder(t *testing.T) {
+	old := playlistDetail
+	defer func() { playlistDetail = old }()
+	playlistDetail = func(id int64) (*qqmusic.Playlist, error) {
+		return &qqmusic.Playlist{ID: id, Tracks: []qqmusic.Track{{ID: id}}}, nil
+	}
+	a := newTestApp()
+	posts := make(chan func(), 2)
+	a.postFn = func(fn func()) { posts <- fn }
+	a.pl.Changed = func() {
+		if a.pl.Loading() {
+			a.pl.SuspendForCacheMove()
+		}
+	}
+	a.loadPlaylist(1, true)
+	first := wait(t, posts, "first playlist")
+	a.pl.PlayNow(qqmusic.Track{ID: 2})
+	first()
+	if a.pl.Current().ID != 2 || a.playlists[1] == nil {
+		t.Fatal("late playlist should only populate the cache")
+	}
+
+	a.loadPlaylist(3, false)
+	third := wait(t, posts, "playlist detail")
+	a.loadPlaylist(4, true)
+	fourth := wait(t, posts, "other playlist")
+	a.loadPlaylist(3, true)
+	fourth()
+	if a.pl.Current().ID != 2 {
+		t.Fatal("joining a detail load did not supersede the earlier play click")
+	}
+	third()
+	if a.pl.Current().ID != 3 || len(a.playAfterPl) != 0 {
+		t.Fatal("latest play click was not consumed")
+	}
+}
+
 // Overview fills a full album row beyond Smartbox's 2-album cap by merging
 // artist discography and distinct albums from loaded songs without duplicates.
 func TestSearchOverviewAlbumsFillsRow(t *testing.T) {
