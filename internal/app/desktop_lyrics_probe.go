@@ -154,10 +154,15 @@ func runDesktopLyricsNativeChecks(a *app, dir string) {
 			w.SetBounds(r)
 		}},
 		{"unlocked-bottom-edge", func() { a.setDesktopLyricsLocked(false); a.desktopLyrics.fitWorkArea() }},
+		// With playback paused, neither a move nor a lyric update should be
+		// needed to commit the new input region in either direction.
+		{"idle-locked", func() { a.setDesktopLyricsLocked(true) }},
+		{"idle-unlocked", func() { a.setDesktopLyricsLocked(false) }},
 	}
 	for i, stage := range stages {
 		time.AfterFunc(time.Duration(i+1)*time.Second, func() {
 			mygo.RunOnMain(func() {
+				fmt.Fprintf(os.Stderr, "lyrics-probe action=%s\n", stage.name)
 				stage.action()
 				// Newly created panels show only after their first rendered frame.
 				time.AfterFunc(300*time.Millisecond, func() {

@@ -1,6 +1,6 @@
 # 本地依赖补丁
 
-仓库中的 `vendor/` 已包含 [MyGo v1.0.0-beta.12](https://github.com/egoist/mygo/releases/tag/v1.0.0-beta.12) 的 8 份补丁和 FLAC v1.0.14 的 1 份补丁。正常构建无需重复应用。
+仓库中的 `vendor/` 已包含 [MyGo v1.0.0-beta.12](https://github.com/egoist/mygo/releases/tag/v1.0.0-beta.12) 的 9 份补丁和 FLAC v1.0.14 的 1 份补丁。正常构建无需重复应用。
 
 ## 校验与重建
 
@@ -21,6 +21,7 @@ go run ./scripts/vendor-patches apply   # 重建整个 vendor，应用补丁并�
 | --- | --- |
 | `mygo-v1.0.0-beta.12-radix-color-swatches.patch` | ColorPicker / ColorWell 内置色块使用 Radix Colors 第 9 阶与黑色端点，保留自选色及透明度。 |
 | `mygo-v1.0.0-beta.12-linux-layer-drag.patch` | 以 GTK 4 提供的显示器逻辑坐标约束面板拖动，并在显示器几何变化后通知应用。 |
+| `mygo-v1.0.0-beta.12-linux-layer-state.patch` | 忽略 Wayland 面板的模拟全屏状态以恢复位置和宽度；鼠标穿透状态改变时请求一帧以提交输入区域。 |
 | `mygo-v1.0.0-beta.12-macos-dev-icon.patch` | 开发包优先选择 `macos.icon` 的 `-dev` 图标，读取和缓存 ICNS，并监听文件或资产目录变化。 |
 | `mygo-v1.0.0-beta.12-window-state-settle.patch` | 允许桌面歌词在移动或调宽停稳后保存窗口状态。 |
 | `mygo-v1.0.0-beta.12-windows-window.patch` | 恢复亚克力弹层的 DWM 桌面模糊。按 `THBN_CLICKED` 识别任务栏缩略图按钮点击，兼容非零 `lParam`（[Lilt #12](https://github.com/Amamiya23/Lilt/issues/12)）。 |
@@ -94,6 +95,10 @@ v0.9.2 已包含上游 Tester 同名内联链接目标修复（#1488）和解析
 ## Linux 面板的逻辑坐标
 
 MyGo 1.0 的 Linux 后端使用 GTK 4 和 `libgtk4-layer-shell.so.0`。GTK 4.14 已把 Wayland `xdg-output` 的逻辑坐标作为 GDK 显示器几何。面板定位、恢复和拖动由同一组逻辑坐标驱动。现在可以用 GTK 自带的协议读取，保留本地的拖动边界及几何变化通知。
+
+[gtk4-layer-shell 1.3.0](https://github.com/wmww/gtk4-layer-shell/blob/v1.3.0/src/xdg-surface-server.c#L142-L161) 向 GTK 模拟的 `xdg_toplevel` 发送全屏标志，导致 MyGo 跳过普通窗口边界的保存。Linux 后端在处理 layer-shell 面板状态时过滤该标志；创建面板时也不再应用旧记录中的 `fullScreen`。原有坐标和尺寸仍由 `StateKey` 恢复，下次保存时会自动清除错误标志。
+
+暂停播放时，歌词画面可能长时间不变，GTK 会推迟提交新的鼠标输入区域。`SetIgnoreMouseEvents` 在 layer surface 的穿透状态切换时调用一次 `gtk_widget_queue_draw`。不在 `applyInputShape` 中请求重绘，因为布局和映射时也会重新应用输入区域。用[桌面歌词探针](../docs/linux-desktop-lyrics.md#故障反馈)的 `idle-locked` 和 `idle-unlocked` 阶段检查提交时机。
 
 ## Windows 混合 DPI 窗口恢复
 
