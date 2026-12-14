@@ -251,8 +251,9 @@ type touchPan struct {
 	axes   panAxes
 	// holds is the element waiting for a long press.
 	holds nodeID
-	// edge says it swipes back from the screen's edge.
-	edge bool
+	// edge says it swipes back from the screen's edge, and edgeRTL
+	// whether it started from the right edge.
+	edge, edgeRTL bool
 	// lifted says it long-pressed what drags a value (Element.Drag): its
 	// moves drag it as the pointer's do.
 	lifted bool
@@ -418,7 +419,11 @@ func (f *fingers) pointer(ev *platform.SurfaceEvent) bool {
 			t.sample(f.now(), ev.TouchTime, x, y)
 			t.lx, t.ly = x, y
 			if e.width > 0 {
-				f.swipeTo(abs32(x-t.x0) / e.width)
+				d := x - t.x0
+				if t.edgeRTL {
+					d = -d
+				}
+				f.swipeTo(d / e.width)
 			}
 			return true
 		}
@@ -436,7 +441,11 @@ func (f *fingers) pointer(ev *platform.SurfaceEvent) bool {
 				t.sample(f.now(), ev.TouchTime, x, y)
 				t.lx, t.ly = x, y
 				if e.width > 0 {
-					f.swipeTo(abs32(dx) / e.width)
+					d := dx
+					if t.edgeRTL {
+						d = -d
+					}
+					f.swipeTo(d / e.width)
 				}
 				return true
 			}
@@ -560,6 +569,8 @@ func (f *fingers) pointer(ev *platform.SurfaceEvent) bool {
 			}
 			// The content moves slower than the finger, on the band.
 			f.startBounce(was.target, vx*o.bandSlope(0, f.e, was.target), vy*o.bandSlope(1, f.e, was.target))
+		} else if e.snap != nil && e.snap.lifted(was.target, vx, vy) {
+			// It snaps paged: it glides to its next place, not flung on.
 		} else if vx, vy, ok := flingSpeed(vx, vy, e.touchCfg); ok {
 			// Reduce motion keeps the fling: momentum the user threw is
 			// no decoration, as UIKit's and Android's lists fling on.
@@ -591,6 +602,21 @@ func (f *fingers) aim(ev *platform.SurfaceEvent) {
 	ev.Y += float64(t.aimY)
 }
 
+// pressableOffsets are the 16 ring sample points around a touch point at
+// touchReach/2 and touchReach, precomputed to avoid math.Sincos on each tap.
+var pressableOffsets = func() [16][2]float32 {
+	var out [16][2]float32
+	k := 0
+	for _, r := range [...]float32{touchReach / 2, touchReach} {
+		for i := range 8 {
+			sin, cos := math.Sincos(float64(i) * math.Pi / 4)
+			out[k] = [2]float32{r * float32(cos), r * float32(sin)}
+			k++
+		}
+	}
+	return out
+}()
+
 // nearestPressable returns how far from x, y the nearest thing that takes
 // presses is, within touchReach: nothing when something under it does.
 func (f *fingers) nearestPressable(x, y float32) (dx, dy float32) {
@@ -602,13 +628,9 @@ func (f *fingers) nearestPressable(x, y float32) (dx, dy float32) {
 	if takes(x, y) || f.overScroller(x, y) {
 		return 0, 0
 	}
-	for _, r := range [...]float32{touchReach / 2, touchReach} {
-		for i := range 8 {
-			sin, cos := math.Sincos(float64(i) * math.Pi / 4)
-			px, py := r*float32(cos), r*float32(sin)
-			if takes(x+px, y+py) {
-				return px, py
-			}
+	for _, o := range pressableOffsets {
+		if takes(x+o[0], y+o[1]) {
+			return o[0], o[1]
 		}
 	}
 	return 0, 0
@@ -862,10 +884,10 @@ func (f *fingers) dragsPress(axis panAxes) bool {
 func (f *fingers) dragAlong(x, y float32, axis panAxes, toward float32) nodeID {
 	e := f.e
 	for id := e.deepHit(Point{x, y}); id != 0; id = e.n(id).parent {
+		if e.disabledIn(id, 0) {
+			return 0
+		}
 		if xe := e.ext[id]; xe != nil && xe.touch != nil && xe.touch.drags&axis != 0 && xe.onPointer != nil {
-			if e.n(id).flags&flagDisabled != 0 {
-				return 0
-			}
 			return id
 		}
 		if v, h := f.scrollsAlong(id); axis == panY && v || axis == panX && h {
@@ -884,9 +906,10 @@ func (f *fingers) dragAlong(x, y float32, axis panAxes, toward float32) nodeID {
 // to refresh) or a vertically draggable control.
 func (f *fingers) takesVerticalDrag(x, y, dy float32) bool {
 	e := f.e
-	for id := e.deepHit(Point{x, y}); id != 0; id = e.n(id).parent {
+	// A disabled control takes no drag; the container around it may.
+	for id := e.aroundDisabled(e.deepHit(Point{x, y})); id != 0; id = e.n(id).parent {
 		n := e.n(id)
-		if xe := e.ext[id]; follows(xe) && n.flags&flagDisabled == 0 {
+		if xe := e.ext[id]; follows(xe) {
 			if xe.touch != nil && xe.touch.drags != 0 {
 				if xe.touch.drags&panY != 0 {
 					return true
@@ -951,7 +974,8 @@ func (f *fingers) cancelPress() {
 // when there is none.
 func (f *fingers) panTarget(x, y float32, axis panAxes) (nodeID, panAxes) {
 	e := f.e
-	for id := e.deepHit(Point{x, y}); id != 0; id = e.n(id).parent {
+	// A pan over a disabled element scrolls what is around it.
+	for id := e.aroundDisabled(e.deepHit(Point{x, y})); id != 0; id = e.n(id).parent {
 		v, h := f.scrollsAlong(id)
 		switch {
 		case v && h:
@@ -994,8 +1018,11 @@ func (f *fingers) state(id nodeID) *overState {
 // whether something moved.
 func (f *fingers) pan(target nodeID, axes panAxes, x, y, dx, dy float32, momentum bool) bool {
 	e := f.e
-	for id := e.deepHit(Point{x, y}); id != 0 && id != target; id = e.n(id).parent {
-		if xe := e.ext[id]; xe != nil && xe.onScroll != nil && xe.virt == nil && e.n(id).flags&flagDisabled == 0 {
+	if target != 0 && int(target) < len(e.nodes) && e.disabledIn(target, 0) {
+		return false // disabled since the pan began
+	}
+	for id := e.aroundDisabled(e.deepHit(Point{x, y})); id != 0 && id != target; id = e.n(id).parent {
+		if xe := e.ext[id]; xe != nil && xe.onScroll != nil && xe.virt == nil {
 			took := false
 			fn := xe.onScroll
 			e.handle(func() { took = fn(dx, dy) })
@@ -1427,14 +1454,23 @@ func (f *fingers) longPressTarget(x, y float32) nodeID {
 	e := f.e
 	for id := e.deepHit(Point{x, y}); id != 0; id = e.n(id).parent {
 		n := e.n(id)
-		if n.kind == kindGroup || n.flags&flagDisabled != 0 {
+		if n.flags&flagDisabled != 0 {
+			return 0
+		}
+		if n.kind == kindGroup {
 			continue
 		}
 		xe := e.ext[id]
 		if xe != nil && (xe.touch != nil && xe.touch.onLongPress != nil || xe.onMenu != nil) || n.flags&flagTextInput != 0 || e.selectsWord(id) {
+			if e.disabledIn(id, 0) {
+				return 0
+			}
 			return id
 		}
 		if g := e.gesture; g != nil && g.lifts(id) {
+			if e.disabledIn(id, 0) {
+				return 0
+			}
 			return id
 		}
 	}
@@ -1447,7 +1483,7 @@ func (f *fingers) longPress() {
 	f.holdTimer = nil
 	id := t.holds
 	t.holds = 0
-	if id == 0 || !t.down || t.panning || e.n(id).flags&flagRemoved != 0 {
+	if id == 0 || !t.down || t.panning || e.n(id).flags&flagRemoved != 0 || e.disabledIn(id, 0) {
 		return
 	}
 	f.haptic("medium")
@@ -1508,6 +1544,31 @@ func (f *fingers) haptic(kind string) {
 	}
 }
 
+// edgeSwipeRTL reports whether the back swipe starts from the right edge:
+// the layout direction of the Router's stage (or the shortcut's element)
+// that KeyBack goes back in, falling back to the window's direction.
+func (f *fingers) edgeSwipeRTL() bool {
+	e := f.e
+	if r := f.backRouter(); r != nil {
+		if v, _ := backRouteView(r); v != nil {
+			return e.rtlAt(v.stage.id)
+		}
+		if len(r.views) > 0 {
+			return e.rtlAt(r.views[len(r.views)-1].stage.id)
+		}
+	}
+	for i := len(e.shortcuts) - 1; i >= 0; i-- {
+		s := e.shortcuts[i]
+		if s.key == KeyBack && s.mods == 0 && !e.shortcutHeld(s.at) && s.takes() {
+			if s.at != 0 {
+				return e.rtlAt(s.at)
+			}
+			break
+		}
+	}
+	return e.rtl
+}
+
 // startEdgeSwipe starts iOS's swipe back from the screen's edge, the left
 // one or right to left the right, where the content goes back: the page
 // shown follows the finger, over the page before, where a Router's pages
@@ -1519,7 +1580,8 @@ func (f *fingers) startEdgeSwipe(dx float32) bool {
 	if overscrollKind != overscrollBounce || !e.takesKey(KeyBack) {
 		return false
 	}
-	if e.rtl {
+	rtl := f.edgeSwipeRTL()
+	if rtl {
 		if t.x0 < e.width-edgeReach || dx >= 0 {
 			return false
 		}
@@ -1535,7 +1597,7 @@ func (f *fingers) startEdgeSwipe(dx float32) bool {
 	} else {
 		f.cancelPress()
 	}
-	t.edge = true
+	t.edge, t.edgeRTL = true, rtl
 	f.startSwipe()
 	return true
 }
@@ -1544,7 +1606,7 @@ func (f *fingers) startEdgeSwipe(dx float32) bool {
 // side it went at speed, in DIPs a second; else the page slides back.
 func (f *fingers) endEdgeSwipe(was touchPan, x, speed float32) {
 	d := x - was.x0
-	if f.e.rtl {
+	if was.edgeRTL {
 		d, speed = -d, -speed
 	}
 	if d > f.e.width/2 || speed > swipeThrow {

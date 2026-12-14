@@ -1,6 +1,6 @@
 # 本地依赖补丁
 
-仓库中的 `vendor/` 已包含 [MyGo v1.0.0-beta.12](https://github.com/egoist/mygo/releases/tag/v1.0.0-beta.12) 的 8 份补丁和 FLAC v1.0.14 的 1 份补丁。正常构建无需重复应用。
+仓库中的 `vendor/` 已包含 [MyGo v1.0.0-beta.13](https://github.com/egoist/mygo/releases/tag/v1.0.0-beta.13) 的 6 份补丁和 FLAC v1.0.14 的 1 份补丁。正常构建无需重复应用。
 
 ## 校验与重建
 
@@ -19,14 +19,12 @@ go run ./scripts/vendor-patches apply   # 重建整个 vendor，应用补丁并�
 
 | 补丁 | 用途 |
 | --- | --- |
-| `mygo-v1.0.0-beta.12-radix-color-swatches.patch` | ColorPicker / ColorWell 内置色块使用 Radix Colors 第 9 阶与黑色端点，保留自选色及透明度。 |
-| `mygo-v1.0.0-beta.12-linux-layer-drag.patch` | 以 GTK 4 提供的显示器逻辑坐标约束面板拖动，并在显示器几何变化后通知应用。 |
-| `mygo-v1.0.0-beta.12-macos-dev-icon.patch` | 开发包优先选择 `macos.icon` 的 `-dev` 图标，读取和缓存 ICNS，并监听文件或资产目录变化。 |
-| `mygo-v1.0.0-beta.12-window-state-settle.patch` | 允许桌面歌词在移动或调宽停稳后保存窗口状态。 |
-| `mygo-v1.0.0-beta.12-windows-window.patch` | 恢复亚克力弹层的 DWM 桌面模糊。按 `THBN_CLICKED` 识别任务栏缩略图按钮点击，兼容非零 `lParam`（[Lilt #12](https://github.com/Amamiya23/Lilt/issues/12)）。 |
-| `mygo-v1.0.0-beta.12-desktop-audio.patch` | 保留原采样率、可选预热、尾音排空及重开、ALSA 回退、暂停旧曲隔离、终止性 Shutdown 和 WSOLA 输出率步进。 |
-| `mygo-v1.0.0-beta.12-render-resource-lifetime.patch` | 跨开关复用闲置遮罩，为固定坐标裁剪保留可复用尺寸，并让 D3D11、GL、Metal 和 Vulkan 清理退场的临时纹理及离屏层。 |
-| `mygo-v1.0.0-beta.12-retained-text-layout.patch` | 导出 `ui.TextLayout` 类型别名，供外部歌词缓存整行布局。逐字着色使用上游 `Painter.TextColored`。 |
+| `mygo-v1.0.0-beta.13-radix-color-swatches.patch` | ColorPicker / ColorWell 内置色块使用 Radix Colors 第 9 阶与黑色端点，保留自选色及透明度。 |
+| `mygo-v1.0.0-beta.13-linux-layer-drag.patch` | 以 GTK 4 提供的显示器逻辑坐标约束面板拖动，并在显示器几何变化后通知应用。 |
+| `mygo-v1.0.0-beta.13-window-state-settle.patch` | 允许桌面歌词在移动或调宽停稳后保存窗口状态。 |
+| `mygo-v1.0.0-beta.13-windows-window.patch` | 按 `THBN_CLICKED` 识别任务栏缩略图按钮点击，兼容非零 `lParam`（[Lilt #12](https://github.com/Amamiya23/Lilt/issues/12)）。 |
+| `mygo-v1.0.0-beta.13-desktop-audio.patch` | 保留原采样率、可选预热、尾音排空及重开、ALSA 回退、暂停旧曲隔离、终止性 Shutdown 和 WSOLA 输出率步进。 |
+| `mygo-v1.0.0-beta.13-render-resource-lifetime.patch` | 跨开关复用闲置遮罩，为固定坐标裁剪保留可复用尺寸，并让 D3D11、GL、Metal 和 Vulkan 清理退场的临时纹理及离屏层。 |
 
 `windows-state-compat` 已迁回 [应用层窗口状态迁移](../internal/app/window_state.go)，在 MyGo 读取窗口状态前处理旧版 `windowsBounds`，优先保留有效的上游像素尺寸。
 MyGo 1.0 原生窗口的保留场景使用 `Kept` 路径，实测 `glyph-color-damage` 的逐操作比较分支零命中，已移除该补丁。旧版脏区面积的测量结果不适用于当前路径。
@@ -42,6 +40,11 @@ v0.9.2 已包含上游 Tester 同名内联链接目标修复（#1488）和解析
 
 `flac-v1.0.14-reuse-samples.patch` 允许连续播放复用每声道的整数样本缓冲。
 普通解码入口和 seek 探测仍使用独立的样本。
+
+## v1.0.0-beta.13 升级
+
+- 上游已提供 [`ui.TextLayout`](https://github.com/egoist/mygo/pull/3553) 和 [macOS 开发图标选择与监听](https://github.com/egoist/mygo/pull/3554)，移除对应两份补丁。[Windows 弹层材质](https://github.com/egoist/mygo/pull/3555) 也改用上游实现，保留任务栏缩略图点击修复。
+- 遮罩沿用上游的整数平移复用和跨画布共享策略。仅在非共享缓存中按预算复用闲置缓冲。D3D11 的空闲清理针对已被回收的图片，仍需在绘制后释放退场的临时资源。
 
 ## v1.0.0-beta.12 升级
 

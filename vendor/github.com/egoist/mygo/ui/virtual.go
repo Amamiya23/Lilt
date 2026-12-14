@@ -1692,6 +1692,8 @@ type choice[K comparable] struct {
 	// a table typing into its cells does (TypeToEdit).
 	label       func(i int) string
 	noTypeAhead bool
+	// skip reports items that cannot be chosen, as section headers (List.Header).
+	skip func(i int) bool
 	// show scrolls to item i; activate does what Enter or a double click
 	// does to it, when set.
 	show     func(i int)
@@ -1867,6 +1869,8 @@ func (ch *choice[K]) toggle(i int) {
 	ch.lead(i, true)
 }
 
+func (ch *choice[K]) skipped(i int) bool { return ch.skip != nil && ch.skip(i) }
+
 // extend chooses the items from the pivot to i, as Shift does: on macOS
 // in place of those it last chose, elsewhere in place of all others
 // unless keep.
@@ -1890,7 +1894,7 @@ func (ch *choice[K]) extend(i int, keep bool) {
 		case !keep:
 			in := 0
 			for j := lo; j <= hi; j++ {
-				if s.PeekHas(ch.key(j)) {
+				if !ch.skipped(j) && s.PeekHas(ch.key(j)) {
 					in++
 				}
 			}
@@ -1900,7 +1904,7 @@ func (ch *choice[K]) extend(i int, keep bool) {
 			}
 		}
 		for j := lo; j <= hi; j++ {
-			if s.Set(ch.key(j), true) {
+			if !ch.skipped(j) && s.Set(ch.key(j), true) {
 				ch.dirty = true
 			}
 		}
@@ -1912,12 +1916,17 @@ func (ch *choice[K]) extend(i int, keep bool) {
 // all chooses every item.
 func (ch *choice[K]) all() {
 	n := ch.count()
-	keys := make([]K, n)
-	same := ch.set.PeekLen() == n
+	keys := make([]K, 0, n)
+	same := true
 	for j := range n {
-		keys[j] = ch.key(j)
-		same = same && ch.set.PeekHas(keys[j])
+		if ch.skipped(j) {
+			continue
+		}
+		k := ch.key(j)
+		keys = append(keys, k)
+		same = same && ch.set.PeekHas(k)
 	}
+	same = same && ch.set.PeekLen() == len(keys)
 	ch.set.Replace(keys...)
 	ch.dirty = ch.dirty || !same
 	ch.notify()
@@ -2066,6 +2075,9 @@ func (ch *choice[K]) find(text string, cur int, in bool) int {
 	}
 	for d := range n {
 		i := (from + d) % n
+		if ch.skipped(i) {
+			continue
+		}
 		if l := ch.label(i); len(l) >= len(text) && equalFold(l[:len(text)], text) {
 			return i
 		}
@@ -2144,13 +2156,37 @@ func (v *virtual[T, K]) page(i, d int) int {
 	if v.n == 0 {
 		return 0
 	}
+	first, h := v.first, v.pageHeight()
+	if pin := float64(v.h) - h; pin > 0 {
+		// The first below the pinned header, half a DIP in for rounding.
+		first = v.rowAt(v.top(v.anchor) + v.off + pin + 0.5)
+		for first < v.last-1 && v.header(first) {
+			first++
+		}
+	}
 	switch {
 	case d > 0 && i >= v.first && i < v.last-1:
 		return v.last - 1
-	case d < 0 && i > v.first && i < v.last:
-		return v.first
+	case d < 0 && i > first && i < v.last:
+		return first
 	}
-	return v.rowAt(max(0, v.top(i)+float64(d)*float64(v.h)))
+	if d > 0 {
+		// Past a row taller than that, too.
+		return max(v.rowAt(v.top(i)+h), min(i+1, v.n-1))
+	}
+	return v.rowAt(max(0, v.top(i)-h))
+}
+
+// pageHeight is how much of the view a page moves by: what the header
+// pinned at its top (Header) leaves of it, unless that is less than half.
+func (v *virtual[T, K]) pageHeight() float64 {
+	h := float64(v.h)
+	if v.stuck != nil && v.stuck.i < v.n {
+		if pin := v.height(v.stuck.i); pin < h/2 {
+			h -= pin
+		}
+	}
+	return h
 }
 
 // pageKeys scrolls a list a page, as Page Up and Page Down do on macOS,
@@ -2161,9 +2197,9 @@ func (v *virtual[T, K]) pageKeys(k KeyEvent) bool {
 	}
 	switch k.Key {
 	case KeyPageDown:
-		v.scrollBy(float64(v.h))
+		v.scrollBy(v.pageHeight())
 	case KeyPageUp:
-		v.scrollBy(-float64(v.h))
+		v.scrollBy(-v.pageHeight())
 	default:
 		return false
 	}

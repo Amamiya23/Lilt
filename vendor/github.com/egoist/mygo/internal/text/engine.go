@@ -180,6 +180,8 @@ type Font struct {
 	// their glyphs in color (emoji), for the engines that ask (Core Text
 	// and DirectWrite).
 	shaded, thin, thickens, color bool
+	// DirectWrite reads the integer ppem flag on first use in scaled text.
+	integerPPEM, checkedPPEM bool
 	// The tops of the font's underline and strikethrough, in DIPs above
 	// the baseline, and their thickness, for engines that decorate with
 	// them (DirectWrite and Pango).

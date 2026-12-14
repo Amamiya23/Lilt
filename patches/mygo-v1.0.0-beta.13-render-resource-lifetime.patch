@@ -1,5 +1,5 @@
 diff --git a/internal/gpu/d3d11/d3d11.go b/internal/gpu/d3d11/d3d11.go
-index e04f311..621a60c 100644
+index 920f74a..890fcd8 100644
 --- a/internal/gpu/d3d11/d3d11.go
 +++ b/internal/gpu/d3d11/d3d11.go
 @@ -286,6 +286,7 @@ type texture struct {
@@ -35,8 +35,8 @@ index e04f311..621a60c 100644
  	if r.ctx1 != 0 {
  		r.diff.Remember(s)
  		r.pipelines.Remember()
-@@ -2143,6 +2146,24 @@ func (r *Renderer) TrimIdleImages() {
- 	}
+@@ -2150,6 +2153,24 @@ func (t *texture) collected() bool {
+ 	return t.chroma == nil && t.source.Value() == nil
  }
  
 +// sweepTransient frees temporary resources once a built frame stops using
@@ -57,9 +57,9 @@ index e04f311..621a60c 100644
 +	}
 +}
 +
- // sweep frees the textures of images no frame drew for a while, and
- // those of canvases gone, or transient and not drawn this frame.
- func (r *Renderer) sweep() {
+ // sweep frees the textures of images no frame drew for a while or
+ // collected since, and those of canvases gone, or transient and not drawn
+ // this frame.
 diff --git a/internal/gpu/d3d11/transient_test.go b/internal/gpu/d3d11/transient_test.go
 new file mode 100644
 index 0000000..af0f652
@@ -485,10 +485,10 @@ index 0000000..dcec62d
 +	}
 +}
 diff --git a/internal/gpu/metal/metal.go b/internal/gpu/metal/metal.go
-index 6f79e14..10fd8f8 100644
+index d1658b3..a388ddd 100644
 --- a/internal/gpu/metal/metal.go
 +++ b/internal/gpu/metal/metal.go
-@@ -364,6 +364,7 @@ type texture struct {
+@@ -365,6 +365,7 @@ type texture struct {
  	w, h      int
  	gen, ver  uint64
  	lastFrame uint64
@@ -496,7 +496,7 @@ index 6f79e14..10fd8f8 100644
  	// gpu marks an image's texture that its GPUSource gave, which shows
  	// memory of its own (an IOSurface): never one to upload pixels into.
  	gpu bool
-@@ -1142,7 +1143,7 @@ func (r *Renderer) imageTexture(img *scene.Image) uintptr {
+@@ -1175,7 +1176,7 @@ func (r *Renderer) imageTexture(img *scene.Image) uintptr {
  			img.Uploaded()
  		}
  	}
@@ -505,7 +505,7 @@ index 6f79e14..10fd8f8 100644
  	return t.tex
  }
  
-@@ -1212,6 +1213,7 @@ func (r *Renderer) waitLast() {
+@@ -1245,6 +1246,7 @@ func (r *Renderer) waitLast() {
  func (r *Renderer) track(cb id) {
  	r.inflight[r.inUse] = send(cb, "retain")
  	r.slot = (r.inUse + 1) % ringSize
@@ -513,7 +513,7 @@ index 6f79e14..10fd8f8 100644
  }
  
  // encode encodes drawing s into target, whole, returning the
-@@ -2383,6 +2385,25 @@ func (r *Renderer) sweepIfDue() {
+@@ -2430,6 +2432,25 @@ func (r *Renderer) sweepIfDue() {
  	}
  }
  
@@ -552,47 +552,51 @@ index 64e0241..77b1f6b 100644
  		gpu = time.Duration(secs * float64(time.Second))
  	})
 diff --git a/internal/gpu/transform.go b/internal/gpu/transform.go
-index 61c133b..0d7f042 100644
+index ae96b5f..f1ca31d 100644
 --- a/internal/gpu/transform.go
 +++ b/internal/gpu/transform.go
-@@ -255,6 +255,7 @@ func (b *Builder) clipTexture(c *clip, shapes []scene.ClipShape) uintptr {
- 		return c.maskTexture
- 	}
- 	area := image.Rect(int(c.scissor.Left), int(c.scissor.Top), int(c.scissor.Right), int(c.scissor.Bottom))
+@@ -350,6 +350,7 @@ func (b *Builder) clipTexture(c *clip, shapes []scene.ClipShape) uintptr {
+ 	// in this frame or an earlier one; else the one the clip in its place had
+ 	// last frame, which it most likely is, changed; else a new one.
+ 	found, reuse := -1, -1
 +	frame := b.stack[0].scissor
- 	// The mask of the same clip, in this frame or an earlier one; else
- 	// the one the clip in its place had last frame, which it most likely
- 	// is, changed; else a new one.
-@@ -263,7 +264,8 @@ func (b *Builder) clipTexture(c *clip, shapes []scene.ClipShape) uintptr {
+ 	shift := image.Point{}
+ 	for i := range b.maskSlots {
  		m := &b.maskSlots[i]
- 		// A mask of more of the frame than the clip's scissor rectangle
- 		// holds the same coverage there.
--		if area.In(m.area) && slices.EqualFunc(m.shapes, shapes, func(a, b scene.ClipShape) bool { return a.Same(&b) }) {
-+		fits := m.image.W <= int(frame.Right-frame.Left) && m.image.H <= int(frame.Bottom-frame.Top)
-+		if fits && area.In(m.area) && slices.EqualFunc(m.shapes, shapes, func(a, b scene.ClipShape) bool { return a.Same(&b) }) {
- 			found = i
- 			break
- 		}
-@@ -272,14 +274,16 @@ func (b *Builder) clipTexture(c *clip, shapes []scene.ClipShape) uintptr {
+@@ -358,7 +359,8 @@ func (b *Builder) clipTexture(c *clip, shapes []scene.ClipShape) uintptr {
+ 		// stack translated without changing shape.
+ 		if dx, dy, ok := shiftedShapes(m.shapes, eff); ok {
+ 			pt := image.Pt(dx, dy)
+-			if area.Sub(pt).In(m.area) {
++			fits := m.image.W <= int(frame.Right-frame.Left) && m.image.H <= int(frame.Bottom-frame.Top)
++			if (b.sharedMasks || fits) && area.Sub(pt).In(m.area) {
+ 				found, shift = i, pt
+ 				break
+ 			}
+@@ -374,15 +376,20 @@ func (b *Builder) clipTexture(c *clip, shapes []scene.ClipShape) uintptr {
  		}
  	}
  	if found < 0 {
--		found = reuse
-+		keepSize := !c.moved && !c.masks
-+		found = b.idleMaskFor(area, reuse, keepSize)
++		target := naturalMaskArea(eff, area, frame)
++		keepSize := !b.sharedMasks && !c.moved && !c.masks
+ 		found = reuse
++		if !b.sharedMasks {
++			found = b.idleMaskFor(target, reuse, keepSize)
++		}
  		if found < 0 {
  			found = len(b.maskSlots)
  			b.maskSlots = append(b.maskSlots, clipMaskSlot{})
  		}
  		m := &b.maskSlots[found]
--		m.area = maskArea(area, m.image, b.stack[0].scissor)
-+		m.area = maskArea(area, m.image, frame, keepSize)
- 		m.image = raster.ClipMask(m.image, shapes, m.area)
+-		target := naturalMaskArea(eff, area, b.stack[0].scissor)
+-		m.area = maskArea(target, m.image, b.stack[0].scissor)
++		m.area = maskArea(target, m.image, frame, keepSize)
+ 		m.image = raster.ClipMask(m.image, eff, m.area)
 +		m.image.Transient = true
- 		m.keep(shapes)
+ 		m.keep(eff)
+ 		shift = image.Point{}
  	}
- 	m := &b.maskSlots[found]
-@@ -289,6 +293,37 @@ func (b *Builder) clipTexture(c *clip, shapes []scene.ClipShape) uintptr {
+@@ -393,6 +400,37 @@ func (b *Builder) clipTexture(c *clip, shapes []scene.ClipShape) uintptr {
  	return c.maskTexture
  }
  
@@ -630,7 +634,7 @@ index 61c133b..0d7f042 100644
  // maskArea returns the frame pixels to rasterize a clip's mask into,
  // for a clip whose scissor rectangle is area, given had, the mask the
  // clip in its place had last frame. A new mask covers area. Otherwise
-@@ -297,19 +332,20 @@ func (b *Builder) clipTexture(c *clip, shapes []scene.ClipShape) uintptr {
+@@ -401,19 +439,20 @@ func (b *Builder) clipTexture(c *clip, shapes []scene.ClipShape) uintptr {
  // allocating both again on every frame of its animation. A card growing
  // out of a cover to fill the window allocated 190 MB in 40 frames
  // (egoist/mygo-music#55). A side that outgrows it doubles, up to the

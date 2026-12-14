@@ -2536,13 +2536,15 @@ func (m *NotificationClickedEvent) Decode(r *Reader) {
 	m.NotificationID = r.String()
 }
 
-// FrameEvent is the display refreshes: draw a frame if one was asked for.
+// FrameEvent is the display refreshes: draw a frame if one was asked for; Time is the target presentation timestamp in seconds of the host's monotonic clock, or 0.
 type FrameEvent struct {
-	ID int
+	ID   int
+	Time float64
 }
 
 func (m *FrameEvent) Decode(r *Reader) {
 	m.ID = r.Int()
+	m.Time = r.Float()
 }
 
 // SurfaceChangedEvent is the native surface to draw on (a CAMetalLayer, an ANativeWindow), 0 when gone.

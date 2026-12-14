@@ -162,6 +162,7 @@ type surface struct {
 	cursor    platform.Cursor
 	inside    bool
 	swipe     swipeTrack
+	gesture   scrollGesture
 	// capture gives the content every key pressed first (CaptureKeys).
 	capture bool
 	// secondaryClick is set while the primary button is down for a secondary
@@ -204,6 +205,11 @@ type surface struct {
 	accessDead    bool
 	dataDrag      *macDataSource
 	dragOperation transfer.Operation
+	// dragFiles are the paths of the files dragged over the surface, read
+	// once per pasteboard and change count (dragFilesPB, dragFilesChange).
+	dragFilesPB     id
+	dragFilesChange int
+	dragFiles       []string
 	// pageDrag is the web view the drag came in over last, if any: its
 	// page takes the drag, and hears the rest of it (webViewAtDrag).
 	// pageDropped says the drop came, and the page took it: the rest of the
@@ -984,7 +990,8 @@ func scrollWheel(s *surface, ev id) {
 	}
 	swipe := s.swipe.swiping(phase)
 	mods := eventMods(ev)
-	taken := s.send(platform.SurfaceEvent{Kind: platform.PointerScroll, X: x, Y: y, DX: -dx, DY: -dy, Precise: precise, Momentum: momentum, Swipe: swipe, Mods: mods})
+	taken := s.send(platform.SurfaceEvent{Kind: platform.PointerScroll, X: x, Y: y, DX: -dx, DY: -dy, Precise: precise, Momentum: momentum, Swipe: swipe,
+		Phase: s.gesture.phase(phase), Mods: mods})
 	if !swipe {
 		return
 	}

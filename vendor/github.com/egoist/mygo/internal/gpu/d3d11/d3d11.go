@@ -2133,7 +2133,7 @@ const sweepEvery = 120
 func (r *Renderer) TrimIdleImages() {
 	removed := false
 	for id, t := range r.images {
-		if t.chroma == nil && t.source.Value() == nil {
+		if t.collected() {
 			freeTexture(t)
 			delete(r.images, id)
 			removed = true
@@ -2144,6 +2144,13 @@ func (r *Renderer) TrimIdleImages() {
 		// An idle window may not submit another frame.
 		ctxCall(r.ctx, ctxFlush)
 	}
+}
+
+// collected reports whether t is the texture of an RGBA image collected
+// since, which no frame can draw again. Frames of video in planes have no
+// source.
+func (t *texture) collected() bool {
+	return t.chroma == nil && t.source.Value() == nil
 }
 
 // sweepTransient frees temporary resources once a built frame stops using
@@ -2164,11 +2171,12 @@ func (r *Renderer) sweepTransient() {
 	}
 }
 
-// sweep frees the textures of images no frame drew for a while, and
-// those of canvases gone, or transient and not drawn this frame.
+// sweep frees the textures of images no frame drew for a while or
+// collected since, and those of canvases gone, or transient and not drawn
+// this frame.
 func (r *Renderer) sweep() {
 	for id, t := range r.images {
-		if r.frame-t.lastFrame > 240 {
+		if r.frame-t.lastFrame > 240 || t.collected() {
 			freeTexture(t)
 			delete(r.images, id)
 		}
