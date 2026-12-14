@@ -1,5 +1,24 @@
 # 更新日志
 
+## 0.7.0
+
+- 全新重设计搜索页面，新增综合结果、热搜与歌单搜索
+- 简化页面导航结构，移除顶栏前进按钮与侧边栏每日推荐入口
+- 优化日韩曲目与歌词字体排版，重绘悬浮滚动条等界面细节
+- 重绘 macOS 菜单栏图标，并优化刘海歌词逐字效果
+- 修复 Windows 任务栏控制与 Linux 桌面歌词等多项问题
+
+> 感谢 [@FQDianYan](https://github.com/FQDianYan) 对本版本的贡献（PR #15）。
+
+### 下载指南
+
+| 处理器架构 | Windows | macOS | Linux |
+| :--- | :--- | :--- | :--- |
+| amd64 | [安装包 .exe](https://github.com/Amamiya23/Lilt/releases/download/v0.7.0/lilt-setup-0.7.0-amd64.exe) | [安装包 .dmg](https://github.com/Amamiya23/Lilt/releases/download/v0.7.0/lilt-0.7.0-amd64.dmg) | [.deb](https://github.com/Amamiya23/Lilt/releases/download/v0.7.0/lilt_0.7.0_amd64.deb) · [.tar.gz](https://github.com/Amamiya23/Lilt/releases/download/v0.7.0/lilt-0.7.0-linux-amd64.tar.gz) |
+| arm64 | [安装包 .exe](https://github.com/Amamiya23/Lilt/releases/download/v0.7.0/lilt-setup-0.7.0-arm64.exe) | [安装包 .dmg](https://github.com/Amamiya23/Lilt/releases/download/v0.7.0/lilt-0.7.0-arm64.dmg) | [.deb](https://github.com/Amamiya23/Lilt/releases/download/v0.7.0/lilt_0.7.0_arm64.deb) · [.tar.gz](https://github.com/Amamiya23/Lilt/releases/download/v0.7.0/lilt-0.7.0-linux-arm64.tar.gz) |
+
+> Linux：Ubuntu / Debian 等支持 deb 的发行版选 `.deb`，其他发行版选 `.tar.gz`。
+
 ## 0.6.3
 
 - 优化整体性能，降低内存开销
