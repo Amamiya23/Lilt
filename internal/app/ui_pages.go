@@ -36,6 +36,7 @@ func (a *app) section(title string) ui.Element {
 }
 
 func (a *app) homePage() {
+	a.watchDailyRollover()
 	c := ui.Current()
 	hasShelves := a.songShelves != nil && len(a.songShelves.shelves) > 0
 	// Keep the daily card's first-load space until the rest of Home answers.
@@ -73,7 +74,7 @@ func (a *app) homePage() {
 			a.homeSkeleton(a.pageShimmer())
 			return
 		}
-		a.dailyCard(now, allowHover)
+		a.dailyCard(a.dailyCardDate(now), allowHover)
 		a.songShelfSection(0, 1, allowHover)
 
 		if len(a.recPlaylists) > 0 {

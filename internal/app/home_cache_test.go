@@ -67,6 +67,39 @@ func TestHomeCacheHydration(t *testing.T) {
 	}
 }
 
+// An open page used to keep yesterday's songs at midnight and label them with today's date.
+func TestDailyRollover(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		midnight := beijingMidnight(time.Now()).AddDate(0, 0, 1)
+		time.Sleep(time.Until(midnight) - time.Minute)
+		a := newTestApp()
+		a.homeAt = time.Now()
+		a.homeCache.dailyAt = a.homeAt
+		a.daily = []qqmusic.Track{{ID: 1}}
+		featured, charts, daily := homeFeatured, homeCharts, homeDaily
+		defer func() { homeFeatured, homeCharts, homeDaily = featured, charts, daily }()
+		homeFeatured = func(int) ([]qqmusic.Playlist, error) { return nil, nil }
+		homeCharts = func() ([]qqmusic.Playlist, error) { return nil, nil }
+		homeDaily = func() ([]qqmusic.Track, error) { return []qqmusic.Track{{ID: 2}}, nil }
+		posted := make(chan func(), 3)
+		a.postFn = func(fn func()) { posted <- fn }
+		view := ui.NewTesterWith(a.watchDailyRollover, 100, 100, ui.TesterOptions{Now: time.Now()})
+		defer view.Close()
+		time.Sleep(time.Minute)
+		view.Advance(time.Minute)
+		synctest.Wait()
+		if !a.homeLoading || a.dailyCardDate(time.Now()).Day() != midnight.Add(-time.Minute).Day() {
+			t.Fatal("expected a refresh with yesterday's date retained until songs arrive")
+		}
+		for len(posted) > 0 {
+			(<-posted)()
+		}
+		if a.daily[0].ID != 2 || a.dailyCardDate(time.Now()).Day() != midnight.Day() {
+			t.Fatal("songs and date did not advance together")
+		}
+	})
+}
+
 // A failed stale chart refresh leaves the cached chart visible without an error.
 func TestHomeCacheStaleRefreshFailure(t *testing.T) {
 	cache := player.NewCache(t.TempDir(), 8<<20)

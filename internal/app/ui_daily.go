@@ -767,14 +767,39 @@ func (a *app) dailyBlurb() string {
 	return "根据你的音乐口味生成"
 }
 
+// Keep the date with the songs while an overnight refresh is pending or offline.
+func (a *app) dailyCardDate(now time.Time) time.Time {
+	if len(a.daily) > 0 && !a.homeCache.dailyAt.IsZero() {
+		return a.homeCache.dailyAt.In(beijing)
+	}
+	return now.In(beijing)
+}
+
+// A page left open across midnight receives no navigation or focus event.
+func (a *app) watchDailyRollover() {
+	c := ui.Current()
+	var cancel func()
+	var schedule func()
+	schedule = func() {
+		now := c.Now()
+		cancel = c.After(beijingMidnight(now).AddDate(0, 0, 1).Sub(now), func() {
+			schedule()
+			a.freshenHome()
+		})
+	}
+	schedule()
+	ui.OnCleanup(func() { cancel() })
+}
+
 func (a *app) dailyPage() {
+	a.watchDailyRollover()
 	c := ui.Current()
 	loading := len(a.daily) == 0
 	if loading && !a.homeLoading {
 		a.centered("暂时没有推荐", a.loadHome)
 		return
 	}
-	now := c.Now()
+	now := a.dailyCardDate(c.Now())
 	songs := a.daily
 	s := a.pageShimmer()
 	header := func() {

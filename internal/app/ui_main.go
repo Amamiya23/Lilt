@@ -257,7 +257,7 @@ func (a *app) show(r route) {
 // load loads what the page of r shows, unless it has.
 func (a *app) load(r route) {
 	switch r.page {
-	case pageHome:
+	case pageHome, pageDaily:
 		a.freshenHome()
 	case pagePlaylist:
 		a.loadPlaylist(r.id, false)
@@ -785,7 +785,7 @@ func (a *app) loadHome() {
 	}()
 	go func() {
 		songs, err := daily()
-		a.post(func() { h.answered(a, func() { a.daily = songs }, err, false) })
+		a.post(func() { h.answered(a, func() { a.daily, a.homeCache.dailyAt = songs, h.at }, err, false) })
 	}()
 	if signedIn {
 		go func() {
@@ -795,26 +795,22 @@ func (a *app) loadHome() {
 	}
 }
 
-// freshenHome loads the home page again once NetEase has picked the day's
-// songs anew since it last did: the app may stay open overnight.
+// freshenHome also catches up after the window has been asleep overnight.
 func (a *app) freshenHome() {
 	if !a.homeLoading && !a.homeAt.IsZero() && dailyRenewed(a.homeAt, time.Now()) {
 		a.loadHome()
 	}
 }
 
-// beijing is NetEase's time, without daylight saving.
 var beijing = time.FixedZone("CST", 8*60*60)
 
-// dailyRenewed reports whether NetEase has picked new daily songs between
-// loaded and now. It does at 6:00, Beijing time.
+func beijingMidnight(now time.Time) time.Time {
+	y, m, d := now.In(beijing).Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, beijing)
+}
+
 func dailyRenewed(loaded, now time.Time) bool {
-	b := now.In(beijing)
-	six := time.Date(b.Year(), b.Month(), b.Day(), 6, 0, 0, 0, beijing)
-	if b.Before(six) {
-		six = six.AddDate(0, 0, -1)
-	}
-	return loaded.Before(six)
+	return loaded.Before(beijingMidnight(now))
 }
 
 func firstPlayable(tracks []qqmusic.Track) int {
