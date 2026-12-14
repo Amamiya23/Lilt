@@ -32,3 +32,6 @@ description: 维护使用 github.com/egoist/mygo 的 MyGo 1.x 应用。适用于
 - **日常局部修改或样式微调（未准备提交时）：** 只运行直接相关的定向测试（默认跑 1 次），视觉改动优先用定向 `NM_FRAMES` 截图或原生窗口确认（注意排查界面闲置后是否还请求新帧）。仅对新增或刚修复的单个 UI 回归测试按需跑 `-count=5`，不要把大范围旧测试一起乘以 5，也不要每轮微调都重跑全量 `go test ./...` 或 `mygo vet`。
 - **涉及视图绑定、元素标识、焦点、生命周期、主题切换或底层渲染改动时：** 补充运行 `go tool mygo vet .` 与受影响包的定向回归测试。
 - **仅在准备提交、升级 MyGo 依赖、改动共享底层或用户明确要求完整回归时：** 才运行一次 `go tool mygo vet .` 与 `CGO_ENABLED=0 go test ./internal/...`（升级依赖时跑 `CGO_ENABLED=0 go test ./...`，并对照锁定版本源码检查迁移后的绑定、元素标识、焦点、主题切换和过渡生命周期，验证涉及的平台构建并说明哪些平台只做了交叉编译）。
+- **升级 MyGo 依赖前后的内存门禁：**
+  - 升级前先运行 `CGO_ENABLED=0 go run ./scripts/check-memory -save build/mem-before.json` 保存当前版本基线；升级并重放补丁后运行 `CGO_ENABLED=0 go run ./scripts/check-memory -compare build/mem-before.json -max-delta 20` 对照静置、关闭播放页、隐藏托盘与恢复阶段的内存变化。
+  - 升级时重点核对上游 `internal/gpu/`、`internal/text/`、`ui/window.go`、`ui/style.go`、`ui/bitmap.go` 的 diff；若 `check-memory` 超出阈值，加 `-heap-profile build/mem-heap.prof` 区分 Go 堆增长与 GPU/原生工作集增长，定位原因并修复后再提交。

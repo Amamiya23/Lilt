@@ -124,6 +124,8 @@ go test -mod=mod github.com/egoist/mygo/ui -run TestTesterClicksInlineLinkWithPa
 go test github.com/egoist/mygo/cmd/mygo -run 'Test(DevConfigMacOSIcon|DevSessionMacOSICNS|BuildInputsMacOSIcon)$' -count=5
 go test github.com/egoist/mygo/audio -count=5
 go run ./scripts/check-window-state -cycles 20
+go run ./scripts/check-memory -save build/mem-before.json   # 升级 MyGo 前记录基线
+go run ./scripts/check-memory -compare build/mem-before.json -max-delta 20   # 升级后对照回归
 ```
 
 Linux 目标机可运行 `go test github.com/egoist/mygo/internal/linux -run TestLayer`。
