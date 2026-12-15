@@ -95,6 +95,24 @@ func (a *app) nowPlayingLayer() {
 		a.viewRevision()
 		return a.pl.Current() != nil
 	})
+	// The first draw waits for the GPU compiler. Start it as soon as the
+	// player has a track, before the cover starts expanding.
+	ui.Watch(func() string {
+		if !hasTrack.Get() {
+			return ""
+		}
+		a.viewRevision()
+		return a.settings.backdropStyle()
+	}, func(style, _ string) {
+		switch style {
+		case backdropFrosted:
+			go backdropShader()
+		case backdropFlow:
+			go flowShader()
+		case backdropFog:
+			go fogShader()
+		}
+	})
 	open := func() bool { return a.npOpenFlag() && hasTrack.Get() }
 	var closeVelocity float32
 	type opening struct{ open, still bool }
