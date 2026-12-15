@@ -59,14 +59,6 @@ type MemoryReport struct {
 // across startup, multi-page browsing, Now Playing open/close, idle trimming,
 // tray hide, and window restoration. Must be called from the main goroutine.
 func RunMemoryProbe(opts MemoryProbeOptions) error {
-	userData, err := os.MkdirTemp("", "lilt-memory-probe-*")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(userData)
-	mygo.App.SetPath(mygo.PathUserData, userData)
-	defer mygo.App.SetPath(mygo.PathUserData, "")
-
 	mode := "standard"
 	if opts.Heavy {
 		mode = "heavy"
@@ -78,6 +70,23 @@ func RunMemoryProbe(opts MemoryProbeOptions) error {
 		Mode:        mode,
 		RecordedAt:  time.Now(),
 	}
+	var base MemoryReport
+	if opts.ComparePath != "" {
+		var err error
+		base, err = loadMemoryBaseline(opts, report)
+		if err != nil {
+			return err
+		}
+	}
+
+	userData, err := os.MkdirTemp("", "lilt-memory-probe-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(userData)
+	mygo.App.SetPath(mygo.PathUserData, userData)
+	defer mygo.App.SetPath(mygo.PathUserData, "")
+
 	record := func(stage string) {
 		sample := captureMemorySample(stage)
 		report.Samples = append(report.Samples, sample)
@@ -178,6 +187,9 @@ func RunMemoryProbe(opts MemoryProbeOptions) error {
 	if probeErr != nil {
 		return probeErr
 	}
+	if err := validateMemorySamples(report); err != nil {
+		return fmt.Errorf("incomplete probe: %w", err)
+	}
 	if opts.SavePath != "" {
 		if err := saveMemoryReport(opts.SavePath, report); err != nil {
 			return err
@@ -185,7 +197,7 @@ func RunMemoryProbe(opts MemoryProbeOptions) error {
 		fmt.Printf("\nsaved memory baseline to %s\n", opts.SavePath)
 	}
 	if opts.ComparePath != "" {
-		return compareMemoryReport(opts.ComparePath, report, opts.MaxDeltaMB)
+		return compareMemoryReport(opts.ComparePath, base, report, opts.MaxDeltaMB)
 	}
 	return nil
 }
@@ -208,6 +220,13 @@ func newMemoryProbeApp(heavy bool) *app {
 	}
 	a.art.fetch = func(string) ([]byte, error) { return nil, fmt.Errorf("offline probe") }
 	a.profile = &qqmusic.Profile{UserID: 1, Nickname: "听众"}
+	// Keep the empty search page on its cached path during navigation.
+	a.hotSearches = hotSearchState{loaded: true, at: time.Now()}
+	for i := range 10 {
+		a.hotSearches.items = append(a.hotSearches.items, qqmusic.HotSearchItem{
+			Query: fmt.Sprintf("测试歌曲 %02d", i),
+		})
+	}
 
 	normalCovers, oversizedCovers := 24, 6
 	if heavy {
@@ -379,15 +398,59 @@ var memoryGateStages = map[string]bool{
 	"restored":       true,
 }
 
-func compareMemoryReport(basePath string, cur MemoryReport, maxDeltaMB float64) error {
-	raw, err := os.ReadFile(basePath)
-	if err != nil {
-		return fmt.Errorf("read baseline %s: %w", basePath, err)
+func validateMemorySamples(report MemoryReport) error {
+	seen := make(map[string]bool)
+	for _, s := range report.Samples {
+		if seen[s.Stage] {
+			return fmt.Errorf("duplicate stage %q", s.Stage)
+		}
+		seen[s.Stage] = true
 	}
+	for stage := range memoryGateStages {
+		if !seen[stage] {
+			return fmt.Errorf("missing stage %q", stage)
+		}
+	}
+	return nil
+}
+
+func loadMemoryBaseline(opts MemoryProbeOptions, cur MemoryReport) (MemoryReport, error) {
 	var base MemoryReport
-	if err := json.Unmarshal(raw, &base); err != nil {
-		return fmt.Errorf("parse baseline %s: %w", basePath, err)
+	path := opts.ComparePath
+	info, err := os.Stat(path)
+	if err != nil {
+		return base, fmt.Errorf("stat baseline %s: %w", path, err)
 	}
+	for _, out := range []string{opts.SavePath, opts.HeapProfile} {
+		if out == "" {
+			continue
+		}
+		dest, err := os.Stat(out)
+		if err != nil && !os.IsNotExist(err) {
+			return base, err
+		}
+		if err == nil && os.SameFile(info, dest) {
+			return base, fmt.Errorf("output %s would overwrite baseline %s", out, path)
+		}
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return base, fmt.Errorf("read baseline %s: %w", path, err)
+	}
+	if err := json.Unmarshal(raw, &base); err != nil {
+		return base, fmt.Errorf("parse baseline %s: %w", path, err)
+	}
+	if base.OS != cur.OS || base.Arch != cur.Arch || base.Mode != cur.Mode {
+		return base, fmt.Errorf("incompatible baseline %s: got %s/%s %q, want %s/%s %q",
+			path, base.OS, base.Arch, base.Mode, cur.OS, cur.Arch, cur.Mode)
+	}
+	if err := validateMemorySamples(base); err != nil {
+		return base, fmt.Errorf("invalid baseline %s: %w", path, err)
+	}
+	return base, nil
+}
+
+func compareMemoryReport(basePath string, base, cur MemoryReport, maxDeltaMB float64) error {
 	byStage := make(map[string]MemorySample, len(base.Samples))
 	for _, s := range base.Samples {
 		byStage[s.Stage] = s
