@@ -301,16 +301,24 @@ func settingSelect(value *string, options []string) ui.Element {
 			style.BorderWidth(1), style.BorderColor(popupBorder),
 			style.Shadow(popupShadow),
 		)
-		// Keep option text aligned on the trigger's left axis and place the check
-		// on the right beneath the chevron. Focus highlights with one clean surface.
+		// SelectBase moves focus on both hover and keyboard navigation.
+		// Observe it without replacing the option's own input handlers.
+		glide := hoverGlide(panel, itemFocusBg, 6, listHoverGlideDuration, 0, 0)
 		itemStyle := style.Of(
 			style.Direction(style.Horizontal), style.Align(style.Center), style.Height(30), style.NoShrink(true),
 			style.Radius(6), style.Padding(0, 6, 0, 8), style.Gap(8), style.FontSize(13), style.TextColor(p.text),
-			style.Focused(style.Background(itemFocusBg)),
 		)
 		for _, option := range options {
 			isChosen := func() bool { return selected.Get() == option }
-			sel.Item(option).Label(option).FocusRing(false).Style(itemStyle).Children(func() {
+			item := sel.Item(option).Label(option).FocusRing(false).Style(itemStyle)
+			ui.Watch(item.Focused, func(focused, _ bool) {
+				if focused {
+					glide.current.Set(hoverGlideRow{row: item, active: true})
+				} else if glide.current.Peek().row == item {
+					glide.current.Set(hoverGlideRow{})
+				}
+			})
+			item.Children(func() {
 				ui.Text(option).Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.SingleLine(true),
 					style.FontWeight(func() style.Weight {
 						if isChosen() {

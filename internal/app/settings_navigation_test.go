@@ -217,6 +217,33 @@ func TestSettingsAppearanceSlideAcrossTheme(t *testing.T) {
 	}
 }
 
+// Moving across options slides one highlight without committing the hovered value.
+func TestSettingsSelectHoverGlide(t *testing.T) {
+	value := "A"
+	tt := ui.NewTester(func() {
+		settingSelect(&value, []string{"A", "B", "C"}).Label("选择")
+	}, 300, 240)
+	tt.Frame()
+	if err := tt.Click("选择"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(400 * time.Millisecond)
+	from, okFrom := tt.Find("B")
+	to, okTo := tt.Find("C")
+	if !okFrom || !okTo {
+		t.Fatal("select options missing")
+	}
+	rest := tt.Image()
+	tt.MoveTo(ui.Point{X: from.X + 20, Y: from.Y + from.H/2})
+	tt.Advance(400 * time.Millisecond)
+	tt.MoveTo(ui.Point{X: to.X + 20, Y: to.Y + to.H/2})
+	assertHoverHidden(t, tt, rest, to)
+	assertHoverGlides(t, tt, rest, from, to)
+	if !tt.Focused("C") || value != "A" {
+		t.Fatal("hover should move focus but keep the selected value")
+	}
+}
+
 // Navigating the quality menu leaves playback settings alone until Enter commits the choice.
 func TestSettingsQualityKeyboard(t *testing.T) {
 	for _, dark := range []bool{false, true} {
