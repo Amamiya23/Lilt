@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"log"
+	"runtime"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -28,7 +29,7 @@ var shutdownAudio = audio.Shutdown
 
 func (a *app) finishAudio() {
 	var fade time.Duration
-	if a.settings.PlaybackFade {
+	if a.settings.PlaybackFade && !(runtime.GOOS == "windows" && a.settings.ExclusiveAudio) {
 		fade = player.FadeOutDuration
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), fade+time.Second)

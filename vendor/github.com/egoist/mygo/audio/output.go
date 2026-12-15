@@ -46,7 +46,11 @@ func naturalDrain() bool {
 }
 
 // idleClose is how long the output stays open with nothing playing.
-const idleClose = 5 * time.Second
+// Exclusive sessions release faster on pause so other apps regain the device quickly.
+const (
+	idleClose          = 5 * time.Second
+	exclusiveIdleClose = 800 * time.Millisecond
+)
 
 // Device lifecycle, guarded by mu. deviceRate describes the opened stream;
 // outputRate is the requested rate and may change while a backend is opening.
@@ -60,9 +64,141 @@ const (
 )
 
 var (
-	outputState = outputClosed
-	deviceRate  int
+	outputDeviceID  string
+	outputExclusive bool
+	outputCfgGen    uint64
+
+	outputState     = outputClosed
+	deviceRate      int
+	deviceBits      int
+	deviceExclusive bool
+	deviceID        string
+	deviceName      string
+
+	statusListeners []statusListener
+	nextStatusID    uint64
 )
+
+type statusListener struct {
+	id uint64
+	fn func()
+}
+
+// OnStatusChange registers fn to run when the audio output opens, reopens,
+// closes, or reports an error. off removes it.
+func OnStatusChange(fn func()) (off func()) {
+	ensureEndpointWatcher()
+	mu.Lock()
+	defer mu.Unlock()
+	nextStatusID++
+	id := nextStatusID
+	statusListeners = append(statusListeners, statusListener{id, fn})
+	return func() {
+		mu.Lock()
+		defer mu.Unlock()
+		for i, l := range statusListeners {
+			if l.id == id {
+				statusListeners = append(statusListeners[:i], statusListeners[i+1:]...)
+				break
+			}
+		}
+	}
+}
+
+func notifyStatusChange() {
+	mu.Lock()
+	ls := append([]statusListener(nil), statusListeners...)
+	mu.Unlock()
+	for _, l := range ls {
+		l.fn()
+	}
+}
+
+// OutputDevice describes an active system audio output endpoint.
+type OutputDevice struct {
+	ID      string
+	Name    string
+	Default bool
+}
+
+// OutputStatus describes the currently active audio output session.
+type OutputStatus struct {
+	Rate       int
+	Bits       int
+	Exclusive  bool
+	DeviceID   string
+	DeviceName string
+}
+
+type statusDevice interface {
+	status() (bits int, exclusive bool, deviceID, deviceName string)
+}
+
+type bufferedDevice interface {
+	bufferFrames() int
+}
+
+// OutputDevices returns the available system audio output endpoints.
+func OutputDevices() ([]OutputDevice, error) {
+	return listOutputDevices()
+}
+
+// SetOutputDevice selects the preferred audio output endpoint by ID. An
+// empty ID follows the system default output. An open output reopens.
+func SetOutputDevice(id string) {
+	mu.Lock()
+	defer mu.Unlock()
+	if outputDeviceID == id {
+		return
+	}
+	outputDeviceID = id
+	outputCfgGen++
+	if len(voices) > 0 {
+		wakeOutput()
+	}
+}
+
+// OutputDeviceID returns the configured output endpoint ID, or "" for default.
+func OutputDeviceID() string {
+	mu.Lock()
+	defer mu.Unlock()
+	return outputDeviceID
+}
+
+// SetExclusive selects WASAPI exclusive mode on supported desktops. An open
+// output reopens cleanly to apply the mode.
+func SetExclusive(enabled bool) {
+	mu.Lock()
+	defer mu.Unlock()
+	if outputExclusive == enabled {
+		return
+	}
+	outputExclusive = enabled
+	outputCfgGen++
+	if len(voices) > 0 {
+		wakeOutput()
+	}
+}
+
+// Exclusive reports whether exclusive mode is configured.
+func Exclusive() bool {
+	mu.Lock()
+	defer mu.Unlock()
+	return outputExclusive
+}
+
+// Status returns the live opened output's parameters, with Rate == 0 when closed.
+func Status() OutputStatus {
+	mu.Lock()
+	defer mu.Unlock()
+	return OutputStatus{
+		Rate:       deviceRate,
+		Bits:       deviceBits,
+		Exclusive:  deviceExclusive,
+		DeviceID:   deviceID,
+		DeviceName: deviceName,
+	}
+}
 
 // playbackRateLocked reselects the rate from active source metadata before
 // every open, including reopening after idle close, error or system wake.
@@ -99,7 +235,8 @@ func preRollRequestedLocked() bool {
 }
 
 var (
-	openOutput = openDevice // tests replace it
+	openOutput           = openDevice // tests replace it
+	openOutputConfigured = openDeviceWithConfig
 
 	wake     = make(chan struct{}, 1)
 	runOnce  sync.Once
@@ -127,12 +264,12 @@ func active() bool {
 
 // mixFor mixes into buf for an output open at latency lat, and reports
 // whether anything plays; ok is false, and it mixes nothing, once tests
-// mix by hand or the latency/rate changed. primary reports a primary voice
+// mix by hand or the latency/rate/config changed. primary reports a primary voice
 // rendering audio rather than waiting for a previously rendered natural tail.
-func mixFor(buf []float32, lat Latency, want int) (busy, ok, primary bool) {
+func mixFor(buf []float32, lat Latency, want int, cfgGen uint64) (busy, ok, primary bool) {
 	mu.Lock()
 	defer mu.Unlock()
-	if testMode || shuttingDown != nil || latency != lat || outputRate != want {
+	if testMode || shuttingDown != nil || latency != lat || outputRate != want || outputCfgGen != cfgGen {
 		return false, false, false
 	}
 	for _, v := range voices {
@@ -161,11 +298,29 @@ func playOutput() {
 	}
 	outputRate = playbackRateLocked()
 	lat, want := latency, outputRate
+	wantDevice, wantExclusive, wantCfgGen := outputDeviceID, outputExclusive, outputCfgGen
 	outputState = outputOpening
 	mu.Unlock()
-	dev, n, rate, err := openOutput(lat.ahead(), want)
-	if err != nil && want != sampleRate {
-		dev, n, rate, err = openOutput(lat.ahead(), sampleRate)
+	openWith := func(ahead time.Duration, rate int) (device, int, int, error) {
+		if wantDevice == "" && !wantExclusive {
+			return openOutput(ahead, rate)
+		}
+		return openOutputConfigured(ahead, rate, wantDevice, wantExclusive)
+	}
+	dev, n, rate, err := openWith(lat.ahead(), want)
+	if err != nil {
+		if wantDevice == "" && !wantExclusive {
+			if want != sampleRate {
+				dev, n, rate, err = openWith(lat.ahead(), sampleRate)
+			}
+		} else {
+			for _, candidate := range fallbackRates(want) {
+				dev, n, rate, err = openWith(lat.ahead(), candidate)
+				if err == nil {
+					break
+				}
+			}
+		}
 	}
 	if err != nil {
 		setErr(err)
@@ -175,9 +330,18 @@ func playOutput() {
 	}
 	mu.Lock()
 	outputState, deviceRate = outputReady, rate
-	if !testMode && shuttingDown == nil && outputRate == want && latency == lat {
+	deviceBits, deviceExclusive, deviceID, deviceName = 0, false, "", ""
+	if sd, ok := dev.(statusDevice); ok {
+		deviceBits, deviceExclusive, deviceID, deviceName = sd.status()
+	}
+	if !testMode && shuttingDown == nil && outputRate == want && latency == lat && outputCfgGen == wantCfgGen {
 		retirePausedFadesLocked()
 		held, unheard = int64(lat.ahead())*int64(rate)/int64(time.Second), 0
+		if bd, ok := dev.(bufferedDevice); ok {
+			if bf := bd.bufferFrames(); bf > 0 {
+				held = int64(bf)
+			}
+		}
 		if err != nil {
 			// Null output holds nothing.
 			held = 0
@@ -198,6 +362,7 @@ func playOutput() {
 		}
 	}
 	mu.Unlock()
+	notifyStatusChange()
 	buf := make([]float32, n*channels)
 	var last [channels]float32
 	naturalTailPlayed := false
@@ -205,13 +370,17 @@ func playOutput() {
 	var silentFrames int64
 	var sessionErr error
 	idle := time.Duration(0)
+	idleLimit := idleClose
+	if wantExclusive {
+		idleLimit = exclusiveIdleClose
+	}
 	per := frames(int64(n), rate)
 	for {
-		busy, ok, primary := mixFor(buf, lat, want)
+		busy, ok, primary := mixFor(buf, lat, want, wantCfgGen)
 		if !ok {
 			mu.Lock()
 			quitting := shuttingDown != nil
-			changing := !testMode && latency == lat && outputRate != want
+			changing := !testMode && latency == lat && (outputRate != want || outputCfgGen != wantCfgGen)
 			mu.Unlock()
 			if quitting {
 				sessionErr = finishShutdown(dev, rate, n, hasAudio, last)
@@ -285,7 +454,7 @@ func playOutput() {
 		}
 		if busy {
 			idle = 0
-		} else if idle += per; idle >= idleClose {
+		} else if idle += per; idle >= idleLimit {
 			break
 		}
 	}
@@ -295,9 +464,50 @@ func playOutput() {
 	dev.close()
 	mu.Lock()
 	outputState, deviceRate = outputClosed, 0
+	deviceBits, deviceExclusive, deviceID, deviceName = 0, false, "", ""
 	held, unheard = 0, 0
 	completeShutdownLocked(sessionErr)
 	mu.Unlock()
+	notifyStatusChange()
+}
+
+// fallbackRates returns alternative sample rates in clock-family preference
+// order when the target rate cannot open in exclusive or custom-device mode.
+func fallbackRates(want int) []int {
+	var rates []int
+	add := func(r int) {
+		if r == want {
+			return
+		}
+		for _, existing := range rates {
+			if existing == r {
+				return
+			}
+		}
+		rates = append(rates, r)
+	}
+	switch {
+	case want%44100 == 0:
+		for _, r := range []int{176400, 88200, 44100} {
+			if r < want {
+				add(r)
+			}
+		}
+		add(44100)
+		add(sampleRate)
+	case want%48000 == 0:
+		for _, r := range []int{192000, 96000, sampleRate} {
+			if r < want {
+				add(r)
+			}
+		}
+		add(sampleRate)
+		add(44100)
+	default:
+		add(sampleRate)
+		add(44100)
+	}
+	return rates
 }
 
 // finishRateTransition gently brings the old output to zero before changing

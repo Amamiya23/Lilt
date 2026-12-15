@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"math"
 	"strings"
 	"time"
@@ -437,7 +438,10 @@ func (a *app) nowPlayingBody(track func() *qqmusic.Track, selectedPane func() in
 			a.npRise(ui.Row().Style(mygostyle.Height(16), mygostyle.Align(mygostyle.Center)), 2).Children(func() {
 				ui.Text(func() string { return clock(position.Get()) }).Style(mygostyle.FontSize(11), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(white.Alpha(0.5)))
 				ui.Spacer()
-				ui.DynamicOn(func() *qqmusic.Stream { a.viewRevision(); return pl.Stream() }, qualityBadge)
+				ui.DynamicOn(func() npQualityState {
+					a.viewRevision()
+					return a.nowPlayingQualityState(pl.Stream())
+				}, renderQualityBadge)
 				ui.Spacer()
 				ui.Text(func() string {
 					a.viewRevision()
@@ -697,15 +701,63 @@ func (a *app) radioChip(name string) {
 	chip.OnClick(a.action(a.exitRadio))
 }
 
+type npQualityState struct {
+	level     string
+	exclusive bool
+	rate      int
+	bits      int
+}
+
+func (a *app) nowPlayingQualityState(st *qqmusic.Stream) npQualityState {
+	var state npQualityState
+	if st != nil {
+		state.level = st.Level
+	}
+	if a.exclusiveAudioActive() {
+		if out := audioOutputStatus(); out.Exclusive && out.Rate > 0 {
+			state.exclusive = true
+			state.rate = out.Rate
+			state.bits = out.Bits
+		}
+	}
+	return state
+}
+
+func formatSampleRateKHz(rate int) string {
+	if rate%1000 == 0 {
+		return fmt.Sprintf("%dk", rate/1000)
+	}
+	return fmt.Sprintf("%.1fk", float64(rate)/1000)
+}
+
 // qualityBadge marks a lossless stream subtly so it blends with the cover backdrop.
 func qualityBadge(st *qqmusic.Stream) {
-	if st == nil || !qqmusic.Lossless(st.Level) {
+	if st == nil {
 		return
 	}
-	label := "无损"
-	if st.Level == "hires" {
-		label = "Hi-Res"
+	renderQualityBadge(npQualityState{level: st.Level})
+}
+
+func renderQualityBadge(state npQualityState) {
+	var parts []string
+	if state.level != "" && qqmusic.Lossless(state.level) {
+		if state.level == "hires" {
+			parts = append(parts, "Hi-Res")
+		} else {
+			parts = append(parts, "无损")
+		}
 	}
+	if state.exclusive && state.rate > 0 {
+		if state.bits > 0 {
+			parts = append(parts, fmt.Sprintf("独占 %s/%db", formatSampleRateKHz(state.rate), state.bits))
+		} else {
+			parts = append(parts, fmt.Sprintf("独占 %s", formatSampleRateKHz(state.rate)))
+		}
+	}
+	if len(parts) == 0 {
+		return
+	}
+	label := strings.Join(parts, " · ")
 	ui.Text(label).Style(mygostyle.FontSize(9.5), mygostyle.FontWeight(600), mygostyle.LetterSpacing(0.6), mygostyle.TextColor(white.Alpha(0.62)), mygostyle.Padding(1, 7), mygostyle.Radius(999), mygostyle.Background(white.Alpha(0.08)))
 }
 

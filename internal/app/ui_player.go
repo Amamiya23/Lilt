@@ -1,7 +1,9 @@
 package app
 
 import (
+	"fmt"
 	"math"
+	"runtime"
 	"strconv"
 	"time"
 
@@ -259,6 +261,21 @@ func (a *app) playbackPosition() *ui.Signal[time.Duration] {
 	return position
 }
 
+func (a *app) exclusiveAudioActive() bool {
+	return runtime.GOOS == "windows" && a.settings.ExclusiveAudio
+}
+
+func (a *app) volumeButtonTooltip() string {
+	a.viewRevision()
+	if a.exclusiveAudioActive() {
+		if st := audioOutputStatus(); st.Rate > 0 && st.Exclusive {
+			return fmt.Sprintf("WASAPI 独占输出 · %d Hz / %d-bit（请用硬件旋钮调音量）", st.Rate, st.Bits)
+		}
+		return "WASAPI 独占输出已锁定 100%（请用硬件旋钮调音量）"
+	}
+	return "音量"
+}
+
 // volumeButton is the speaker, which opens the volume in a popover above
 // it, as an AppKit popover: a native slider standing up, the volume in
 // percent over it. The wheel over the speaker turns it up and down
@@ -267,10 +284,15 @@ func (a *app) volumeButton(color style.Color) {
 	open := ui.NewSignal(a.volumeOpen)
 	ui.Watch(open.Get, func(now, _ bool) { a.volumeOpen = now })
 	vol := a.volumeSignal()
-	b := roundButton(16, color, "音量", playerSurface)
+	b := roundButton(16, color, "音量", playerSurface).Tooltip(a.volumeButtonTooltip)
 	b.Children(func() {
-		ui.Icon(func() *ui.SVG { return volumeIcon(vol.Get()) }).
-			Style(style.Width(16), style.Height(16))
+		ui.Icon(func() *ui.SVG {
+			a.viewRevision()
+			if a.exclusiveAudioActive() {
+				return iconVolume
+			}
+			return volumeIcon(vol.Get())
+		}).Style(style.Width(16), style.Height(16))
 	})
 	b.OnClick(func() { open.Set(!open.Peek()) }).OnScroll(a.scrollVolume)
 	pop := popoverColors(a.pal.dark)
@@ -291,8 +313,13 @@ func (a *app) volumeButton(color style.Color) {
 				QuadTo(cx, foot+arrow, cx+1.2, foot+arrow-1.2).LineTo(cx+arrow+1, foot)
 			p.StrokePath(edge, 0.5, pop.edge)
 		})
-		ui.Text(func() string { return strconv.Itoa(int(vol.Get()*100+0.5)) + "%" }).
-			Style(style.FontSize(11), style.FontWeight(500), style.FontFeatures("tnum"), style.TextColor(a.pal.muted))
+		ui.Text(func() string {
+			a.viewRevision()
+			if a.exclusiveAudioActive() {
+				return "直通"
+			}
+			return strconv.Itoa(int(vol.Get()*100+0.5)) + "%"
+		}).Style(style.FontSize(11), style.FontWeight(500), style.FontFeatures("tnum"), style.TextColor(a.pal.muted))
 		a.nativeVolumeSlider(pop)
 	}, ui.Placement{Side: ui.SideTop, Align: style.Center, Offset: arrow + 3})
 }
@@ -313,15 +340,20 @@ func (a *app) nativeVolumeSlider(pop popover) {
 	value := a.volumeValue()
 	s := ui.SliderBase(value, 0, 1, ui.SliderOptions{Orientation: ui.Vertical, Step: 0.01}).Key("volume").
 		Style(style.Width(knob+8), style.Height(124), style.Padding(knob/2, 0, knob/2, 0)).
+		Disabled(func() bool { a.viewRevision(); return a.exclusiveAudioActive() }).
 		AutoFocus().FocusRing(false).Label("音量")
 	pressed := ui.NewSignal(false)
 	s.OnChange(func() { a.setVolume(value.Peek()) }).OnScroll(a.scrollVolume).OnPress(pressed.Set)
-	ui.Effect(func() { value.Get(); pressed.Get(); s.Repaint() })
+	ui.Effect(func() { a.viewRevision(); value.Get(); pressed.Get(); s.Repaint() })
 	accent := a.pal.accent
 	s.Draw(func(p *ui.Painter, r ui.Rect) {
 		top, foot := r.Y+knob/2, r.Y+r.H-knob/2
 		x := r.X + (r.W-track)/2
-		y := foot - (foot-top)*float32(value.Peek())
+		val := float32(value.Peek())
+		if a.exclusiveAudioActive() {
+			val = 1
+		}
+		y := foot - (foot-top)*val
 		p.Fill(ui.Rect{X: x, Y: top - track/2, W: track, H: foot - top + track}, pop.track, track/2)
 		p.Fill(ui.Rect{X: x, Y: y, W: track, H: foot - y + track/2}, accent, track/2)
 		k := ui.Rect{X: r.X + (r.W-knob)/2, Y: y - knob/2, W: knob, H: knob}
@@ -337,9 +369,18 @@ func (a *app) nativeVolumeSlider(pop popover) {
 }
 
 // scrollVolume turns the volume up as the wheel or the fingers scroll up.
+func (a *app) notifyExclusiveVolumeLocked() {
+	a.toast = "独占直通已锁定 100% 音量，请使用设备物理旋钮调节"
+	a.redraw()
+}
+
 func (a *app) scrollVolume(ev ui.ScrollEvent) bool {
 	if ev.DY == 0 {
 		return false
+	}
+	if a.exclusiveAudioActive() {
+		a.notifyExclusiveVolumeLocked()
+		return true
 	}
 	delta := -float64(ev.DY) / 400
 	if !ev.Precise {
@@ -352,6 +393,10 @@ func (a *app) scrollVolume(ev ui.ScrollEvent) bool {
 }
 
 func (a *app) setVolume(value float64) {
+	if a.exclusiveAudioActive() {
+		a.notifyExclusiveVolumeLocked()
+		return
+	}
 	a.volume = value
 	a.pl.SetVolume(value)
 	a.volumeSignal().Set(value)
@@ -382,6 +427,10 @@ func (a *app) muteButton(color style.Color, surface ...buttonSurface) {
 	b := roundButton(16, color, "静音", surface...)
 	b.Children(func() {
 		ui.Icon(func() *ui.SVG {
+			a.viewRevision()
+			if a.exclusiveAudioActive() {
+				return iconVolume
+			}
 			if vol.Get() == 0 {
 				return iconMute
 			}
@@ -389,6 +438,10 @@ func (a *app) muteButton(color style.Color, surface ...buttonSurface) {
 		}).Style(style.Width(16), style.Height(16))
 	})
 	b.OnClick(func() {
+		if a.exclusiveAudioActive() {
+			a.notifyExclusiveVolumeLocked()
+			return
+		}
 		if a.volume > 0 {
 			a.mutedFrom = a.volume
 			a.setVolume(0)
@@ -403,14 +456,18 @@ func (a *app) volumeSlider(color, track style.Color, width float32, surface ...b
 	ui.Row().Style(style.Gap(4), style.Align(style.Center)).Children(func() {
 		a.muteButton(color, surface...)
 		value := a.volumeValue()
-		s := ui.SliderBase(value, 0, 1).Key("volume").Style(style.Width(width), style.Height(16), style.Cursor(style.CursorPointer)).FocusRing(false).Label("音量")
+		s := ui.SliderBase(value, 0, 1).Key("volume").Style(style.Width(width), style.Height(16), style.Cursor(style.CursorPointer)).
+			Disabled(func() bool { a.viewRevision(); return a.exclusiveAudioActive() }).FocusRing(false).Label("音量")
 		hover, pressed := ui.NewSignal(false), ui.NewSignal(false)
 		s.OnChange(func() { a.setVolume(value.Peek()) }).OnHover(hover.Set).OnPress(pressed.Set)
 		motion := ui.Animation{Duration: 140 * time.Millisecond}
 		hot := ui.AnimateTo(func() float32 { return b2f(hover.Get() || pressed.Get() || s.FocusVisible()) }, motion)
-		ui.Effect(func() { value.Get(); hot.Get(); s.Repaint() })
+		ui.Effect(func() { a.viewRevision(); value.Get(); hot.Get(); s.Repaint() })
 		s.Draw(func(p *ui.Painter, r ui.Rect) {
 			knob, v := hot.Peek(), float32(value.Peek())
+			if a.exclusiveAudioActive() {
+				knob, v = 0, 1
+			}
 			thick, fill := 4+knob, color.Mix(color.Alpha(1), knob)
 			y := r.Y + (r.H-thick)/2
 			p.Fill(ui.Rect{X: r.X, Y: y, W: r.W, H: thick}, track, thick/2)
@@ -560,9 +617,14 @@ func (a *app) playerBar() {
 								return a.picked.heard
 							case pl.Loading():
 								return "正在缓冲…"
-							default:
+							case pl.Err() != "":
 								return pl.Err()
+							case a.exclusiveAudioActive():
+								if err := audioOutputErr(); err != nil {
+									return "独占输出异常：" + err.Error()
+								}
 							}
+							return ""
 						})
 						ui.DynamicOn(func() bool { return subtitle.Get() == "" }, func(artists bool) {
 							if artists {
@@ -571,7 +633,7 @@ func (a *app) playerBar() {
 							}
 							ui.Text(subtitle).Style(style.FontSize(12), style.SingleLine(true), style.TextColor(func() style.Color {
 								a.viewRevision()
-								if pl.Err() != "" {
+								if pl.Err() != "" || (a.exclusiveAudioActive() && audioOutputErr() != nil) {
 									return p.accent
 								}
 								return p.muted

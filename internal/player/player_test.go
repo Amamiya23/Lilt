@@ -1312,3 +1312,42 @@ func TestRemoveQueueTracks(t *testing.T) {
 		}
 	})
 }
+
+func TestExclusiveBypassesGainAndFade(t *testing.T) {
+	exclusive := true
+	p := &Player{
+		volume:       0.4,
+		Normalize:    func() string { return NormalizeHigh },
+		PlaybackFade: func() bool { return true },
+		Exclusive:    func() bool { return exclusive },
+		info:         &qqmusic.Stream{Gain: -6, Peak: 0.9},
+	}
+	out := audio.NewPlayer(&silence{})
+	defer out.Close()
+	p.out = out
+	p.fade.attach(out, 1)
+	p.RefreshGain()
+
+	if got := p.gain(); got != 1 {
+		t.Fatalf("exclusive gain = %v, want 1", got)
+	}
+	if p.fadeEnabled() {
+		t.Fatal("fadeEnabled = true in exclusive mode")
+	}
+	if got := out.Volume(); got != 1 {
+		t.Fatalf("out.Volume() = %v, want 1 in exclusive mode", got)
+	}
+
+	exclusive = false
+	p.RefreshGain()
+	want := 0.4 * 0.4 * normGain(p.info, NormalizeHigh)
+	if got := p.gain(); math.Abs(got-want) > 1e-9 {
+		t.Fatalf("shared gain = %v, want %v", got, want)
+	}
+	if !p.fadeEnabled() {
+		t.Fatal("fadeEnabled = false after leaving exclusive mode")
+	}
+	if got := out.Volume(); math.Abs(got-want) > 1e-6 {
+		t.Fatalf("out.Volume() = %v, want %v after leaving exclusive mode", got, want)
+	}
+}

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/audio"
 	"github.com/egoist/mygo/ui"
 
 	"lilt/internal/qqmusic"
@@ -544,5 +545,122 @@ func TestSettingsCheckForUpdates(t *testing.T) {
 	runUpdatePost(t, posted)
 	if a.update.state != updateAvailable || a.settings.LastUpdateCheck.IsZero() {
 		t.Fatal("settings check did not publish the available release")
+	}
+}
+
+func TestAudioOutputSettings(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows-only audio settings")
+	}
+	origList, origStatus, origErr := listAudioOutputDevices, audioOutputStatus, audioOutputErr
+	t.Cleanup(func() {
+		listAudioOutputDevices, audioOutputStatus, audioOutputErr = origList, origStatus, origErr
+		audio.SetOutputDevice("")
+		audio.SetExclusive(false)
+	})
+	listAudioOutputDevices = func() ([]audio.OutputDevice, error) {
+		return []audio.OutputDevice{
+			{ID: "dev-1", Name: "USB DAC", Default: true},
+			{ID: "dev-2", Name: "Monitor Speakers"},
+		}, nil
+	}
+	audioOutputStatus = func() audio.OutputStatus { return audio.OutputStatus{} }
+	audioOutputErr = func() error { return nil }
+
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.settings.path = filepath.Join(t.TempDir(), "settings.json")
+	tt := ui.NewTester(a.settingsView, 560, 2000)
+	tt.Frame()
+
+	if err := tt.Click("选择输出设备"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("USB DAC"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.settings.AudioDevice != "dev-1" {
+		t.Fatalf("AudioDevice = %q, want %q", a.settings.AudioDevice, "dev-1")
+	}
+
+	if err := tt.Click("切换 WASAPI 独占模式"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !a.confirmExclusive || a.settings.ExclusiveAudio {
+		t.Fatalf("after first toggle: confirmExclusive=%t ExclusiveAudio=%t, want (true, false)", a.confirmExclusive, a.settings.ExclusiveAudio)
+	}
+	if err := tt.Click("取消"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.confirmExclusive || a.settings.ExclusiveAudio {
+		t.Fatalf("after cancel: confirmExclusive=%t ExclusiveAudio=%t, want (false, false)", a.confirmExclusive, a.settings.ExclusiveAudio)
+	}
+
+	if err := tt.Click("切换 WASAPI 独占模式"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("确认开启"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.confirmExclusive || !a.settings.ExclusiveAudio {
+		t.Fatalf("after confirm: confirmExclusive=%t ExclusiveAudio=%t, want (false, true)", a.confirmExclusive, a.settings.ExclusiveAudio)
+	}
+	if audio.OutputDeviceID() != "dev-1" || !audio.Exclusive() {
+		t.Fatalf("audio output config = (%q, %t), want (dev-1, true)", audio.OutputDeviceID(), audio.Exclusive())
+	}
+
+	prevVol := a.volume
+	a.setVolume(0.2)
+	if a.volume != prevVol {
+		t.Fatalf("setVolume mutated volume in exclusive mode: got %v, want %v", a.volume, prevVol)
+	}
+
+	b, err := os.ReadFile(a.settings.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored := defaultSettings()
+	if err := json.Unmarshal(b, &restored); err != nil {
+		t.Fatal(err)
+	}
+	if restored.AudioDevice != "dev-1" || !restored.ExclusiveAudio {
+		t.Fatalf("restored audio settings = (%q, %t), want (dev-1, true)", restored.AudioDevice, restored.ExclusiveAudio)
+	}
+
+	if err := tt.Click("切换 WASAPI 独占模式"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.confirmExclusive || a.settings.ExclusiveAudio || audio.Exclusive() {
+		t.Fatalf("turning off exclusive: confirm=%t setting=%t live=%t", a.confirmExclusive, a.settings.ExclusiveAudio, audio.Exclusive())
+	}
+
+	// Simulate hot-plugging a new USB DAC without clicking any refresh button.
+	listAudioOutputDevices = func() ([]audio.OutputDevice, error) {
+		return []audio.OutputDevice{
+			{ID: "dev-1", Name: "USB DAC", Default: true},
+			{ID: "dev-2", Name: "Monitor Speakers"},
+			{ID: "dev-3", Name: "New Desktop DAC"},
+		}, nil
+	}
+	if !a.refreshAudioDevices() {
+		t.Fatal("refreshAudioDevices did not detect hot-plugged device")
+	}
+	a.redraw()
+	tt.Frame()
+	if err := tt.Click("选择输出设备"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("New Desktop DAC"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.settings.AudioDevice != "dev-3" {
+		t.Fatalf("after hot-plug selection, AudioDevice = %q, want %q", a.settings.AudioDevice, "dev-3")
 	}
 }

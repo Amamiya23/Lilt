@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"runtime"
 	"sync"
 	"time"
@@ -23,6 +24,7 @@ func (a *app) openSettings() {
 		a.showMain()
 		if a.route.page == pageSettings {
 			a.measureCache()
+			a.refreshAudioDevices()
 		}
 		a.switchRoot(route{page: pageSettings})
 		a.redraw()
@@ -87,6 +89,36 @@ func (a *app) settingsView() {
 	})
 	placeToastViewport(func() bool { return false }, func() (float32, float32) { return 0, c.Theme().Space(6) })
 	a.cacheMigrationOverlay(false)
+	ui.DynamicOn(func() bool { return c.Theme().Dark }, a.exclusiveConfirmDialog)
+}
+
+func (a *app) exclusiveConfirmDialog(dark bool) {
+	open := a.viewToggle(&a.confirmExclusive)
+	ui.DialogBase(open, func(backdrop, panel ui.Element) {
+		p := paletteForDark(dark)
+		backdrop.Style(mygostyle.Background(radixInk.Alpha(0.35)))
+		stylePlaylistDialog(panel.Key("exclusive-confirm"), p, 10)
+		note := radixAmber(dark, 11)
+		ui.Text("开启 WASAPI 独占模式").Style(mygostyle.FontSize(17), mygostyle.FontWeight(700))
+		ui.RichText(func() {
+			ui.Text("开启后音频会绕过系统混音器直接输出到设备，播放期间同一设备上的其他软件将暂时没有声音。\n\n同时会跳过应用内音量、音量平衡与淡入淡出，")
+			ui.Text("按 100% 音量输出（部分设备下系统音量滑块也会失效）").Style(mygostyle.FontWeight(600), mygostyle.TextColor(note))
+			ui.Text("，开启前请先")
+			ui.Text("留意或调小耳机/音箱音量").Style(mygostyle.FontWeight(600), mygostyle.TextColor(note))
+			ui.Text("。")
+		}).Style(mygostyle.FontSize(13), mygostyle.TextColor(p.muted), mygostyle.LineHeight(1.5))
+		ui.Row().Style(mygostyle.Gap(10), mygostyle.Justify(mygostyle.End), mygostyle.Margin(8, 0, 0, 0)).Children(func() {
+			pillButton(nil, "取消", p.hover.Over(p.bg), p.text).OnClick(func() { open.Set(false) })
+			pillButton(nil, "确认开启", p.accent, p.onAccent).OnClick(a.action(func() {
+				a.confirmExclusive = false
+				a.settings.ExclusiveAudio = true
+				applyAudioOutput(a.settings.AudioDevice, true)
+				a.pl.RefreshGain()
+				a.settings.save()
+				a.redraw()
+			}))
+		})
+	})
 }
 
 // settingsPage shares the settings controls with the macOS window.
@@ -240,6 +272,103 @@ func (a *app) settingsContent(dark bool) {
 	}
 
 	group("播放与音质", func() {
+		if runtime.GOOS == "windows" {
+			if !a.audioDevicesLoaded {
+				a.refreshAudioDevices()
+			}
+			row("输出设备", "插拔或切换设备时自动刷新", func() {
+				ui.DynamicOn(func() string {
+					a.viewRevision()
+					return a.audioDevicesKey + "\x00" + s.AudioDevice
+				}, func(string) {
+					const defaultDeviceLabel = "跟随系统默认"
+					type deviceOption struct {
+						id, label string
+					}
+					devs := a.audioDevices
+					options := make([]deviceOption, 1, len(devs)+2)
+					options[0] = deviceOption{id: "", label: defaultDeviceLabel}
+					usedLabels := map[string]int{defaultDeviceLabel: 1}
+					chosen := defaultDeviceLabel
+					found := s.AudioDevice == ""
+					for _, d := range devs {
+						label := d.Name
+						if n := usedLabels[label]; n > 0 {
+							usedLabels[label] = n + 1
+							label = fmt.Sprintf("%s (%d)", label, n+1)
+						} else {
+							usedLabels[label] = 1
+						}
+						options = append(options, deviceOption{id: d.ID, label: label})
+						if d.ID == s.AudioDevice {
+							chosen, found = label, true
+						}
+					}
+					if !found {
+						missing := "已选设备（当前未连接）"
+						options = append(options, deviceOption{id: s.AudioDevice, label: missing})
+						chosen = missing
+					}
+					labels := make([]string, len(options))
+					for i, opt := range options {
+						labels[i] = opt.label
+					}
+					settingSelect(&chosen, labels).Key("audio-device").Label("选择输出设备").OnChange(func() {
+						for _, opt := range options {
+							if opt.label == chosen {
+								s.AudioDevice = opt.id
+								break
+							}
+						}
+						applyAudioOutput(s.AudioDevice, s.ExclusiveAudio)
+						s.save()
+						a.redraw()
+					})
+				})
+			})
+			ui.Row().Style(mygostyle.Padding(12, 0), mygostyle.Gap(16), mygostyle.Align(mygostyle.Center), mygostyle.MinHeight(48)).Children(func() {
+				ui.Column().Style(mygostyle.Grow(1), mygostyle.Shrink(1), mygostyle.MinWidth(0), mygostyle.Gap(3)).Children(func() {
+					ui.Text("WASAPI 独占模式").Style(mygostyle.FontSize(13.5), mygostyle.FontWeight(500))
+					ui.Text(func() string {
+						a.viewRevision()
+						if s.ExclusiveAudio {
+							if err := audioOutputErr(); err != nil {
+								return "独占打开失败：" + err.Error()
+							}
+							if st := audioOutputStatus(); st.Rate > 0 && st.Exclusive {
+								return fmt.Sprintf("正在独占输出：%d Hz / %d-bit PCM（软件音量已锁定 100%%）", st.Rate, st.Bits)
+							}
+							return "已开启，播放时绕过系统混音器直接输出（软件音量锁定 100%）"
+						}
+						return "绕过系统混音器与重采样直接输出（播放期间其他软件无声）"
+					}).Style(mygostyle.FontSize(12), mygostyle.TextColor(p.muted), mygostyle.LineHeight(1.4))
+				})
+				on := ui.NewSignal(s.ExclusiveAudio)
+				ui.Watch(func() bool {
+					a.viewRevision()
+					return s.ExclusiveAudio
+				}, func(now, _ bool) {
+					on.Set(now)
+				})
+				ui.Switch(on, "").FocusRingColor(p.accent).Key("exclusive-audio").Label("切换 WASAPI 独占模式").OnChange(func() {
+					want := on.Peek()
+					if want == s.ExclusiveAudio {
+						return
+					}
+					if want {
+						on.Set(false)
+						a.confirmExclusive = true
+						a.redraw()
+						return
+					}
+					s.ExclusiveAudio = false
+					applyAudioOutput(s.AudioDevice, false)
+					a.pl.RefreshGain()
+					s.save()
+					a.redraw()
+				})
+			})
+		}
 		row("音质", "下一首生效", func() {
 			labels := make([]string, len(qualityLevels))
 			chosen := qualityLevels[1].label
@@ -268,7 +397,10 @@ func (a *app) settingsContent(dark bool) {
 					chosen = balance.label
 				}
 			}
-			settingSelect(&chosen, labels).Key("volume-balance").Label("选择音量平衡").OnChange(func() {
+			settingSelect(&chosen, labels).Key("volume-balance").Label("选择音量平衡").Disabled(func() bool {
+				a.viewRevision()
+				return runtime.GOOS == "windows" && s.ExclusiveAudio
+			}).OnChange(func() {
 				for _, balance := range volumeBalances {
 					if balance.label == chosen {
 						s.setVolumeBalance(balance.id)
@@ -280,7 +412,10 @@ func (a *app) settingsContent(dark bool) {
 			})
 		})
 		row("播放操作淡入淡出", "", func() {
-			settingSwitch(&s.PlaybackFade).Key("playback-fade").Label("切换播放操作淡入淡出").OnChange(func() {
+			settingSwitch(&s.PlaybackFade).Key("playback-fade").Label("切换播放操作淡入淡出").Disabled(func() bool {
+				a.viewRevision()
+				return runtime.GOOS == "windows" && s.ExclusiveAudio
+			}).OnChange(func() {
 				s.save()
 				a.redraw()
 			})

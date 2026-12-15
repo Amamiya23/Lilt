@@ -4,10 +4,12 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"strings"
 	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/audio"
 	_ "github.com/egoist/mygo/locales/zh-Hans"
 	"github.com/egoist/mygo/ui"
 
@@ -101,8 +103,13 @@ type app struct {
 	login          loginState
 	accountRestore accountRestoreState
 	accountOpen    *ui.Signal[bool] // the dropdown of the account row shows
-	naming         nameDialog       // the name of a playlist asked for
-	deleting       deleteDialog     // whether to delete a playlist, asked
+	naming           nameDialog       // the name of a playlist asked for
+	deleting         deleteDialog     // whether to delete a playlist, asked
+	confirmExclusive   bool             // confirms enabling WASAPI exclusive mode
+	lastAudioErr       string           // deduplicates exclusive output error toasts
+	audioDevices       []audio.OutputDevice
+	audioDevicesLoaded bool
+	audioDevicesKey    string
 	liked          map[int64]bool   // the songs the listener likes
 	likeGen        map[int64]int
 	likedAlbums    *likedAlbumData
@@ -546,6 +553,7 @@ func Run() error {
 	}
 	mygo.App.WhenReady(func() {
 		a.settings = loadSettings()
+		applyAudioOutput(a.settings.AudioDevice, a.settings.ExclusiveAudio)
 		a.startUpdateChecks()
 		a.systemAppearance = watchSystemAppearance(a.systemAppearanceChanged)
 		a.applyAppearance()
@@ -557,6 +565,7 @@ func Run() error {
 		a.pl.Quality = func() string { return a.settings.Quality }
 		a.pl.Normalize = func() string { return a.settings.volumeBalance() }
 		a.pl.PlaybackFade = func() bool { return a.settings.PlaybackFade }
+		a.pl.Exclusive = func() bool { return runtime.GOOS == "windows" && a.settings.ExclusiveAudio }
 		a.pl.Cache = newSongCache(a.settings)
 		a.art.disk = a.pl.Cache
 		a.pl.Changed = a.playerChanged
@@ -622,6 +631,31 @@ func Run() error {
 		a.applyTray()
 		a.syncDesktopLyrics()
 		a.syncTaskbarLyrics()
+		if runtime.GOOS == "windows" {
+			a.refreshAudioDevices()
+			audio.OnStatusChange(func() {
+				a.post(func() {
+					if a.quitting {
+						return
+					}
+					a.refreshAudioDevices()
+					if a.exclusiveAudioActive() {
+						if err := audioOutputErr(); err != nil {
+							msg := err.Error()
+							if a.lastAudioErr != msg {
+								a.lastAudioErr = msg
+								a.toast = "WASAPI 独占输出异常：" + msg
+							}
+						} else {
+							a.lastAudioErr = ""
+						}
+					} else {
+						a.lastAudioErr = ""
+					}
+					a.redraw()
+				})
+			})
+		}
 		if shotHook != nil {
 			shotHook(a)
 		}
@@ -668,4 +702,27 @@ func Run() error {
 	mygo.App.OnActivate(func(bool) { a.showMain() })
 	mygo.App.OnSecondInstance(func([]string, string) { a.showMain() })
 	return mygo.App.Run()
+}
+
+func (a *app) refreshAudioDevices() bool {
+	if runtime.GOOS != "windows" {
+		return false
+	}
+	devs, err := listAudioOutputDevices()
+	if err != nil {
+		return false
+	}
+	var b strings.Builder
+	for _, d := range devs {
+		b.WriteString(d.ID)
+		b.WriteByte('|')
+		b.WriteString(d.Name)
+		b.WriteByte('\n')
+	}
+	key := b.String()
+	changed := !a.audioDevicesLoaded || a.audioDevicesKey != key
+	a.audioDevices = devs
+	a.audioDevicesKey = key
+	a.audioDevicesLoaded = true
+	return changed
 }

@@ -106,10 +106,11 @@ func (a *app) mainView() {
 		})
 		a.nowPlayingLayer()
 	})
-	ui.DynamicOn(dark, func(bool) {
+	ui.DynamicOn(dark, func(isDark bool) {
 		a.loginDialog()
 		a.playlistNameDialog()
 		a.deletePlaylistDialog()
+		a.exclusiveConfirmDialog(isDark)
 	})
 	ui.Watch(a.viewRevision, func(_, _ uint64) {
 		if a.toast != "" {
@@ -276,6 +277,7 @@ func (a *app) load(r route) {
 		a.loadPurchased(r.tab, false)
 	case pageSettings:
 		a.measureCache()
+		a.refreshAudioDevices()
 	case pageSquare:
 		a.loadSquare()
 	}

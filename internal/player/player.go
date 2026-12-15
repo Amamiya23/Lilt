@@ -40,6 +40,9 @@ type Player struct {
 	Normalize func() string
 	// PlaybackFade reports whether playback operations should fade.
 	PlaybackFade func() bool
+	// Exclusive reports whether Bit-Perfect exclusive output is enabled,
+	// bypassing software normalization, fade, and digital volume scaling.
+	Exclusive func() bool
 	// Cache keeps the songs played, if set.
 	Cache *Cache
 	// Changed, if set, hears that what plays, where it is or whether it
@@ -673,7 +676,7 @@ func (p *Player) TogglePlay() {
 		return
 	}
 	out := p.out
-	if p.PlaybackFade != nil && !p.PlaybackFade() {
+	if !p.fadeEnabled() {
 		p.fade.attach(out, 1)
 		if p.playing {
 			p.playing = false
@@ -764,7 +767,7 @@ func (p *Player) SetVolume(v float64) {
 // RefreshGain applies a changed normalization setting to the current song.
 func (p *Player) RefreshGain() {
 	p.applyGain()
-	if p.Normalize == nil || p.Normalize() == NormalizeOff || p.info == nil || p.track == nil {
+	if p.exclusive() || p.Normalize == nil || p.Normalize() == NormalizeOff || p.info == nil || p.track == nil {
 		return
 	}
 	// Enabling mid-song fetches measurements without restarting playback.
@@ -794,7 +797,18 @@ func (p *Player) applyGain() {
 	p.fade.setGain(p.gain())
 }
 
+func (p *Player) exclusive() bool {
+	return p != nil && p.Exclusive != nil && p.Exclusive()
+}
+
+func (p *Player) fadeEnabled() bool {
+	return !p.exclusive() && (p.PlaybackFade == nil || p.PlaybackFade())
+}
+
 func (p *Player) gain() float64 {
+	if p.exclusive() {
+		return 1
+	}
 	g := p.volume * p.volume
 	if p.Normalize != nil {
 		if mode := p.Normalize(); mode != NormalizeOff {
@@ -809,7 +823,9 @@ func (p *Player) applyLateLoudness(gen int, v qqmusic.Loudness) {
 		return
 	}
 	p.info = withLoudness(p.info, v)
-	p.fade.rampGain(p.gain(), 200*time.Millisecond)
+	if !p.exclusive() {
+		p.fade.rampGain(p.gain(), 200*time.Millisecond)
+	}
 }
 
 // normPreamp lifts balanced playback before peak protection.
@@ -982,7 +998,7 @@ func (p *Player) loadSkipping(at, skipped int, play bool, from time.Duration) {
 	if p.Quality != nil {
 		level = p.Quality()
 	}
-	normalize := p.Normalize != nil && p.Normalize() != NormalizeOff
+	normalize := !p.exclusive() && p.Normalize != nil && p.Normalize() != NormalizeOff
 	ctx, cancel := context.WithCancel(trackCtx)
 	go func() {
 		info, s, loudness, err := openTrack(ctx, cache, t, level, normalize)
@@ -1018,11 +1034,11 @@ func (p *Player) loadSkipping(at, skipped int, play bool, from time.Duration) {
 			p.out = audio.NewPlayer(s).SetPrimary(true).SetPreRoll(true)
 			// From its middle, as a session picked up again, it fades in.
 			level := 1.0
-			if p.pending > 0 && (p.PlaybackFade == nil || p.PlaybackFade()) {
+			if p.pending > 0 && p.fadeEnabled() {
 				level = 0
 			}
 			p.fade.attach(p.out, level)
-			if normalize {
+			if normalize || p.exclusive() {
 				p.applyGain()
 			} else {
 				p.RefreshGain()
@@ -1040,7 +1056,9 @@ func (p *Player) loadSkipping(at, skipped int, play bool, from time.Duration) {
 			}
 			if p.playing {
 				p.out.Play()
-				p.fade.fade(1, fadeIn, nil)
+				if p.fadeEnabled() {
+					p.fade.fade(1, fadeIn, nil)
+				}
 			}
 			p.sync()
 		})

@@ -24,7 +24,7 @@ go run ./scripts/vendor-patches apply   # 重建整个 vendor，应用补丁并�
 | `mygo-v1.0.0-beta.13-linux-layer-state.patch` | 忽略 Wayland 面板的模拟全屏状态以恢复位置和宽度，鼠标穿透状态改变时请求一帧以提交输入区域。 |
 | `mygo-v1.0.0-beta.13-window-state-settle.patch` | 允许桌面歌词在移动或调宽停稳后保存窗口状态。 |
 | `mygo-v1.0.0-beta.13-windows-window.patch` | 按 `THBN_CLICKED` 识别任务栏缩略图按钮点击，兼容非零 `lParam`（[Lilt #12](https://github.com/Amamiya23/Lilt/issues/12)）。 |
-| `mygo-v1.0.0-beta.13-desktop-audio.patch` | 保留原采样率、可选预热、尾音排空及重开、ALSA 回退、暂停旧曲隔离、终止性 Shutdown 和 WSOLA 输出率步进。 |
+| `mygo-v1.0.0-beta.13-desktop-audio.patch` | 保留原采样率、可选预热、尾音排空及重开、ALSA 回退、暂停旧曲隔离、终止性 Shutdown、WSOLA 输出率步进，以及 Windows 输出设备枚举与热插拔通知、WASAPI 独占模式（整型 PCM 协商、MMCSS Pro Audio 优先级、同族采样率回退、暂停快速释放）。 |
 | `mygo-v1.0.0-beta.13-render-resource-lifetime.patch` | 跨开关复用闲置遮罩，为固定坐标裁剪保留可复用尺寸，让 D3D11、GL、Metal 和 Vulkan 清理退场的临时纹理及离屏层，并在 Windows D3D11 闲置或遮挡时回收离屏纹理、画布、临时模糊目标、闲置 CPU 遮罩并调用 `IDXGIDevice3::Trim`。 |
 
 `windows-state-compat` 已迁回 [应用层窗口状态迁移](../internal/app/window_state.go)，在 MyGo 读取窗口状态前处理旧版 `windowsBounds`，优先保留有效的上游像素尺寸。

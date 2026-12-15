@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/audio"
 )
 
 // settings are the listener's choices, kept in settings.json in the user
@@ -75,6 +76,11 @@ type settings struct {
 	Volume float64 `json:"volume"`
 	// PlaybackFade smooths pause, resume and application shutdown.
 	PlaybackFade bool `json:"playbackFade"`
+	// AudioDevice selects the preferred Windows audio output endpoint ID;
+	// empty follows the system default output.
+	AudioDevice string `json:"audioDevice,omitempty"`
+	// ExclusiveAudio enables WASAPI exclusive Bit-Perfect output on Windows.
+	ExclusiveAudio bool `json:"exclusiveAudio,omitempty"`
 	// Normalize is the old volume-balance switch, kept so installs saved
 	// before the mode selector can still be read.
 	Normalize bool `json:"volumeBalance"`
@@ -380,6 +386,20 @@ func (a *app) systemAppearanceChanged(source mygo.ThemeSource) {
 		a.applyAppearance()
 	}
 }
+
+func applyAudioOutput(deviceID string, exclusive bool) {
+	if runtime.GOOS != "windows" {
+		return
+	}
+	audio.SetOutputDevice(deviceID)
+	audio.SetExclusive(exclusive)
+}
+
+var (
+	listAudioOutputDevices = audio.OutputDevices
+	audioOutputStatus      = audio.Status
+	audioOutputErr         = audio.Err
+)
 
 // qualityLevels maps stream levels to their settings labels.
 var qualityLevels = []struct{ level, label string }{
