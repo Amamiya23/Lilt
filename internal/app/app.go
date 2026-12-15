@@ -8,11 +8,14 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	_ "github.com/egoist/mygo/locales/zh-Hans"
 	"github.com/egoist/mygo/ui"
 
 	"lilt/internal/player"
 	"lilt/internal/qqmusic"
 )
+
+const appLanguage = "zh-Hans"
 
 type pageKind int
 
@@ -523,6 +526,7 @@ func Run() error {
 	if !mygo.App.RequestSingleInstanceLock() {
 		return nil
 	}
+	mygo.App.SetLanguages(appLanguage)
 	moveOldData()
 	if dir, err := mygo.App.Path(mygo.PathUserData); err == nil {
 		migrateWindowStates(filepath.Join(dir, "window-state.json"))

@@ -127,6 +127,48 @@ func TestSearchRootNavigation(t *testing.T) {
 	}
 }
 
+// The English search menu should use Chinese commands and submit the text restored by Undo.
+func TestSearchEditMenu(t *testing.T) {
+	asked := fakeSearch(t)
+	a := newTestApp()
+	tt := ui.NewTester(a.view, 1200, 800)
+	defer tt.Close()
+	tt.SetLocale(appLanguage)
+	tt.SetDark(true)
+	tt.SetSystemMenus(true)
+	tt.SetClipboard("春日影")
+	tt.Key(ui.Cmd, ui.KeyF)
+	tt.Frame()
+	choose := func(label string) {
+		t.Helper()
+		if err := tt.RightClick("搜索输入框"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+	}
+	choose("粘贴")
+	if a.query != "春日影" || !a.searchBox.Focused() {
+		t.Fatalf("paste left query %q, focus %v", a.query, a.searchBox.Focused())
+	}
+	choose("全选")
+	tt.SetClipboard("")
+	choose("剪切")
+	if a.query != "" || tt.Clipboard() != "春日影" {
+		t.Fatalf("cut left query %q, clipboard %q", a.query, tt.Clipboard())
+	}
+	choose("撤销")
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	if a.route.query != "春日影" {
+		t.Fatalf("submitted %q after undo", a.route.query)
+	}
+	wait(t, asked, "songs")
+}
+
 // Find replaces the query, Escape dismisses suggestions before reverting, and clear returns to history.
 func TestSearchEditing(t *testing.T) {
 	asked := fakeSearch(t)

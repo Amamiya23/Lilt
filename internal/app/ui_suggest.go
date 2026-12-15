@@ -126,6 +126,12 @@ func suggestionKey(kind string, id int64, mid string) string {
 	return ""
 }
 
+func searchPanelStyle(p palette) style.Attr {
+	return style.Of(style.Padding(6), style.Radius(12), style.Background(p.bg),
+		style.BorderWidth(1), style.BorderColor(p.hairline),
+		style.Shadow(style.BoxShadow{Y: 8, Blur: 24, Spread: -4, Color: radixInk.Alpha(0.2)}))
+}
+
 // Keep the editor mounted while tabs and result pages change.
 func (a *app) searchField() {
 	if a.searchDraft == nil {
@@ -164,16 +170,25 @@ func (a *app) searchField() {
 			a.show(route{page: pageSearch})
 			a.searchBox.Focus()
 		}
-		input := cb.Input.Placeholder("搜索").OnChange(func() { a.query = a.searchDraft.Peek() })
+		input := cb.Input.Placeholder("搜索")
+		// Undo can restore the draft without firing the input's OnChange.
+		ui.Watch(a.searchDraft.Get, func(q, _ string) { a.query = q })
 		input.OnSubmit(a.action(func() {
-			if strings.TrimSpace(a.query) == "" {
+			q := a.searchDraft.Peek()
+			if strings.TrimSpace(q) == "" {
 				clearSearch()
 				return
 			}
 			cb.Close()
-			a.search(a.query)
+			a.search(q)
 		}))
 		a.searchInput = input
+		input.PopoverMenu(func(m *ui.Menu) {
+			m.Style(searchPanelStyle(p), style.MinWidth(132), style.TextColor(p.text))
+			m.ItemStyle(style.MinHeight(32), style.Padding(6, 10), style.Radius(7), style.FontSize(13))
+			m.SeparatorStyle(style.Background(p.hairline), style.Margin(4, 6))
+			m.EditItems()
+		})
 		input.Key("search").Ref(&a.searchBox).Label("搜索输入框").Style(
 			style.Grow(1), style.MinWidth(0), style.Height(28), style.Margin(-1, -1, -1, 0),
 			style.BorderWidth(1), style.BorderColor(style.Transparent), style.Padding(0, 30, 0, 0), style.FontSize(13))
@@ -194,9 +209,7 @@ func (a *app) searchField() {
 			}
 		})
 		cb.Popup(func(panel ui.Element) {
-			panel.Style(style.Width(func() style.Length { return style.Px(field.Size().Get().Width) }),
-				style.Padding(6), style.Radius(12), style.Background(p.bg), style.BorderWidth(1), style.BorderColor(p.hairline),
-				style.Shadow(style.BoxShadow{Y: 8, Blur: 24, Spread: -4, Color: radixInk.Alpha(0.2)}))
+			panel.Style(searchPanelStyle(p), style.Width(func() style.Length { return style.Px(field.Size().Get().Width) }))
 			ui.Dynamic(func() {
 				a.viewRevision()
 				draft := a.searchDraft.Get()
