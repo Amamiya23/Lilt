@@ -3,6 +3,11 @@
   <h1>Lilt</h1>
   <p><strong>基于 MyGo 构建的 QQ 音乐 Native UI 客户端，追求安静、轻量、流畅的原生体验。</strong></p>
   <p>
+    <img src="https://img.shields.io/badge/Windows-0067C0?logo=data:image/svg%2Bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxNiAxNiI%2BPHBhdGggZmlsbD0id2hpdGUiIGQ9Ik0wIDBoNy41djcuNUgwek04LjUgMEgxNnY3LjVIOC41ek0wIDguNWg3LjVWMTZIMHpNOC41IDguNUgxNlYxNkg4LjV6Ii8%2BPC9zdmc%2B" alt="Windows" />
+    <img src="https://img.shields.io/badge/macOS-303030?logo=apple&amp;logoColor=white" alt="macOS" />
+    <img src="https://img.shields.io/badge/Linux-FCC624?logo=linux&amp;logoColor=black" alt="Linux" />
+  </p>
+  <p>
     <a href="#功能">功能</a> ·
     <a href="#构建">构建</a> ·
     <a href="https://github.com/Amamiya23/Lilt/releases">下载</a> ·
