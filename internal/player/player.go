@@ -54,6 +54,7 @@ type Player struct {
 	volume  float64
 
 	queueVersion     uint64
+	queueSession     uint64 // changes only when replacing the queue, invalidating pending undos
 	sessionSnapVer   uint64
 	sessionSnapQueue []qqmusic.Track
 	sessionSnapOrder []int
@@ -179,6 +180,7 @@ func (p *Player) SuspendForCacheMove() (wait func(context.Context), resume func(
 		return wait, noopResume
 	}
 	return wait, func() {
+		p.queueSession++
 		p.queue, p.order = slices.Clone(sess.Queue), slices.Clone(sess.Order)
 		p.markQueueChanged()
 		if p.radioIDs != nil {
@@ -267,6 +269,7 @@ func (p *Player) PlayQueue(tracks []qqmusic.Track, start int) {
 	p.playRequest++
 	p.endRadio()
 	start = min(max(start, 0), len(tracks)-1)
+	p.queueSession++
 	p.queue = append([]qqmusic.Track(nil), tracks...)
 	p.order = make([]int, len(p.queue))
 	for i := range p.order {
@@ -348,6 +351,7 @@ func (p *Player) Remove(i int) {
 	p.queue, p.order = newQueue, newOrder
 	p.markQueueChanged()
 	if len(p.queue) == 0 {
+		p.queueSession++
 		p.stop()
 		p.gen++
 		p.endRadio()
@@ -403,6 +407,7 @@ func (p *Player) RadioFrom(name string, tracks []qqmusic.Track, feed func(got fu
 	}
 	p.playRequest++
 	p.endRadio()
+	p.queueSession++
 	p.queue, p.order, p.at = []qqmusic.Track{*p.track}, []int{0}, 0
 	p.markQueueChanged()
 	p.indexRadioQueue()
@@ -428,6 +433,7 @@ func (p *Player) EndRadio() {
 	}
 	awaiting := p.awaiting
 	p.endRadio()
+	p.queueSession++
 	if p.at >= 0 && p.at+1 < len(p.order) {
 		kept := make([]qqmusic.Track, p.at+1)
 		for i, k := range p.order[:p.at+1] {
@@ -1189,6 +1195,7 @@ func (p *Player) Restore(s Session) {
 		}
 		seen[i] = true
 	}
+	p.queueSession++
 	p.queue, p.order = s.Queue, s.Order
 	p.markQueueChanged()
 	if p.radioIDs != nil {

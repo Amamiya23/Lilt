@@ -33,6 +33,7 @@ const (
 	pageSettings
 	pageSongShelf
 	pageSquare
+	pageLibrary
 )
 
 type route struct {
@@ -70,6 +71,8 @@ func (a *app) pageState() *pageScrollState {
 // on the main thread: by the views, and by goroutines through post.
 // sessionWrites owns the synchronized state of its persistence worker.
 type app struct {
+	mobile          bool
+	songSheet       *ui.Signal[*qqmusic.Track]
 	viewChanges     *ui.Signal[uint64]
 	artChanges      *ui.Signal[uint64]
 	commentsChanges *ui.Signal[uint64]
@@ -521,18 +524,22 @@ var styleWindowChrome = func(*mygo.Window) func() { return nil }
 
 // Run runs the app until it quits.
 func Run() error {
+	const mobile = runtime.GOOS == "android" || runtime.GOOS == "ios"
 	// Starting the app again, as from its shortcut while it plays from the
 	// tray, hands the launch over to the instance already running, which
 	// opens its window again, instead of running a second app beside it.
-	if !mygo.App.RequestSingleInstanceLock() {
+	if !mobile && !mygo.App.RequestSingleInstanceLock() {
 		return nil
 	}
 	mygo.App.SetLanguages(appLanguage)
-	moveOldData()
-	if dir, err := mygo.App.Path(mygo.PathUserData); err == nil {
-		migrateWindowStates(filepath.Join(dir, "window-state.json"))
+	if !mobile {
+		moveOldData()
+		if dir, err := mygo.App.Path(mygo.PathUserData); err == nil {
+			migrateWindowStates(filepath.Join(dir, "window-state.json"))
+		}
 	}
 	a := &app{
+		mobile:      mobile,
 		homeLoading: true,
 		playlists:   map[int64]*qqmusic.Playlist{},
 		loadingPl:   map[int64]bool{},
@@ -547,8 +554,13 @@ func Run() error {
 	}
 	mygo.App.WhenReady(func() {
 		a.settings = loadSettings()
-		a.startUpdateChecks()
-		a.systemAppearance = watchSystemAppearance(a.systemAppearanceChanged)
+		if mobile && a.settings.ProgressEffect == "" && !a.settings.Smoke {
+			a.settings.setProgressEffect(progressSquiggly)
+		}
+		if !mobile {
+			a.startUpdateChecks()
+			a.systemAppearance = watchSystemAppearance(a.systemAppearanceChanged)
+		}
 		a.applyAppearance()
 		a.npPane = a.lyricsPaneChosen()
 		// Before the window: on Windows it lays out its content as it is
@@ -563,6 +575,24 @@ func Run() error {
 		a.pl.Changed = a.playerChanged
 		a.volume = a.settings.Volume
 		a.pl.SetVolume(a.volume)
+		if mobile {
+			a.win = mygo.NewWindow(mygo.WindowOptions{
+				Title:           mygo.App.Name(),
+				BackgroundColor: "light-dark(#fbfdfc, #101211)",
+				Content:         ui.View(a.view),
+			})
+			a.boot()
+			// Mobile hosts can reclaim a background process without a quit event.
+			mygo.Power.OnSuspend(func() {
+				a.suspendMainWindow()
+				a.saveSession()
+			})
+			mygo.Power.OnResume(func() {
+				a.resumeMainWindow()
+				a.freshenHome()
+			})
+			return
+		}
 		vibrancy := a.settings.sidebarVibrancy()
 		solidSidebar := runtime.GOOS == "windows" && vibrancy == mygo.VibrancyNone
 		if solidSidebar {
@@ -666,7 +696,9 @@ func Run() error {
 	mygo.App.OnWindowAllClosed(func() {})
 	// The Dock icon's click, and the launch another instance handed over
 	// above, as the shortcut's while the window hides in the tray.
-	mygo.App.OnActivate(func(bool) { a.showMain() })
-	mygo.App.OnSecondInstance(func([]string, string) { a.showMain() })
+	if !mobile {
+		mygo.App.OnActivate(func(bool) { a.showMain() })
+		mygo.App.OnSecondInstance(func([]string, string) { a.showMain() })
+	}
 	return mygo.App.Run()
 }

@@ -66,6 +66,10 @@ func (a *app) albumPage() {
 }
 
 func (a *app) albumHeader(al *qqmusic.AlbumProfile) {
+	if a.mobile {
+		a.phoneCollection("专辑", al.Name, al.PicURL, al.Songs)
+		return
+	}
 	p := a.pal
 	ui.Row().Style(style.Gap(28), style.Align(style.End), style.Padding(0, 0, 26, 0)).Children(func() {
 		ui.Box().Style(style.Width(212), style.Height(212)).Style(style.Radius(14), style.Shadow(style.BoxShadow{X: 0, Y: 18, Blur: 40, Spread: -10, Color: p.cardShade})).Children(func() {

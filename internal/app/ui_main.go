@@ -32,6 +32,10 @@ func (a *app) view() {
 		a.viewRevision()
 		return a.pal.bg
 	}))
+	if a.mobile {
+		a.mobileView()
+		return
+	}
 	a.mainView()
 }
 
@@ -537,6 +541,9 @@ const pageGap = 12
 // insets returns the room the bars over a page take at its top and its
 // bottom: pages pad their content by it, and scroll under the bars.
 func (a *app) insets() (top, bottom float32) {
+	if a.mobile {
+		return 0, a.mobileBottomInset()
+	}
 	if a.route.page == pageSearch {
 		return 0, playerBarHeight
 	}

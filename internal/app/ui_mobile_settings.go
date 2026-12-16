@@ -1,0 +1,246 @@
+package app
+
+import (
+	"time"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+
+	"lilt/internal/qqmusic"
+)
+
+const (
+	phoneCardPadding = 16
+	phoneCardBorder  = 1
+)
+
+var (
+	mobileSelectTrigger = ui.Animate(&ui.Transition{
+		Animation: ui.Animation{Duration: 130 * time.Millisecond, Ease: ui.EaseOut},
+		Colors:    true,
+		Pose:      true,
+	})
+	mobileSelectChevron = ui.Animate(&ui.Transition{
+		Animation: ui.Animation{Duration: 220 * time.Millisecond, Ease: ui.EaseOut},
+		Colors:    true,
+		Pose:      true,
+	})
+	mobileSelectPopup = ui.Animate(&ui.Transition{
+		Animation:    ui.Animation{Duration: 220 * time.Millisecond, Ease: ui.EaseOut},
+		ExitDuration: 130 * time.Millisecond,
+		ExitEase:     ui.EaseIn,
+		Flip:         true,
+		Pose:         true,
+		Opacity:      true,
+	})
+	mobileSelectItem = ui.Animate(&ui.Transition{
+		Animation: ui.Animation{Duration: 110 * time.Millisecond, Ease: ui.EaseOut},
+		Colors:    true,
+		Pose:      true,
+	})
+)
+
+// Only the trailing control handles taps. Leave the label and gutter free for scrolling.
+func phoneSettingRow(p palette, label string, trailing func()) {
+	ui.Row().Key(label).Style(s.Height(56), s.Align(s.Center), s.Gap(8)).Children(func() {
+		ui.Text(label).Style(s.NoShrink(true), s.Grow(1), s.FontSize(15), s.FontWeight(500), s.TextColor(p.text))
+		trailing()
+	})
+}
+
+func (a *app) mobileSelect(label string, options []string, index int, choose func(int)) ui.Element {
+	p := a.pal
+	var trigger ui.Element
+	phoneSettingRow(p, label, func() {
+		selected := ui.NewSignal(options[index])
+		open := ui.NewSignal(false)
+		sel := ui.SelectBaseOpen(selected, open)
+		// Anchor the menu at the card edge while keeping the chevron inset.
+		const inset = phoneCardPadding + phoneCardBorder
+		trigger = sel.Trigger.Label("选择"+label).Value(selected).Style(
+			s.Height(48), s.MinWidth(0), s.Shrink(1), s.Direction(s.Horizontal),
+			s.Align(s.Center), s.Gap(6), s.Padding(0, inset, 0, 6), s.Margin(0, -inset, 0, 0),
+			s.Radius(12), s.TextColor(p.muted),
+			s.When(open, s.Background(p.press), s.TextColor(p.text)),
+			s.Pressed(s.Background(p.press), s.Scale(0.975)),
+			mobileSelectTrigger,
+		).Children(func() {
+			ui.Text(selected).Style(s.FontSize(14), s.FontWeight(400), s.SingleLine(true), s.MinWidth(0), s.Shrink(1), s.Ellipsis("…"))
+			ui.Icon(iconDown).Style(
+				s.Width(16), s.Height(16), s.NoShrink(true),
+				s.Rotate(func() float32 {
+					if open.Get() {
+						return 180
+					}
+					return 0
+				}),
+				mobileSelectChevron,
+			)
+		})
+		sel.Popup(func(panel ui.Element) {
+			width := max(float32(160), settingSelectPopupWidth(options, 0)+22)
+			panel.OverlayShortcut(0, ui.KeyBack, func() { open.Set(false) }).Style(
+				s.Width(width), s.MinWidth(0), s.Origin(1, 0),
+				s.Enter(s.Y(-8), s.Scale(0.96), s.Opacity(0)),
+				mobileSelectPopup,
+			)
+			const height = 48
+			scroll := ui.NewScrollState()
+			for i, v := range options {
+				if v == selected.Peek() {
+					scroll.ScrollTo(0, float32(max(0, i-2)*height))
+					break
+				}
+			}
+			// SelectBase retires the layer's children separately. Keep the
+			// surface intact through its exit so its contents and shadow
+			// settle back into the trigger together.
+			surface := ui.Column().TrackScroll(scroll).Style(
+				s.Width(s.Fill), s.MaxHeight(6*height), s.Shrink(1), s.MinHeight(0), s.Overflow(s.Scroll),
+				s.Padding(7), s.Radius(20), s.Background(phoneSettingsSurface(p)),
+				s.BorderWidth(1), s.BorderColor(p.hairline),
+				s.Shadow(s.BoxShadow{Y: 6, Blur: 24, Color: radixInk.Alpha(.14)}),
+				s.Origin(1, 0),
+				s.Exit(s.Y(-4), s.Scale(0.975), s.Opacity(0)),
+				mobileSelectPopup,
+			)
+			surface.Children(func() {
+				for _, v := range options {
+					sel.Item(v).Label(v).FocusRing(false).Style(
+						s.Direction(s.Horizontal), s.Height(height), s.NoShrink(true), s.Align(s.Center),
+						s.Padding(0, 12), s.Gap(8), s.Radius(13),
+						s.Pressed(s.Background(p.press), s.Scale(0.985)),
+						mobileSelectItem,
+					).Children(func() {
+						ui.Text(v).Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.FontSize(15), s.SingleLine(true), s.Ellipsis("…"), s.TextColor(p.text))
+						if v == selected.Peek() {
+							ui.Icon(iconCheck).Style(s.Width(18), s.Height(18), s.TextColor(radixGreen(p.dark, 11)))
+						}
+					})
+				}
+			})
+		}, ui.Placement{Side: ui.SideBottom, Align: s.End})
+		trigger.OnChange(func() {
+			for i, v := range options {
+				if selected.Peek() == v {
+					choose(i)
+					return
+				}
+			}
+		})
+	})
+	return trigger
+}
+
+func phoneSettingsSurface(p palette) s.Color {
+	if p.dark {
+		return radixSage(true, 3)
+	}
+	return radixPaper
+}
+
+func (a *app) mobileSettings() {
+	p, cfg := a.pal, &a.settings
+	confirmClear := ui.NewSignal(false)
+	ui.DialogBase(confirmClear, func(backdrop, panel ui.Element) {
+		closeDialog := func() { confirmClear.Set(false) }
+		backdrop.Style(s.Background(radixInk.Alpha(.35)))
+		styleDialogPanel(panel.Key("clear-cache"), p, 22)
+		panel.OverlayShortcut(0, ui.KeyBack, closeDialog).Style(s.Width(300), s.Padding(26, 20, 20, 20), s.Align(s.Center))
+		ui.Text("清除歌曲缓存？").Style(s.FontSize(18), s.FontWeight(700))
+		ui.Text(a.cacheUsage()+"，不影响歌单与收藏").Style(s.FontSize(14), s.TextColor(p.muted), s.TextAlign(s.Center))
+		ui.Row().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
+			pillButton(nil, "取消", radixSage(p.dark, 3), p.text).Style(s.Width(0), s.Grow(1), s.Height(42), s.Justify(s.Center)).AutoFocus().OnClick(closeDialog)
+			pillButton(nil, "确认清除", radixRed(p.dark, 3), radixRed(p.dark, 11)).Style(s.Width(0), s.Grow(1), s.Height(42), s.Justify(s.Center), s.Pressed(s.Background(radixRed(p.dark, 4)))).OnClick(a.action(func() { closeDialog(); a.clearCache() }))
+		})
+	})
+	group := func(title string, body func()) {
+		ui.Column().Key(title).Style(s.Gap(7)).Children(func() {
+			ui.Text(title).Style(s.Margin(0, 16), s.FontSize(14), s.FontWeight(600), s.TextColor(p.muted))
+			ui.Column().Style(s.Radius(22), s.Padding(0, phoneCardPadding), s.Background(phoneSettingsSurface(p)), s.BorderWidth(phoneCardBorder), s.BorderColor(p.hairline)).Dividers(s.Rule{Width: 1, Color: p.hairline}).Children(body)
+		})
+	}
+	save := func() { cfg.save(); a.redraw() }
+	choice := func(label, current string, options []struct{ id, label string }, set func(string)) {
+		names := make([]string, len(options))
+		at := 0
+		for i, o := range options {
+			names[i] = o.label
+			if o.id == current {
+				at = i
+			}
+		}
+		a.mobileSelect(label, names, at, func(i int) { set(options[i].id); save() })
+	}
+	ui.ScrollView().Key("mobile-settings").TrackScroll(a.pageState().scroll).Scrollbars(false).Style(s.Grow(1), s.MinHeight(0), s.Padding(func() s.Edges {
+		a.viewRevision()
+		return s.Pad(6, 16, a.mobileBottomInset(), 16)
+	}), s.Gap(16)).Children(func() {
+		group("账号", func() {
+			ui.DynamicOn(func() *qqmusic.Profile { a.viewRevision(); return a.profile }, func(profile *qqmusic.Profile) {
+				ui.Row().Style(s.Height(64), s.Align(s.Center), s.Gap(10)).Children(func() {
+					name, label, color, action := "QQ 音乐", "登录", radixGreen(p.dark, 11), a.openLogin
+					if profile != nil {
+						a.avatar(profile.AvatarURL, 36, p.press)
+						name, label, color = a.profileName(), "退出登录", radixRed(p.dark, 11)
+						action = func() { a.signOutOpen = true }
+					}
+					ui.Text(name).Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"), s.FontSize(15), s.FontWeight(500), s.TextColor(p.text))
+					ui.ButtonBase().Label(label).Style(s.Height(48), s.MinWidth(48), s.NoShrink(true), s.Padding(0, 8), s.Margin(0, -8, 0, 0), s.Align(s.Center), s.Justify(s.Center), s.Radius(12), s.Pressed(s.Background(p.press))).OnClick(a.action(action)).Children(func() {
+						ui.Text(label).Style(s.FontSize(15), s.FontWeight(500), s.TextColor(color))
+					})
+				})
+			})
+		})
+		group("常规", func() {
+			modes := []string{"system", "light", "dark"}
+			at := 0
+			for i, id := range modes {
+				if cfg.Appearance == id {
+					at = i
+				}
+			}
+			a.mobileSelect("外观", []string{"跟随系统", "浅色", "深色"}, at, func(i int) { cfg.Appearance = modes[i]; a.changed() })
+		})
+		group("播放与音质", func() {
+			quality := make([]string, len(qualityLevels))
+			selected := 1
+			for i, q := range qualityLevels {
+				quality[i] = q.label
+				if q.level == cfg.Quality {
+					selected = i
+				}
+			}
+			a.mobileSelect("音质", quality, selected, func(i int) { cfg.Quality = qualityLevels[i].level; save() })
+			choice("音量平衡", cfg.volumeBalance(), volumeBalances, func(id string) { cfg.setVolumeBalance(id); a.pl.RefreshGain() })
+			phoneSettingRow(p, "播放操作淡入淡出", func() {
+				fade := ui.NewSignal(cfg.PlaybackFade)
+				ui.SwitchBase(fade).Label("切换播放操作淡入淡出").Style(s.Width(48), s.Height(48), s.Align(s.Center), s.Justify(s.Center)).OnChange(func() { cfg.PlaybackFade = fade.Peek(); save() }).Children(func() {
+					ui.Row().Style(s.Width(48), s.Height(28), s.Padding(2), s.Radius(14), s.Background(radixSage(p.dark, 8)), s.When(fade, s.Background(radixGreen(p.dark, 9))), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 150 * time.Millisecond}, Colors: true})).Children(func() {
+						ui.Box().Style(s.Width(24), s.Height(24), s.Radius(12), s.Background(radixPaper), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 160 * time.Millisecond}, Pose: true}), s.When(fade, s.X(20)))
+					})
+				})
+			})
+			choice("进度条特效", cfg.progressEffect(), progressEffects, cfg.setProgressEffect)
+		})
+		group("缓存", func() {
+			sizes := make([]string, len(cacheLimits))
+			selected := 2
+			for i, l := range cacheLimits {
+				sizes[i] = l.label
+				if l.mb == cfg.CacheMB {
+					selected = i
+				}
+			}
+			a.mobileSelect("缓存上限", sizes, selected, func(i int) { cfg.CacheMB = cacheLimits[i].mb; save(); a.applyCacheLimit() }).Disabled(func() bool { a.viewRevision(); return a.cacheMoving })
+			if a.pl.Cache != nil {
+				phoneSettingRow(p, "歌曲缓存", func() {
+					ui.Text(func() string { a.viewRevision(); return a.cacheUsage() }).Style(s.FontSize(14), s.TextColor(p.muted), s.SingleLine(true), s.MinWidth(0), s.Shrink(1), s.Ellipsis("…"))
+					ui.ButtonBase().Label("清除缓存").Disabled(func() bool { a.viewRevision(); return a.cacheMoving || a.cacheUsed <= 0 }).Style(s.Width(48), s.Height(48), s.Align(s.Center), s.Justify(s.Center), s.Radius(12), s.Pressed(s.Background(p.press))).OnClick(func() { confirmClear.Set(true) }).Children(func() {
+						ui.Text("清除").Style(s.FontSize(14), s.TextColor(radixRed(p.dark, 11)))
+					})
+				})
+			}
+		})
+	})
+}

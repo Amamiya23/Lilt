@@ -261,13 +261,17 @@ func (a *app) userPage() {
 	}
 	u := d.user
 	own := a.profile != nil && a.profile.UserID == id
+	size, font := float32(artistPhotoSize), float32(30)
+	if a.mobile {
+		size, font = 88, 21
+	}
 	a.scrollPageRows(func(allowHover func() bool, _ *hoverGlideTarget) {
 		ui.Row().Style(style.Gap(28), style.Align(style.Center)).Children(func() {
-			ui.Box().Style(style.Width(artistPhotoSize), style.Height(artistPhotoSize)).Style(style.Radius(artistPhotoSize/2), style.Shadow(style.BoxShadow{X: 0, Y: 18, Blur: 40, Spread: -10, Color: p.cardShade})).Children(func() {
-				a.coverFill(u.AvatarURL, 600, artistPhotoSize/2)
+			ui.Box().Style(style.Width(size), style.Height(size)).Style(style.Radius(size/2), style.Shadow(style.BoxShadow{X: 0, Y: 18, Blur: 40, Spread: -10, Color: p.cardShade})).Children(func() {
+				a.coverFill(u.AvatarURL, 600, size/2)
 			})
 			ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Align(style.Start), style.Gap(8)).Children(func() {
-				ui.Text(u.Nickname).Style(style.MinWidth(0), style.FontSize(30), style.FontWeight(700), style.LetterSpacing(-0.6), style.MaxLines(2), style.LineHeight(1.2))
+				ui.Text(u.Nickname).Style(style.MinWidth(0), style.FontSize(font), style.FontWeight(700), style.LetterSpacing(-0.6), style.MaxLines(2), style.LineHeight(1.2))
 				if own {
 					a.membershipBadge(id, d)
 				}

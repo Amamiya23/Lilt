@@ -14,6 +14,7 @@ import (
 
 // Cue makes tracks the queue, in order, with the first current.
 func (p *Player) Cue(tracks []qqmusic.Track) {
+	p.queueSession++
 	p.queue = tracks
 	if p.radioIDs != nil {
 		p.indexRadioQueue()

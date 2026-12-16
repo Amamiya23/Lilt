@@ -809,6 +809,10 @@ func (a *app) dailyPage() {
 	}
 	now := a.dailyCardDate(c.Now())
 	songs := a.daily
+	if a.mobile {
+		a.trackRows(songs, true, func() { a.phoneCollection("每日推荐", "每日歌曲推荐", "", songs) })
+		return
+	}
 	s := a.pageShimmer()
 	header := func() {
 		p := a.pal

@@ -908,6 +908,84 @@ func TestLyricsWordFrameBudget(t *testing.T) {
 	}
 }
 
+// Tab changes keep the sliding indicator alive across refreshes and stop painting at rest.
+func TestMobileDockIdleFrames(t *testing.T) {
+	for _, reduced := range []bool{false, true} {
+		a := queuePopupApp(3)
+		a.mobile = true
+		a.route = route{page: pageHome}
+		tt := ui.NewTester(a.view, 390, 844)
+		tt.SetReduceMotion(reduced)
+		for _, tab := range []struct {
+			label string
+			page  pageKind
+		}{{"搜索", pageSearch}, {"我的", pageLibrary}, {"首页", pageHome}} {
+			if err := tt.Click(tab.label); err != nil || a.route.page != tab.page {
+				t.Fatalf("%s: page %v, err %v", tab.label, a.route.page, err)
+			}
+			tt.Advance(40 * time.Millisecond)
+			a.refreshView()
+			tt.Frame()
+			before := tt.Stats().Frames
+			tt.Advance(100 * time.Millisecond)
+			if frames := tt.Stats().Frames - before; reduced && frames != 0 || !reduced && frames < 2 {
+				t.Fatalf("%s: reduced=%v, transition painted %d frames", tab.label, reduced, frames)
+			}
+			tt.Advance(time.Second)
+			before = tt.Stats().Frames
+			tt.Advance(500 * time.Millisecond)
+			if frames := tt.Stats().Frames - before; frames != 0 {
+				t.Fatalf("%s: idle dock painted %d frames", tab.label, frames)
+			}
+		}
+	}
+}
+
+// A paused mobile player should stop requesting frames after returning from the queue.
+func TestMobilePlayerIdleFrames(t *testing.T) {
+	a := queuePopupApp(9)
+	a.mobile = true
+	tt := ui.NewTester(a.view, 390, 844)
+	for _, label := range []string{"正在播放", "播放列表", "返回封面"} {
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		tt.Advance(time.Second)
+	}
+	before := tt.Stats().Frames
+	tt.Advance(500 * time.Millisecond)
+	if frames := tt.Stats().Frames - before; frames != 0 {
+		t.Fatalf("idle player painted %d frames", frames)
+	}
+}
+
+// Opening the mobile player reuses the cached sheet instead of repainting every control while it slides.
+func TestMobilePlayerOpenTransitionBudget(t *testing.T) {
+	a := mobileArtPlayerApp(4)
+	a.nowPlaying = false
+	tt := ui.NewTester(a.view, 390, 844)
+	tt.SetInsets(28, 0, 24, 0)
+	tt.Advance(time.Second)
+	r, ok := tt.Find("正在播放")
+	if !ok {
+		t.Fatal("missing mini player")
+	}
+	pt := r.Center()
+	tt.FingerDown(pt)
+	tt.FingerUp(pt)
+	tt.Advance(40 * time.Millisecond)
+	before := tt.Stats()
+	tt.Advance(260 * time.Millisecond)
+	after := tt.Stats()
+	frames := after.Frames - before.Frames
+	if frames < 10 {
+		t.Fatalf("mobile player slide painted only %d frames", frames)
+	}
+	if painted := after.Painted - before.Painted; painted > 500 {
+		t.Fatalf("mobile player slide painted %d nodes across %d frames", painted, frames)
+	}
+}
+
 // Word-timed main lyrics used to rebuild at 25 Hz through gaps, interludes and the outro.
 func TestLyricsIdleFrameBudget(t *testing.T) {
 	for _, tc := range []struct {

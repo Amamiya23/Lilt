@@ -258,6 +258,10 @@ func (a *app) playlistPage() {
 }
 
 func (a *app) playlistHeader(pl *qqmusic.Playlist) {
+	if a.mobile {
+		a.phoneCollection("歌单", pl.Name, pl.Cover(), pl.Tracks)
+		return
+	}
 	p := a.pal
 	kind := "歌单"
 	if pl.UpdateFreq != "" {
@@ -387,7 +391,7 @@ func (a *app) trackRowsWithKey(key any, state *listScrollState, tracks []qqmusic
 				ui.OnCleanup(func() { currentRow.Set(ui.Element{}) })
 			}
 		}
-	}).EstimatedRowHeight(trackRowHeight).Style(style.Grow(1), style.Padding(top, pagePad-12, bottom, pagePad-12))
+	}).EstimatedRowHeight(trackRowHeight).Style(style.Grow(1), style.Padding(top, a.listInset(), bottom, a.listInset()))
 	view := list.Element.Key(key).TrackScroll(scroll).ScrollbarInsets(style.Pad(top, 0, bottom, 0))
 	state.visible = list.Visible
 	state.bounds = view.Bounds
@@ -397,7 +401,7 @@ func (a *app) trackRowsWithKey(key any, state *listScrollState, tracks []qqmusic
 	})
 	allowHover = scrollHoverAllowed(view, scroll.Y)
 	glide = hoverGlide(view, quietHoverTint(p), 10, listHoverGlideDuration, top, bottom)
-	if current >= 0 {
+	if current >= 0 && !a.mobile {
 		a.locateTrackButton(state, current, headerHeight, currentRow, list.ScrollTo)
 	}
 }
@@ -424,6 +428,9 @@ func (a *app) trackRow(tracks []qqmusic.Track, i int, pid int64, playing, covers
 }
 
 func (a *app) trackRowWithSource(tracks []qqmusic.Track, i int, pid int64, playing, covers, wide bool, glide *hoverGlideTarget, allowHover func() bool, local bool) ui.Element {
+	if a.mobile {
+		return a.phoneTrack(tracks, i, playing)
+	}
 	search := a.route.page == pageSearch
 	tr := &tracks[i]
 	p := a.pal

@@ -2,6 +2,7 @@ package app
 
 import (
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -845,6 +846,9 @@ func (a *app) lyricsPaneIn(tr *qqmusic.Track, w, h float32, anchorY, coverTop fu
 				return float32(a.settings.lyricsFontSize())
 			})
 			topPad := func() float32 {
+				if a.mobile {
+					return 56
+				}
 				if coverTop != nil {
 					size := lyricsSize.Get()
 					// Align the visible text, accounting for row padding and font leading.
@@ -867,7 +871,9 @@ func (a *app) lyricsPaneIn(tr *qqmusic.Track, w, h float32, anchorY, coverTop fu
 				var scroll ui.Element
 				ui.Column().Style(fullPlaybackLayer()).Children(func() {
 					scroll = a.lyricScrollerIn(tr, h, "lyrics", topPad).Scrollbars(false)
-					if w > 0 {
+					if a.mobile {
+						mobileLyricsMask(scroll)
+					} else if w > 0 {
 						a.followBackdrop(ui.Box().Key("lyrics-fade-top")).Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Left(0), mygostyle.Right(0),
 							mygostyle.Height(func() float32 {
 								if coverTop != nil {
@@ -887,9 +893,17 @@ func (a *app) lyricsPaneIn(tr *qqmusic.Track, w, h float32, anchorY, coverTop fu
 					}
 				})
 				lang := originalLyricsLanguage(lines)
+				hasTranslation := slices.ContainsFunc(lines, func(l lyrics.Line) bool { return l.Translation != "" })
 				a.timedLinesWithBrowse(scroll, lines, func() linesStyle {
 					a.viewRevision()
 					font := a.lyricsFamily(c)
+					if a.mobile {
+						st := mobileLyricsStyle(hasTranslation)
+						st.font = a.originalLyricsFont(lang, font)
+						st.translationFont = font
+						st.lang = lang
+						return st
+					}
 					size := float32(a.settings.lyricsFontSize())
 					return linesStyle{
 						font: a.originalLyricsFont(lang, font), translationFont: font, lang: lang,
@@ -917,13 +931,42 @@ func (a *app) lyricScrollerIn(tr *qqmusic.Track, h float32, key string, topPad f
 		a.lyricTrack, a.lyricAt = tr.ID, -2
 		a.lyricScroll, a.lyricBrowse = ui.NewScrollState(), false
 	}
-	return ui.ScrollView().Key(key).ScrollbarStyle(glassScrollbarStyle()).Style(mygostyle.Grow(1), mygostyle.Dynamic(func() mygostyle.Attr {
+	scroll := ui.ScrollView().Key(key).ScrollbarStyle(glassScrollbarStyle())
+	return scroll.Style(mygostyle.Grow(1), mygostyle.Dynamic(func() mygostyle.Attr {
+		if a.mobile {
+			return mygostyle.Padding(topPad(), 0, scroll.Size().Get().Height*.64, 0)
+		}
 		return mygostyle.Padding(topPad(), 8, h*0.55, 0)
 	})).TrackScroll(a.lyricScroll)
 }
 
 func lyricRowPadding(size float32) float32 {
 	return max(6, size*0.25)
+}
+
+func mobileLyricsStyle(hasTranslation bool) linesStyle {
+	if hasTranslation {
+		return linesStyle{size: 23.5, translationSize: 14, weight: 800, lineHeight: 1.22}
+	}
+	return linesStyle{size: 25, translationSize: 14, weight: 800, lineHeight: 1.24}
+}
+
+type lyricRowMetrics struct {
+	padding, gap float32
+}
+
+func mobileLyricRowMetrics(hasTranslation bool) lyricRowMetrics {
+	if hasTranslation {
+		return lyricRowMetrics{padding: 7, gap: 3}
+	}
+	return lyricRowMetrics{padding: 10, gap: 2}
+}
+
+func lyricColumnGap(mobile bool) float32 {
+	if mobile {
+		return 6
+	}
+	return 4
 }
 
 type linesStyle struct {
@@ -957,6 +1000,33 @@ func lyricLineOpacity(i, cur int) float32 {
 		return 0.23
 	default:
 		return 0.18
+	}
+}
+
+// mobileLyricLineOpacity keeps the active lyric bright and lets surrounding
+// lines recede smoothly with distance instead of flattening behind a floor.
+func mobileLyricLineOpacity(i, cur int) float32 {
+	if cur < 0 {
+		return 0.32
+	}
+	d := i - cur
+	switch {
+	case d == 0:
+		return 1
+	case d == 1:
+		return 0.38
+	case d == 2:
+		return 0.27
+	case d == 3:
+		return 0.19
+	case d > 3:
+		return 0.14
+	case d == -1:
+		return 0.22
+	case d == -2:
+		return 0.15
+	default:
+		return 0.11
 	}
 }
 
@@ -1058,12 +1128,18 @@ func (a *app) timedLinesWithBrowse(scroll ui.Element, lines []lyrics.Line, appea
 	rows := make([]ui.Element, len(lines))
 	layout := ui.NewMemo(appearance)
 	originalLang := layout.Peek().lang
+	hasTranslation := slices.ContainsFunc(lines, func(l lyrics.Line) bool { return l.Translation != "" })
+	columnGap := lyricColumnGap(a.mobile)
 	scroll.Children(func() {
-		ui.Column().Style(mygostyle.Gap(4)).Children(func() {
+		ui.Column().Style(mygostyle.Gap(columnGap)).Children(func() {
 			for i, l := range lines {
 				line := ui.ButtonBase().Key(i).Style(mygostyle.Direction(mygostyle.Vertical), mygostyle.Align(mygostyle.Start),
 					mygostyle.Dynamic(func() mygostyle.Attr {
 						st := layout.Get()
+						if a.mobile {
+							metrics := mobileLyricRowMetrics(hasTranslation)
+							return mygostyle.Of(mygostyle.Padding(metrics.padding, 0), mygostyle.Gap(metrics.gap))
+						}
 						return mygostyle.Of(mygostyle.Padding(lyricRowPadding(st.size), 0), mygostyle.Gap(max(3, st.size*0.14)))
 					})).FocusRing(false).Label(l.Text)
 				rows[i] = line
@@ -1080,6 +1156,9 @@ func (a *app) timedLinesWithBrowse(scroll ui.Element, lines []lyrics.Line, appea
 					case line.FocusVisible() || (hover.Get() && hoverAllowed()):
 						return 0.76
 					default:
+						if a.mobile {
+							return mobileLyricLineOpacity(i, current.Get())
+						}
 						return lyricLineOpacity(i, current.Get())
 					}
 				}, ui.Animation{Duration: 380 * time.Millisecond, NonMotion: true})

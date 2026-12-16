@@ -329,7 +329,14 @@ func (a *app) scrollPageRows(content func(allowHover func() bool, glide *hoverGl
 func (a *app) pageScroll(state *ui.ScrollState) ui.Element {
 	top, bottom := a.insets()
 	a.setPageScroll(state)
-	return ui.ScrollView().Key(a.route).TrackScroll(state).Style(style.Grow(1), style.Padding(top+pageGap, pagePad-12, bottom+32, pagePad-12)).ScrollbarInsets(style.Pad(top, 0, bottom, 0))
+	return ui.ScrollView().Key(a.route).TrackScroll(state).Style(style.Grow(1), style.Padding(top+pageGap, a.listInset(), bottom+32, a.listInset())).ScrollbarInsets(style.Pad(top, 0, bottom, 0))
+}
+
+func (a *app) listInset() float32 {
+	if a.mobile {
+		return 12
+	}
+	return pagePad - 12
 }
 
 // listPageWithKey gives album grids the same row shell as track lists, keeping
@@ -353,6 +360,11 @@ func (a *app) artistHeader(d *artistData) {
 	songs := ar.Songs
 	if a.artistTab == artistLatest && d.latest != nil {
 		songs = d.latest
+	}
+	if a.mobile {
+		a.phoneCollection("歌手", ar.Name, ar.PicURL, songs)
+		segmented(&a.artistTab, a.action(func() { a.loadArtist(ar.ID) }), "热门", "最新", "专辑")
+		return
 	}
 	ui.Row().Style(style.Gap(28), style.Align(style.End), style.Padding(0, 0, 8, 0)).Children(func() {
 		photo := ar.Avatar

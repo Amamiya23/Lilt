@@ -67,7 +67,7 @@ func toastStyleFor(t *ui.Theme, npOpen bool) toastStyle {
 // patching the framework or jumping during Now Playing transitions.
 func (a *app) toastViewport() {
 	c := ui.Current()
-	open := func() bool { shown, _ := a.npState(); return shown }
+	open := a.npOpenTarget
 	placeToastViewport(open, func() (float32, float32) {
 		a.viewRevision()
 		return a.toastInsets(open(), c.Theme().Space(6))
@@ -118,6 +118,12 @@ func placeToastViewport(npOpen func() bool, insets func() (float32, float32)) {
 // toastInsets returns the left and bottom safe-area insets for the toast stack
 // based on the explicit view state rather than build order.
 func (a *app) toastInsets(npOpen bool, defaultBottom float32) (left, bottom float32) {
+	if a.mobile {
+		if !npOpen {
+			return 0, a.mobileBottomInset()
+		}
+		return 0, 80
+	}
 	if !npOpen {
 		return sidebarWidth, playerBarHeight + pageGap
 	}

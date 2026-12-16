@@ -18,7 +18,7 @@ func (a *app) lyricFamilies(c *ui.Context, lang string) lyricFamilies {
 }
 
 func (a *app) originalLyricsFont(lang, family string) string {
-	if lang == "ja" && a.settings.LyricsFont == "" {
+	if lang == "ja" && (a.mobile || a.settings.LyricsFont == "") {
 		return cmp.Or(japaneseFont(), family)
 	}
 	return family
@@ -40,7 +40,7 @@ func originalLyricsLanguage(lines []lyrics.Line) string {
 
 // lyricsFamily resolves the default to the current window's theme font.
 func (a *app) lyricsFamily(c *ui.Context) string {
-	if a.settings.LyricsFont != "" {
+	if !a.mobile && a.settings.LyricsFont != "" {
 		return a.settings.LyricsFont
 	}
 	return c.Theme().Font

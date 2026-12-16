@@ -123,6 +123,14 @@ func (a *app) likedPlaylistPage(id int64) {
 }
 
 func (a *app) likedCollectionHeader(id int64) {
+	if a.mobile {
+		var tracks []qqmusic.Track
+		if pl := a.playlists[id]; pl != nil {
+			tracks = pl.Tracks
+		}
+		a.phoneCollection("收藏", "我喜欢", "", tracks)
+		return
+	}
 	p := a.pal
 	pl := a.playlists[id]
 	loaded := pl != nil
