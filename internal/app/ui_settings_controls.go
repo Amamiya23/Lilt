@@ -18,6 +18,18 @@ type segmentSlide struct {
 var (
 	settingSegmentMotion = ui.Animation{Spring: ui.SpringOptions{Duration: 260 * time.Millisecond, Bounce: 0.14}}
 	settingSegmentHover  = ui.Animation{Duration: 140 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true}
+	settingSelectMotion  = ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseOut}
+	settingSelectTrigger = ui.Animate(&ui.Transition{
+		Animation: ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut},
+		Colors:    true,
+		Pose:      true,
+	})
+	settingSelectPopup = ui.Animate(&ui.Transition{
+		Animation:    settingSelectMotion,
+		ExitDuration: 110 * time.Millisecond,
+		Pose:         true,
+		Opacity:      true,
+	})
 
 	settingCardShadowLight    = []style.BoxShadow{{Y: 1, Blur: 2, Color: radixInk.Alpha(0.03)}}
 	settingControlShadowLight = []style.BoxShadow{{Y: 1, Blur: 2, Color: radixInk.Alpha(0.05)}}
@@ -255,20 +267,19 @@ func settingDangerButton(label string) ui.Element {
 	})
 }
 
-// settingSelectWidth fits short option lists tightly and uses a fixed 180px
-// width for long lists (such as system font families) to avoid shaping hundreds of items.
-func settingSelectWidth(options []string) float32 {
+func settingSelectPopupWidth(options []string, triggerWidth float32) float32 {
+	// Avoid measuring hundreds of system font names.
 	if len(options) > 12 {
-		return 180
+		return min(240, max(220, triggerWidth))
 	}
-	width := float32(108)
+	width := max(float32(108), triggerWidth)
+	text := style.Of(style.FontSize(13), style.FontWeight(500))
+	// Panel insets, item padding, gap, checkmark and breathing room.
+	const extra = 10 + 14 + 8 + 14 + 10
 	for _, opt := range options {
-		w := ui.ShapeText(opt, style.FontSize(13), 0).Width + 52
-		if w > width {
-			width = w
-		}
+		width = max(width, ui.ShapeText(opt, text, 0).Width+extra)
 	}
-	return min(width, 168)
+	return min(width, 240)
 }
 
 func settingSelect(value *string, options []string) ui.Element {
@@ -281,13 +292,35 @@ func settingSelect(value *string, options []string) ui.Element {
 	if p.dark {
 		openBg, openBorder = radixSage(true, 4), radixSage(true, 8)
 	}
+	triggerWidth := ui.AnimateTo(func() float32 {
+		// Padding, gap, chevron, border and rounding allowance.
+		const extra = 12 + 10 + 8 + 14 + 2 + 2
+		width := ui.ShapeText(selected.Get(), style.FontSize(13), 0).Width
+		return min(180, max(88, width+extra))
+	}, settingSelectMotion)
+	chevronAngle := ui.AnimateTo(func() float32 {
+		return 180 * b2f(open.Get())
+	}, settingSelectMotion)
+
 	sel.Trigger.Value(selected).FocusRingColor(p.accent).Style(
-		settingControlStyle(p), style.Width(settingSelectWidth(options)),
+		settingControlStyle(p),
+		style.Width(triggerWidth.Get),
 		style.Direction(style.Horizontal), style.Padding(0, 10, 0, 12), style.Gap(8),
+		style.Pressed(style.Scale(0.985)),
 		style.When(open.Get, style.Background(openBg), style.BorderColor(openBorder)),
+		settingSelectTrigger,
 	).Children(func() {
 		ui.Text(selected).Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.SingleLine(true))
-		ui.Icon(iconDown).Style(style.Width(14), style.Height(14), style.NoShrink(true), style.TextColor(p.muted))
+		ui.Icon(iconDown).Style(
+			style.Width(14), style.Height(14), style.NoShrink(true),
+			style.Rotate(chevronAngle.Get),
+			style.TextColor(func() style.Color {
+				if open.Get() {
+					return p.text
+				}
+				return p.muted
+			}),
+		)
 	})
 
 	popupBg, popupBorder, itemFocusBg, popupShadow := radixPaper, radixSage(false, 5), radixSage(false, 3), settingPopupShadowLight
@@ -295,46 +328,59 @@ func settingSelect(value *string, options []string) ui.Element {
 		popupBg, popupBorder, itemFocusBg, popupShadow = radixSage(true, 3), radixSage(true, 6), radixSage(true, 5), settingPopupShadowDark
 	}
 	sel.Popup(func(panel ui.Element) {
-		panel.ScrollbarStyle(compactScrollbarStyle()).Style(
-			style.MinWidth(sel.Trigger.Bounds().W), style.Overflow(style.Scroll),
+		panel.Style(
+			style.Width(settingSelectPopupWidth(options, sel.Trigger.Bounds().W)),
+			style.Origin(0.85, 0),
+			style.Enter(style.Y(-4), style.Scale(0.97), style.Opacity(0)),
+			settingSelectPopup,
+		)
+		// SelectBase retires the layer's children separately. Give the surface an
+		// exit so the options, scrollbar, and background dismiss together.
+		surface := ui.Column().ScrollbarStyle(compactScrollbarStyle()).Style(
+			style.Width(style.Fill), style.Shrink(1), style.MinHeight(0), style.Overflow(style.Scroll),
 			style.Padding(4), style.Gap(2), style.Radius(10), style.Background(popupBg),
 			style.BorderWidth(1), style.BorderColor(popupBorder),
 			style.Shadow(popupShadow),
+			style.Origin(0.85, 0),
+			style.Exit(style.Y(-3), style.Scale(0.98), style.Opacity(0)),
+			settingSelectPopup,
 		)
 		// SelectBase moves focus on both hover and keyboard navigation.
 		// Observe it without replacing the option's own input handlers.
-		glide := hoverGlide(panel, itemFocusBg, 6, listHoverGlideDuration, 0, 0)
+		glide := hoverGlide(surface, itemFocusBg, 6, listHoverGlideDuration, 0, 0)
 		itemStyle := style.Of(
 			style.Direction(style.Horizontal), style.Align(style.Center), style.Height(30), style.NoShrink(true),
 			style.Radius(6), style.Padding(0, 6, 0, 8), style.Gap(8), style.FontSize(13), style.TextColor(p.text),
 		)
-		for _, option := range options {
-			isChosen := func() bool { return selected.Get() == option }
-			item := sel.Item(option).Label(option).FocusRing(false).Style(itemStyle)
-			ui.Watch(item.Focused, func(focused, _ bool) {
-				if focused {
-					glide.current.Set(hoverGlideRow{row: item, active: true})
-				} else if glide.current.Peek().row == item {
-					glide.current.Set(hoverGlideRow{})
-				}
-			})
-			item.Children(func() {
-				ui.Text(option).Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.SingleLine(true),
-					style.FontWeight(func() style.Weight {
-						if isChosen() {
-							return style.Weight(500)
-						}
-						return style.Weight(400)
-					}))
-				ui.Icon(iconCheck).Style(style.Width(14), style.Height(14), style.NoShrink(true),
-					style.TextColor(radixGreen(p.dark, 11)), style.Opacity(func() float32 {
-						if isChosen() {
-							return 1
-						}
-						return 0
-					}))
-			})
-		}
-	})
+		surface.Children(func() {
+			for _, option := range options {
+				isChosen := func() bool { return selected.Get() == option }
+				item := sel.Item(option).Label(option).FocusRing(false).Style(itemStyle)
+				ui.Watch(item.Focused, func(focused, _ bool) {
+					if focused {
+						glide.current.Set(hoverGlideRow{row: item, active: true})
+					} else if glide.current.Peek().row == item {
+						glide.current.Set(hoverGlideRow{})
+					}
+				})
+				item.Children(func() {
+					ui.Text(option).Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.SingleLine(true),
+						style.FontWeight(func() style.Weight {
+							if isChosen() {
+								return style.Weight(500)
+							}
+							return style.Weight(400)
+						}))
+					ui.Icon(iconCheck).Style(style.Width(14), style.Height(14), style.NoShrink(true),
+						style.TextColor(radixGreen(p.dark, 11)), style.Opacity(func() float32 {
+							if isChosen() {
+								return 1
+							}
+							return 0
+						}))
+				})
+			}
+		})
+	}, ui.Placement{Side: ui.SideBottom, Align: style.End, Offset: 4})
 	return sel.Trigger.OnChange(func() { *value = selected.Peek() })
 }

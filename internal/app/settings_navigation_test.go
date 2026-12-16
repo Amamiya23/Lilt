@@ -14,6 +14,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/audio"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"lilt/internal/player"
@@ -214,6 +215,133 @@ func TestSettingsAppearanceSlideAcrossTheme(t *testing.T) {
 	tt.Advance(450 * time.Millisecond)
 	if tt.Animating() || tt.FrameRequested() {
 		t.Fatal("appearance slide did not settle after theme switch")
+	}
+}
+
+// Opening a select keeps the menu right-aligned while only the chosen label sizes the trigger.
+func TestSettingsSelectLayout(t *testing.T) {
+	fonts := []string{"跟随默认"}
+	for i := range 12 {
+		fonts = append(fonts, fmt.Sprintf("Font Family %d", i))
+	}
+	for _, tc := range []struct {
+		name     string
+		options  []string
+		minPopup float32
+		maxPopup float32
+	}{
+		{"short", []string{"标准", "烟雾", "波浪"}, 108, 120},
+		{"mixed", []string{"标准", "自动跟随系统的设置"}, 152, 240},
+		{"fonts", fonts, 220, 240},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			value := tc.options[0]
+			var labelWidth float32
+			tt := ui.NewTester(func() {
+				labelWidth = ui.ShapeText(tc.options[1], style.FontSize(13), 0).Width
+				ui.Row().Style(style.Justify(style.End), style.Padding(16)).Children(func() {
+					settingSelect(&value, tc.options).Label("选择")
+				})
+			}, 400, 520)
+			tt.Frame()
+			trigger, ok := tt.Find("选择")
+			if !ok || trigger.W < 88 || trigger.W > 104 {
+				t.Fatalf("expected compact trigger, got %v", trigger)
+			}
+			if err := tt.Click("选择"); err != nil {
+				t.Fatal(err)
+			}
+			tt.Advance(400 * time.Millisecond)
+			list, ok := tt.AccessByRole(ui.RoleList, "")
+			popup := list.Bounds
+			if !ok || popup.W < tc.minPopup || popup.W > tc.maxPopup || popup.W <= trigger.W {
+				t.Fatalf("popup %v for trigger %v", popup, trigger)
+			}
+			if dx := popup.X + popup.W - (trigger.X + trigger.W); dx < -1 || dx > 1 {
+				t.Fatalf("right edges differ by %v", dx)
+			}
+			if tc.name == "mixed" {
+				if popup.W < labelWidth+46 {
+					t.Fatalf("popup %v clips label of width %v", popup, labelWidth)
+				}
+				if err := tt.Click(tc.options[1]); err != nil {
+					t.Fatal(err)
+				}
+				tt.Advance(250 * time.Millisecond)
+				updated, ok := tt.Find("选择")
+				if !ok || value != tc.options[1] || updated.W < labelWidth+46 || updated.W > 180 {
+					t.Fatalf("trigger %v after selecting %q", updated, value)
+				}
+				if tt.FrameRequested() {
+					t.Fatal("select kept requesting frames after settling")
+				}
+			}
+		})
+	}
+}
+
+// Opening and closing a select animate smoothly across enter and exit, then settle to zero idle frames.
+func TestSettingsSelectMotion(t *testing.T) {
+	value := "标准"
+	tt := ui.NewTester(func() {
+		ui.Row().Style(style.Justify(style.End), style.Padding(16)).Children(func() {
+			settingSelect(&value, []string{"标准", "烟雾", "波浪"}).Label("选择")
+		})
+	}, 360, 260)
+	tt.Frame()
+	if tt.FrameRequested() {
+		t.Fatal("closed select requested idle frames on mount")
+	}
+
+	if err := tt.Click("选择"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(50 * time.Millisecond)
+	if !tt.FrameRequested() {
+		t.Fatal("opening select did not animate")
+	}
+	tt.Advance(300 * time.Millisecond)
+	if tt.FrameRequested() {
+		t.Fatal("open select did not settle to idle")
+	}
+
+	tt.Key(0, ui.KeyEscape)
+	tt.Advance(40 * time.Millisecond)
+	if !tt.FrameRequested() {
+		t.Fatal("closing select did not animate exit")
+	}
+	tt.Advance(300 * time.Millisecond)
+	if tt.FrameRequested() {
+		t.Fatal("closed select did not settle to idle after exit")
+	}
+}
+
+// Save open settings menus in both themes for visual inspection.
+func TestSettingsSelectFrames(t *testing.T) {
+	if os.Getenv("NM_FRAMES") == "" {
+		t.Skip()
+	}
+	for _, theme := range []string{"light", "dark"} {
+		for _, menu := range []struct{ name, label string }{
+			{"progress", "选择进度条特效"}, {"font", "选择歌词字体"},
+		} {
+			a := newTestApp()
+			a.settings = defaultSettings()
+			a.tray = &mygo.Tray{}
+			tt := ui.NewTester(a.settingsView, 680, 920)
+			tt.SetDark(theme == "dark")
+			tt.Frame()
+			if menu.name == "font" {
+				// Leave room below the trigger for the scrollable menu.
+				tt.Scroll(ui.Point{X: 320, Y: 500}, 0, 360)
+				tt.Frame()
+			}
+			if err := tt.Click(menu.label); err != nil {
+				t.Fatal(err)
+			}
+			tt.Advance(400 * time.Millisecond)
+			saveSettingsFrame(t, "settings-select-"+menu.name+"-"+theme+".png", tt)
+		}
 	}
 }
 
