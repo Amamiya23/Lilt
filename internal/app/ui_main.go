@@ -108,6 +108,7 @@ func (a *app) mainView() {
 	})
 	ui.DynamicOn(dark, func(bool) {
 		a.loginDialog()
+		a.signOutDialog()
 		a.playlistNameDialog()
 		a.deletePlaylistDialog()
 	})

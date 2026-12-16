@@ -264,13 +264,36 @@ func (a *app) closeLoginSoon(gen int) {
 	}()
 }
 
+func (a *app) signOutDialog() {
+	open := a.viewToggle(&a.signOutOpen)
+	ui.DialogBase(open, func(backdrop, panel ui.Element) {
+		p := a.pal
+		backdrop.Style(style.Background(radixInk.Alpha(0.35)))
+		styleDialogPanel(panel.Key("sign-out"), p, 22)
+		panel.Style(style.Width(300), style.Padding(26, 20, 20, 20), style.Align(style.Center))
+		ui.Text("退出当前账号？").Style(style.FontSize(18), style.FontWeight(700))
+		ui.Row().Style(style.Width(style.Fill), style.Gap(12)).Children(func() {
+			pillButton(nil, "取消", radixSage(p.dark, 3), p.text).
+				Style(style.Width(0), style.Grow(1), style.Height(38), style.Justify(style.Center)).
+				AutoFocus().OnClick(func() { open.Set(false) })
+			pillButton(nil, "确认退出", radixRed(p.dark, 3), radixRed(p.dark, 11)).
+				Style(style.Width(0), style.Grow(1), style.Height(38), style.Justify(style.Center),
+					style.Hover(style.Background(radixRed(p.dark, 4)))).
+				OnClick(a.action(a.signOut))
+		})
+	})
+}
+
+var logout = qqmusic.Logout
+
 func (a *app) signOut() {
+	a.signOutOpen = false
 	if a.login.key != "" {
 		qqmusic.CancelQR(a.login.key)
 		a.login.key = ""
 	}
 	a.login.gen++
-	qqmusic.Logout()
+	logout()
 	a.signedIn(nil)
 }
 
@@ -470,7 +493,7 @@ func (a *app) accountMenuItems(open *ui.Signal[bool], edge style.Color) (first, 
 		ui.Box().Style(style.Height(0.5), style.Margin(4, 8), style.Background(edge))
 		exit := a.menuItem(iconSignOut, "退出登录", "").OnClick(a.action(func() {
 			open.Set(false)
-			a.signOut()
+			a.signOutOpen = true
 		}))
 		return home, exit
 	}

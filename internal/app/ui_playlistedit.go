@@ -358,7 +358,7 @@ func (a *app) playlistNameDialog() {
 	ui.DialogBase(open, func(backdrop, panel ui.Element) {
 		p := a.pal
 		backdrop.Style(s.Background(radixInk.Alpha(0.35)))
-		stylePlaylistDialog(panel.Key("playlist-name"), p, 16)
+		styleDialogPanel(panel.Key("playlist-name"), p, 16)
 		title, action := "新建歌单", "创建"
 		if d.rename != 0 {
 			title, action = "重命名歌单", "保存"
@@ -388,7 +388,7 @@ func (a *app) deletePlaylistDialog() {
 	ui.DialogBase(open, func(backdrop, panel ui.Element) {
 		p := a.pal
 		backdrop.Style(s.Background(radixInk.Alpha(0.35)))
-		stylePlaylistDialog(panel.Key("playlist-delete"), p, 8)
+		styleDialogPanel(panel.Key("playlist-delete"), p, 8)
 		title, action := "删除歌单", "删除"
 		message := "确定删除歌单“" + d.name + "”吗？删除后无法恢复。"
 		if d.saved {
@@ -404,7 +404,7 @@ func (a *app) deletePlaylistDialog() {
 	})
 }
 
-func stylePlaylistDialog(panel ui.Element, p palette, gap float32) {
+func styleDialogPanel(panel ui.Element, p palette, gap float32) {
 	panel.Style(s.Width(360), s.Padding(24), s.Radius(18), s.Gap(gap), s.Background(p.bg),
 		s.BorderWidth(1), s.BorderColor(p.hairline), s.Shadow(s.BoxShadow{Y: 24, Blur: 60, Spread: -12, Color: radixInk.Alpha(0.4)}),
 		s.Enter(s.Scale(0.94)), s.Exit(s.Scale(0.96)),

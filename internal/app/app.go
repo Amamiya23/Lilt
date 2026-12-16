@@ -99,6 +99,7 @@ type app struct {
 	songShelves    *songShelfData
 	shelfPagers    map[*qqmusic.SongShelf]*songShelfPager
 	login          loginState
+	signOutOpen    bool
 	accountRestore accountRestoreState
 	accountOpen    *ui.Signal[bool] // the dropdown of the account row shows
 	naming         nameDialog       // the name of a playlist asked for

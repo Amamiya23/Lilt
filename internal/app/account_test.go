@@ -69,6 +69,54 @@ func TestAccountMenu(t *testing.T) {
 	}
 }
 
+// An accidental menu click used to clear the session without confirmation.
+func TestAccountSignOutConfirmation(t *testing.T) {
+	original := logout
+	defer func() { logout = original }()
+	calls := 0
+	logout = func() { calls++ }
+
+	for _, choice := range []string{"取消", "Escape", "确认退出"} {
+		t.Run(choice, func(t *testing.T) {
+			calls = 0
+			a := newTestApp()
+			a.settings = defaultSettings()
+			profile := &qqmusic.Profile{UserID: 1, Nickname: "小明"}
+			a.profile = profile
+			tt := ui.NewTester(a.view, 1000, 700)
+			tt.Frame()
+			click := func(label string) {
+				t.Helper()
+				if err := tt.Click(label); err != nil {
+					t.Fatal(err)
+				}
+				tt.Frame()
+			}
+			click("小明")
+			click("退出登录")
+			if calls != 0 || a.profile != profile || a.accountMenuOpen().Peek() || !tt.Focused("取消") {
+				t.Fatal("expected confirmation with Cancel focused and the session intact")
+			}
+			if choice == "Escape" {
+				tt.Key(0, ui.KeyEscape)
+				tt.Frame()
+			} else {
+				click(choice)
+			}
+			if a.signOutOpen {
+				t.Fatal("confirmation stayed open")
+			}
+			if choice == "确认退出" {
+				if calls != 1 || a.profile != nil {
+					t.Fatal("confirmation did not sign out exactly once")
+				}
+			} else if calls != 0 || a.profile != profile {
+				t.Fatal("dismissal signed out")
+			}
+		})
+	}
+}
+
 // 我的主页 in the account menu opens the page of who is signed in and puts
 // the menu away.
 func TestAccountMenuOpensOwnPage(t *testing.T) {
