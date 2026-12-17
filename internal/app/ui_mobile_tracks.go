@@ -59,7 +59,9 @@ func (a *app) phoneCollection(kind, title, url string, songs []qqmusic.Track) {
 			a.cover(url, 300, 100, 12)
 		}
 		ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(7)).Children(func() {
-			ui.Text(kind).Style(s.FontSize(12), s.TextColor(radixGreen(p.dark, 11)))
+			if kind != title {
+				ui.Text(kind).Style(s.FontSize(12), s.TextColor(radixGreen(p.dark, 11)))
+			}
 			musicText(title).Style(s.FontSize(21), s.FontWeight(700), s.MaxLines(2))
 			ui.Textf("%d 首", len(songs)).Style(s.FontSize(13), s.TextColor(p.muted))
 		})

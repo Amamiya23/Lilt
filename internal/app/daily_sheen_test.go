@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -14,19 +15,6 @@ import (
 
 	"lilt/internal/qqmusic"
 )
-
-// Repeated draws reuse the day's layout until the date or theme font changes.
-func TestDailyDayLayoutReusesShape(t *testing.T) {
-	var day dailyDayLayout
-	first := day.get(9, "serif")
-	if got := day.get(9, "serif"); got != first {
-		t.Error("the same day's backdrop reshaped its date")
-	}
-	next := day.get(10, "serif")
-	if next == first || day.get(10, "sans-serif") == next {
-		t.Error("date or font change kept a stale layout")
-	}
-}
 
 // A departing sheen advances while fading, resumes without a jump, and stops requesting frames.
 func TestDailySheenMotion(t *testing.T) {
@@ -167,4 +155,75 @@ func TestDailyCardHoverSheenUIFrameBudget(t *testing.T) {
 	if a.dailyBackdrop.sheen.active || tt.FrameRequested() {
 		t.Fatalf("daily card kept requesting frames after early leave settled: sheen=%+v", a.dailyBackdrop.sheen)
 	}
+}
+
+// Home keeps the hero's title, date capsule, artists and controls clear at narrow, regular and wide widths in both themes.
+func TestDailyHeroFrames(t *testing.T) {
+	dir := os.Getenv("NM_FRAMES")
+	if dir == "" {
+		t.Skip()
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 17, 15, 0, 0, 0, beijing)
+	for _, width := range []int{900, 1060, 1360} {
+		for _, dark := range []bool{false, true} {
+			mode := "light"
+			if dark {
+				mode = "dark"
+			}
+			a := dailyFrameApp(now)
+			tt := ui.NewTesterWith(a.view, float32(width), 760, ui.TesterOptions{Now: now})
+			tt.SetDark(dark)
+			tt.Frame()
+			tt.Advance(time.Second)
+			tt.Frame()
+			tt.Advance(time.Second)
+			tt.Frame()
+			saveSettingsFrame(t, fmt.Sprintf("home-daily-%d-%s.png", width, mode), tt)
+		}
+	}
+}
+
+func dailyFrameApp(now time.Time) *app {
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.profile = &qqmusic.Profile{UserID: 1, Nickname: "Amamiya"}
+	a.homeCache.dailyAt = now
+	a.art.now = func() time.Time { return now }
+	tracks := []qqmusic.Track{
+		{ID: 101, Name: "晴天", Artists: []qqmusic.Artist{{Name: "周杰伦"}}, Album: qqmusic.Album{Name: "叶惠美", PicURL: "https://y.gtimg.cn/music/photo_new/T002R500x500M000dailypastel0.jpg"}},
+		{ID: 102, Name: "春日影", Artists: []qqmusic.Artist{{Name: "MyGO!!!!!"}}, Album: qqmusic.Album{Name: "迷星叫", PicURL: "https://y.gtimg.cn/music/photo_new/T002R500x500M000dailypastel1.jpg"}},
+		{ID: 103, Name: "夏夜", Artists: []qqmusic.Artist{{Name: "落日飞车"}}, Album: qqmusic.Album{Name: "JINJI KIKKO", PicURL: "https://y.gtimg.cn/music/photo_new/T002R500x500M000dailypastel2.jpg"}},
+	}
+	a.daily = tracks
+	a.featured = []qqmusic.Playlist{{ID: 1, Name: "精选歌单"}}
+	a.charts = []qqmusic.Playlist{{ID: 2, Name: "飙升榜"}}
+	a.songShelves = &songShelfData{shelves: []qqmusic.SongShelf{{Title: "值得红心的宝藏歌曲", Tracks: tracks}}}
+	cover0 := dailyGradientBitmap(color.RGBA{250, 226, 198, 255}, color.RGBA{236, 145, 162, 255})
+	cover1 := dailyGradientBitmap(color.RGBA{184, 229, 214, 255}, color.RGBA{142, 184, 236, 255})
+	cover2 := dailyGradientBitmap(color.RGBA{250, 222, 168, 255}, color.RGBA{196, 164, 232, 255})
+	a.art.add(qqmusic.Sized(tracks[0].Album.PicURL, 600), &artwork{bmp: cover0, backdrop: cover0, tint: style.RGB(243, 176, 175), ready: artBackdrop})
+	a.art.add(qqmusic.Sized(tracks[0].Album.PicURL, 400), &artwork{bmp: cover0})
+	a.art.add(qqmusic.Sized(tracks[0].Album.PicURL, 120), &artwork{bmp: cover0})
+	a.art.add(qqmusic.Sized(tracks[1].Album.PicURL, 240), &artwork{bmp: cover1, tint: style.RGB(165, 207, 224), ready: artTint})
+	a.art.add(qqmusic.Sized(tracks[2].Album.PicURL, 240), &artwork{bmp: cover2, tint: style.RGB(223, 193, 200), ready: artTint})
+	return a
+}
+
+func dailyGradientBitmap(c1, c2 color.RGBA) *ui.Bitmap {
+	img := image.NewRGBA(image.Rect(0, 0, backdropBlurSize, backdropBlurSize))
+	for y := range backdropBlurSize {
+		for x := range backdropBlurSize {
+			k := 0.5*float64(x)/float64(backdropBlurSize-1) + 0.5*float64(y)/float64(backdropBlurSize-1)
+			img.SetRGBA(x, y, color.RGBA{
+				R: uint8(float64(c1.R)*(1-k) + float64(c2.R)*k),
+				G: uint8(float64(c1.G)*(1-k) + float64(c2.G)*k),
+				B: uint8(float64(c1.B)*(1-k) + float64(c2.B)*k),
+				A: 255,
+			})
+		}
+	}
+	return ui.NewBitmap(img)
 }

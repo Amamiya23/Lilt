@@ -56,18 +56,16 @@ func (a *app) homePage() {
 		if a.profile != nil {
 			hello += "，" + a.profile.Nickname
 		}
-		ui.Row().Style(style.Gap(16), style.Align(style.Center)).Children(func() {
-			ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-				a.heading(hello, fmt.Sprintf("%d月%d日 %s", now.Month(), now.Day(), weekday(now)))
-			})
+		ui.Row().Style(style.Gap(16), style.Align(style.Center), style.Margin(0, 0, 20, 0)).Children(func() {
+			ui.Text(hello).Style(style.FontSize(30), style.FontWeight(700), style.LetterSpacing(-0.6),
+				style.Grow(1), style.Shrink(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
 			if a.profile != nil {
 				busy := a.songShelves != nil && a.songShelves.loading
 				label := "换一批"
 				if busy {
 					label = "更新中…"
 				}
-				a.shelfAction(iconReload, label).Label("更换歌曲推荐").Disabled(busy).
-					Style(style.Margin(0, 0, 18, 0)).OnClick(a.action(a.loadSongShelves))
+				a.shelfAction(iconReload, label).Label("更换歌曲推荐").Disabled(busy).OnClick(a.action(a.loadSongShelves))
 			}
 		})
 		if loading {

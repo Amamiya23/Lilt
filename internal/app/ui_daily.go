@@ -39,11 +39,11 @@ func (a *app) dailyArt(now time.Time, size float32) {
 }
 
 // dailyCard leads the home page: the day's songs, glowing in a multi-cover
-// mesh aura glass backdrop with the day's date set faint behind them. The
-// first cover is a sleeve with its record peeking out, the next two behind
-// it; on wide pages the first picks are listed between. Under the pointer
-// the covers fan and the record slides out, turning; while the day's songs
-// play it turns on, and grooves ripple out from it across the card.
+// mesh aura glass backdrop. The first cover is a sleeve with its record
+// peeking out, the next two behind it; on wide pages the first picks are
+// listed between. Under the pointer the covers fan and the record slides
+// out, turning; while the day's songs play it turns on, and grooves ripple
+// out from it across the card.
 func (a *app) dailyCard(now time.Time, allowHover func() bool) {
 	c := ui.Current()
 	songs := a.daily
@@ -109,7 +109,7 @@ func (a *app) dailyCard(now time.Time, allowHover func() bool) {
 		}
 		return 0.6 * b2f(in)
 	}, ui.Animation{Spring: ui.SpringOptions{Duration: 700 * time.Millisecond, Bounce: 0.25}})
-	showStack, showPicks, showDay := inner >= 620, inner >= 1040, inner >= 900
+	showStack, showPicks := inner >= 650, inner >= 1040
 
 	card.Children(func() {
 		background := ui.Box().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0)).PassThrough(true).Draw(func(p *ui.Painter, r ui.Rect) {
@@ -132,8 +132,8 @@ func (a *app) dailyCard(now time.Time, allowHover func() bool) {
 			if showStack {
 				cx = r.X + r.W - dailyPadX - stackWidth + sleeveLeft + sleeveSize/2 + recordOut(out.Peek())
 			}
-			a.drawDailyBackdrop(p, r, now, reduced, playing, in, backdrop(art.Peek()[0]),
-				colors[0].Peek(), colors[1].Peek(), colors[2].Peek(), colors[3].Peek(), cx, float32(spin.angle), lit.Peek(), showDay)
+			a.drawDailyBackdrop(p, r, reduced, playing, in, backdrop(art.Peek()[0]),
+				colors[0].Peek(), colors[1].Peek(), colors[2].Peek(), colors[3].Peek(), cx, float32(spin.angle), lit.Peek())
 		})
 		ui.Effect(func() {
 			still()
@@ -148,10 +148,14 @@ func (a *app) dailyCard(now time.Time, allowHover func() bool) {
 		})
 		ui.Row().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0), style.Padding(0, dailyPadX), style.Gap(28), style.Align(style.Center)).Children(func() {
 			ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(6)).Children(func() {
-				ui.Textf("%d月%d日 %s · %s", now.Month(), now.Day(), weekday(now), a.dailyNote()).Style(style.FontSize(12), style.FontWeight(600), style.LetterSpacing(0.3), style.TextColor(white.Alpha(0.68)), style.MaxLines(1))
-				ui.Text("每日推荐").Style(style.FontSize(32), style.FontWeight(800), style.LetterSpacing(-0.8), style.LineHeight(1.15))
-				ui.Spans(dailyArtistSpans(songs)).Style(style.FontSize(13), style.TextColor(white.Alpha(0.82)), style.MaxLines(1))
-				ui.Row().Style(style.Gap(10), style.Margin(12, 0, 0, 0)).Children(func() {
+				ui.Row().Style(style.Gap(10), style.Align(style.Center), style.MinWidth(0)).Children(func() {
+					ui.Text("每日推荐").Style(style.FontSize(30), style.FontWeight(800), style.LetterSpacing(-0.8),
+						style.SingleLine(true), style.Shrink(1), style.MinWidth(0), style.Ellipsis("…"))
+					dailyDateCapsule(now)
+				})
+				ui.Spans(dailyArtistSpans(songs)).Style(style.FontSize(13), style.TextColor(white.Alpha(0.78)),
+					style.SingleLine(true), style.Shrink(1), style.MinWidth(0), style.Ellipsis("…"))
+				ui.Row().Style(style.Gap(10), style.Margin(16, 0, 0, 0)).Children(func() {
 					a.dailyPlayButton(songs, ours, playing)
 				})
 			})
@@ -312,7 +316,6 @@ type dailyBackdropCache struct {
 	last   time.Time
 	at     time.Time
 	sheen  dailySheenState
-	day    dailyDayLayout
 }
 
 // release drops the cached shader canvas when the daily card unmounts or the
@@ -320,21 +323,6 @@ type dailyBackdropCache struct {
 func (bd *dailyBackdropCache) release() {
 	bd.canvas = nil
 	bd.key.art = nil
-}
-
-type dailyDayLayout struct {
-	day    int
-	font   string
-	layout *ui.TextLayout
-}
-
-func (d *dailyDayLayout) get(day int, font string) *ui.TextLayout {
-	if d.layout == nil || d.day != day || d.font != font {
-		d.day, d.font = day, font
-		d.layout = ui.ShapeRichText([]ui.Span{{Text: fmt.Sprint(day)}},
-			style.Of(style.Font(font), style.FontSize(224), style.FontWeight(800), style.LetterSpacing(-12), style.FontFeatures("tnum")), 0)
-	}
-	return d.layout
 }
 
 // dailySheenState survives view rebuilds and lets a departing highlight fade in place.
@@ -422,7 +410,7 @@ func (bd *dailyBackdropCache) stepDrift(now time.Time, active bool) bool {
 
 // drawDailyBackdrop paints the aura glass shader canvas and vinyl ripples inside r,
 // requesting animation frames only while motion is active.
-func (a *app) drawDailyBackdrop(p *ui.Painter, r ui.Rect, now time.Time, still, playing, hovered bool, blurred *ui.Bitmap, base, c0, c1, c2 style.Color, cx, angle, lit float32, showDay bool) {
+func (a *app) drawDailyBackdrop(p *ui.Painter, r ui.Rect, still, playing, hovered bool, blurred *ui.Bitmap, base, c0, c1, c2 style.Color, cx, angle, lit float32) {
 	if r.W <= 0 || r.H <= 0 {
 		return
 	}
@@ -476,10 +464,6 @@ func (a *app) drawDailyBackdrop(p *ui.Painter, r ui.Rect, now time.Time, still, 
 	p.Clip(r, dailyRadius, func() {
 		p.Image(bd.canvas.Bitmap(), r, ui.FillBox)
 		drawDailyRipples(p, r, cx, cy, angle, c2.Mix(white, 0.55), 0.045)
-		if showDay {
-			day := bd.day.get(now.Day(), p.Theme().Font)
-			p.Text(day, r.X+dailyPadX+292, r.Y+r.H*0.23, white.Alpha(0.048))
-		}
 		if sheening {
 			dailySheenShader().Draw(p, r, shader.Options{Uniforms: map[string]any{"Position": float32(bd.sheen.pos), "Opacity": float32(bd.sheen.alpha)}})
 		}
@@ -562,6 +546,23 @@ func dailyArtistSpans(songs []qqmusic.Track) []ui.Span {
 	}
 	spans := musicSpans(strings.Join(names, "、"), false)
 	return append(spans, ui.Span{Text: fmt.Sprintf(" 等 %d 首", len(songs))})
+}
+
+func shortWeekday(t time.Time) string {
+	return [...]string{"周日", "周一", "周二", "周三", "周四", "周五", "周六"}[t.Weekday()]
+}
+
+func dailyDateLabel(now time.Time) string {
+	return fmt.Sprintf("%d月%d日 · %s", now.Month(), now.Day(), shortWeekday(now))
+}
+
+func dailyDateCapsule(now time.Time) ui.Element {
+	return ui.Row().Style(style.Height(24), style.Padding(0, 10), style.Radius(999),
+		style.Background(white.Alpha(0.12)), style.BorderWidth(1), style.BorderColor(white.Alpha(0.14)),
+		style.Align(style.Center), style.NoShrink(true)).Children(func() {
+		ui.Text(dailyDateLabel(now)).Style(style.FontSize(11.5), style.FontWeight(600), style.FontFeatures("tnum"),
+			style.TextColor(white.Alpha(0.84)), style.SingleLine(true))
+	})
 }
 
 // dailyPlayButton plays the day's songs; while they play it says so, its
@@ -759,14 +760,6 @@ func drawRecord(p *ui.Painter, r ui.Rect, bmp *ui.Bitmap, angle float32) {
 	p.Fill(ui.Rect{X: cx - 2.5, Y: cy - 2.5, W: 5, H: 5}, radixSage(true, 1), 2.5)
 }
 
-// dailyNote says, shortly, how the day's songs are picked.
-func (a *app) dailyNote() string {
-	if a.profile == nil {
-		return "登录后为你专属生成"
-	}
-	return "QQ 音乐每日推荐"
-}
-
 // dailyBlurb says whose taste the day's songs follow.
 func (a *app) dailyBlurb() string {
 	if a.profile == nil {
@@ -810,7 +803,7 @@ func (a *app) dailyPage() {
 	now := a.dailyCardDate(c.Now())
 	songs := a.daily
 	if a.mobile {
-		a.trackRows(songs, true, func() { a.phoneCollection("每日推荐", "每日歌曲推荐", "", songs) })
+		a.trackRows(songs, true, func() { a.phoneCollection("每日推荐", "每日推荐", "", songs) })
 		return
 	}
 	s := a.pageShimmer()
@@ -819,8 +812,7 @@ func (a *app) dailyPage() {
 		ui.Row().Style(style.Gap(28), style.Align(style.End), style.Padding(0, 0, 26, 0)).Children(func() {
 			a.dailyArt(now, 212)
 			ui.Column().Style(style.Gap(8)).Children(func() {
-				ui.Text("每日推荐").Style(style.FontSize(12), style.FontWeight(600), style.TextColor(p.accent))
-				ui.Text("每日歌曲推荐").Style(style.FontSize(30), style.FontWeight(800), style.LetterSpacing(-0.6))
+				ui.Text("每日推荐").Style(style.FontSize(30), style.FontWeight(800), style.LetterSpacing(-0.6))
 				if loading {
 					s.text(13, 1.3).Style(style.Width(240))
 					ui.Row().Style(style.Gap(10), style.Margin(8, 0, 0, 0)).Children(func() {
