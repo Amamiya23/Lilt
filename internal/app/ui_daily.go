@@ -569,10 +569,13 @@ func dailyDateCapsule(now time.Time) ui.Element {
 // bars dancing, and pauses them; paused, it goes on.
 func (a *app) dailyPlayButton(songs []qqmusic.Track, ours, playing bool) {
 	ink := radixSage(false, 12)
-	b := ui.ButtonBase().Style(style.Height(38), style.Padding(0, 20, 0, 20), style.Gap(8), style.Radius(999), style.Align(style.Center), style.TextColor(ink), style.Shadow(style.BoxShadow{X: 0, Y: 6, Blur: 16, Spread: -6, Color: radixInk.Alpha(0.35)}))
+	b := ui.ButtonBase().Style(
+		style.MinWidth(96), style.Height(40), style.Padding(0, 20), style.Gap(6), style.Radius(999),
+		style.Align(style.Center), style.Justify(style.Center), style.TextColor(ink),
+		style.Shadow(style.BoxShadow{Y: 6, Blur: 16, Spread: -6, Color: radixInk.Alpha(0.175)}))
 	hover := ui.NewSignal(false)
-	b.OnHover(hover.Set).Style(style.Background(white), style.Hover(style.Background(radixSage(false, 3))),
-		style.Pressed(style.Scale(0.95)), ui.Animate(&ui.Transition{Animation: ui.Snappy, Colors: true, Pose: true}))
+	b.OnHover(hover.Set).Style(style.Background(white), style.Hover(style.Background(radixSage(false, 3)), style.Scale(1.03)),
+		style.Pressed(style.Scale(0.97)), ui.Animate(&ui.Transition{Animation: ui.Snappy, Colors: true, Pose: true}))
 	label := func() string {
 		switch {
 		case playing && hover.Get():
@@ -589,7 +592,7 @@ func (a *app) dailyPlayButton(songs []qqmusic.Track, ours, playing bool) {
 		ui.DynamicOn(func() bool { return playing && !hover.Get() }, func(bars bool) {
 			if bars {
 				accent := a.pal.accent
-				ui.Box().Style(style.Width(14), style.Height(13)).Draw(func(p *ui.Painter, r ui.Rect) {
+				ui.Box().Style(style.Width(18), style.Height(13)).Draw(func(p *ui.Painter, r ui.Rect) {
 					lv, live := a.pl.Levels()
 					a.dailyBars.step(p.Now(), lv, live)
 					drawBars(p, r, &a.dailyBars, 4, accent, 2.5)
@@ -602,10 +605,10 @@ func (a *app) dailyPlayButton(songs []qqmusic.Track, ours, playing bool) {
 				if playing {
 					icon = iconPause
 				}
-				ui.Icon(icon).Style(style.Width(14), style.Height(14))
+				ui.Icon(icon).Style(style.Width(18), style.Height(18))
 			}
 		})
-		ui.Text(label).Style(style.FontSize(14), style.FontWeight(650), style.SingleLine(true))
+		ui.Text(label).Style(style.FontSize(14), style.FontWeight(600), style.SingleLine(true))
 	})
 	b.OnClick(func() {
 		if ours {
