@@ -9,8 +9,6 @@ import (
 	"lilt/internal/qqmusic"
 )
 
-var phoneLibraryIcon = strokeIcon(`<path d="M4 4v16M9 5v15M14 4l5 16"/>`)
-
 func (a *app) mobileView() {
 	c := ui.Current()
 	a.songSheet = ui.NewSignal[*qqmusic.Track](nil)
@@ -191,11 +189,14 @@ func phoneGlass(dark bool, radius float32, margin, padding s.Attr, body func()) 
 }
 
 var phoneTabs = [...]struct {
-	label string
-	icon  *ui.SVG
-	page  pageKind
+	label      string
+	icon       *ui.SVG
+	activeIcon *ui.SVG
+	page       pageKind
 }{
-	{"首页", iconHome, pageHome}, {"搜索", iconSearch, pageSearch}, {"我的", phoneLibraryIcon, pageLibrary},
+	{"首页", iconHome, iconHomeActive, pageHome},
+	{"搜索", iconSearch, iconSearchActive, pageSearch},
+	{"我的", iconLibrary, iconLibraryActive, pageLibrary},
 }
 
 func phoneTabIndex(root pageKind) int {
@@ -238,7 +239,12 @@ func (a *app) phoneNav() {
 						a.switchRoot(route{page: tab.page})
 					}
 				}).Children(func() {
-					ui.Icon(tab.icon).Style(s.Width(21), s.Height(21))
+					ui.Icon(func() *ui.SVG {
+						if active() {
+							return tab.activeIcon
+						}
+						return tab.icon
+					}).Style(s.Width(21), s.Height(21))
 					ui.Text(tab.label).Style(s.FontSize(12), s.Dynamic(func() s.Attr {
 						if active() {
 							return s.FontWeight(600)

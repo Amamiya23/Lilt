@@ -54,7 +54,7 @@ func (a *app) phoneCollection(kind, title, url string, songs []qqmusic.Track) {
 		case "每日推荐":
 			a.dailyArt(a.dailyCardDate(ui.Current().Now()), 102)
 		case "收藏":
-			ui.Box().Style(s.Width(98), s.Height(98), s.Radius(14), s.Background(radixRed(p.dark, 8)), s.Align(s.Center), s.Justify(s.Center)).Children(func() { ui.Icon(iconHeart).Style(s.Width(42), s.Height(42), s.TextColor(radixPaper)) })
+			ui.Box().Style(s.Width(98), s.Height(98), s.Radius(14), s.Background(radixRed(p.dark, 8)), s.Align(s.Center), s.Justify(s.Center)).Children(func() { ui.Icon(iconHeartFill).Style(s.Width(42), s.Height(42), s.TextColor(radixPaper)) })
 		default:
 			a.cover(url, 300, 100, 12)
 		}
@@ -124,9 +124,9 @@ func (a *app) phoneSheet() {
 				case "复制":
 					action(iconNote, "复制歌名", func() { copyText(tr.Name) })
 					action(iconUser, "复制歌名和歌手", func() { copyText(tr.Name + " - " + tr.ArtistNames()) })
-					action(iconForward, "复制链接", func() { copyText(tr.URL()) })
+					action(iconLink, "复制链接", func() { copyText(tr.URL()) })
 				case "添加到歌单":
-					action(iconNote, "新建歌单", func() { a.newPlaylist(tr) })
+					action(iconPlus, "新建歌单", func() { a.newPlaylist(tr) })
 					for _, pl := range a.mine {
 						if pl.SpecialType != 5 {
 							action(iconQueue, pl.Name, func() { a.addTo(pl.ID, tr) })
@@ -134,9 +134,9 @@ func (a *app) phoneSheet() {
 					}
 				default:
 					if tr.Playable() {
-						action(iconQueue, "下一首播放", func() { a.pl.PlayNext(*tr); a.toast = "已设为下一首播放" })
+						action(iconPlayNext, "下一首播放", func() { a.pl.PlayNext(*tr); a.toast = "已设为下一首播放" })
 					}
-					item(iconMore, "复制", func() { sub.Set("复制") })
+					item(iconCopy, "复制", func() { sub.Set("复制") })
 					for _, artist := range tr.Artists {
 						if artist.ID != 0 {
 							label := "查看歌手"
@@ -147,10 +147,10 @@ func (a *app) phoneSheet() {
 						}
 					}
 					if tr.Album.ID != 0 {
-						action(iconNote, "查看专辑", func() { a.open(route{page: pageAlbum, id: tr.Album.ID}) })
+						action(iconAlbum, "查看专辑", func() { a.open(route{page: pageAlbum, id: tr.Album.ID}) })
 					}
 					if a.profile != nil {
-						item(phoneLibraryIcon, "添加到歌单", func() { sub.Set("添加到歌单") })
+						item(iconPlaylistAdd, "添加到歌单", func() { sub.Set("添加到歌单") })
 					}
 				}
 			})

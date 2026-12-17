@@ -67,7 +67,7 @@ func (a *app) mobileLibraryGroup(title string, lists []qqmusic.Playlist, mine bo
 					ui.ButtonBase().Label(pl.Name).Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Align(s.Center), s.Justify(s.Start), s.Gap(14)).OnClick(func() { a.open(route{page: pagePlaylist, id: pl.ID}) }).Children(func() {
 						if mine && pl.SpecialType == 5 {
 							ui.Box().Style(s.Width(44), s.Height(44), s.Radius(8), s.Background(radixRed(p.dark, 9)), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-								ui.Icon(iconHeart).Style(s.Width(22), s.Height(22), s.TextColor(radixPaper))
+								ui.Icon(iconHeartFill).Style(s.Width(22), s.Height(22), s.TextColor(radixPaper))
 							})
 						} else {
 							a.cover(pl.Cover(), 120, 44, 7)

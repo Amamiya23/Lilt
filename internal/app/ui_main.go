@@ -371,11 +371,11 @@ func (a *app) sidebar() {
 		nav.Children(func() {
 			ui.DynamicOn(a.sidebarNavKey, func(sidebarNavKey) {
 				allowHover := true
-				a.navItem(iconHome, "首页", route{page: pageHome}, allowHover, navGlide)
-				a.navItem(iconSearch, "搜索", route{page: pageSearch}, allowHover, navGlide)
-				a.navItem(iconRadio, "电台", route{page: pageFM}, allowHover, navGlide)
-				a.navItem(iconCharts, "排行榜", route{page: pageCharts}, allowHover, navGlide)
-				a.navItem(iconPurchased, "已购音乐", route{page: pagePurchased, tab: purchasedAlbums}, allowHover, navGlide)
+				a.navItem(iconHome, iconHomeActive, "首页", route{page: pageHome}, allowHover, navGlide)
+				a.navItem(iconSearch, iconSearchActive, "搜索", route{page: pageSearch}, allowHover, navGlide)
+				a.navItem(iconRadio, iconRadioActive, "电台", route{page: pageFM}, allowHover, navGlide)
+				a.navItem(iconCharts, iconChartsActive, "排行榜", route{page: pageCharts}, allowHover, navGlide)
+				a.navItem(iconPurchased, iconPurchasedActive, "已购音乐", route{page: pagePurchased, tab: purchasedAlbums}, allowHover, navGlide)
 				a.myPlaylists("我的歌单", a.mine, true, &a.mineCollapsed, allowHover, navGlide)
 				a.myPlaylists("收藏的歌单", a.saved, false, &a.savedCollapsed, allowHover, navGlide)
 			})
@@ -386,7 +386,7 @@ func (a *app) sidebar() {
 				a.viewRevision()
 				return a.root().page == pageSettings
 			}, func(_ bool) {
-				a.navItem(iconSettings, "设置", route{page: pageSettings}, true, glide).Style(s.Width(s.Fill))
+				a.navItem(iconSettings, iconSettingsActive, "设置", route{page: pageSettings}, true, glide).Style(s.Width(s.Fill))
 			})
 			a.sidebarUpdateButton()
 		})
@@ -404,7 +404,7 @@ func (a *app) sidebar() {
 	})
 }
 
-func (a *app) navItem(icon *ui.SVG, label string, r route, allowHover bool, glide *hoverGlideTarget) ui.Element {
+func (a *app) navItem(icon, activeIcon *ui.SVG, label string, r route, allowHover bool, glide *hoverGlideTarget) ui.Element {
 	p := a.pal
 	routeSelected := a.root().page == r.page
 	selected := func() bool { return routeSelected && !a.npOpenFlag() }
@@ -412,7 +412,12 @@ func (a *app) navItem(icon *ui.SVG, label string, r route, allowHover bool, glid
 	glide.bind(b, selected, func() bool { return allowHover })
 	a.styleSidebarItem(b, selected, allowHover)
 	b.Children(func() {
-		ui.Icon(icon).Style(s.Width(17), s.Height(17), s.When(selected, s.TextColor(p.accent)))
+		ui.Icon(func() *ui.SVG {
+			if selected() && activeIcon != nil {
+				return activeIcon
+			}
+			return icon
+		}).Style(s.Width(18), s.Height(18), s.When(selected, s.TextColor(p.accent)))
 		ui.Text(label).Style(s.FontSize(13.5), s.FontWeight(500), s.SingleLine(true))
 	})
 	b.OnClick(a.action(func() {

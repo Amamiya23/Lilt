@@ -139,8 +139,6 @@ func (d *taskbarLyrics) coverView() {
 	}, func() { d.cover(false) })
 }
 
-var taskbarControlsIcon = strokeIcon(`<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18M8 13h7M8 16h3"/><circle cx="16.5" cy="16" r="1.5"/>`)
-
 // A pending new cover shows its placeholder. The same controls target remains
 // mounted while the image loads or the cover palette changes.
 func (d *taskbarLyrics) cover(inline bool) {

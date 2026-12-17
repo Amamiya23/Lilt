@@ -714,9 +714,6 @@ func mobileTrackText(tr *qqmusic.Track, size float32) ui.Element {
 	return col
 }
 
-var playerLyricsIcon = strokeIcon(`<path d="M7 3.5h10a4.5 4.5 0 0 1 4.5 4.5v6a4.5 4.5 0 0 1-4.5 4.5h-6L6 22v-3.6A4.5 4.5 0 0 1 2.5 14V8A4.5 4.5 0 0 1 7 3.5Z"/><path d="M10 8.5c-1.6.7-2.3 2-2.3 4h2.2v-1.3H8M16 8.5c-1.6.7-2.3 2-2.3 4h2.2v-1.3H14"/>`)
-var playerQueueIcon = strokeIcon(`<path d="M4 5h16M4 12h8M4 19h8"/><path d="m16.5 10.5 5.5 4.9-5.5 4.9Z"/>`)
-
 func (a *app) mobileTransport(m *mobileTrackMotion, mode *ui.Signal[int], spacing func() float32) {
 	pl := a.pl
 	c := ui.Current()
@@ -745,7 +742,7 @@ func (a *app) mobileTransport(m *mobileTrackMotion, mode *ui.Signal[int], spacin
 			iconButton(iconNext, 30, white, "下一首", mediaSurface).Style(s.Width(56), s.Height(56)).OnClick(m.next)
 		})
 		ui.Row().Style(s.Justify(s.Center), s.Gap(56)).Children(func() {
-			tab := func(i int, icon *ui.SVG, label string) {
+			tab := func(i int, icon, activeIcon *ui.SVG, label string) {
 				active := func() bool { return mode.Get() == i }
 				ui.ButtonBase().Label(label).AccessSelected(active).Style(
 					s.Width(52), s.Height(48), s.Align(s.Center), s.Justify(s.Center),
@@ -758,12 +755,17 @@ func (a *app) mobileTransport(m *mobileTrackMotion, mode *ui.Signal[int], spacin
 						mode.Set(i)
 					}
 				}).Children(func() {
-					ui.Icon(icon).Style(s.Width(25), s.Height(25), s.When(active, s.Y(-3), s.Scale(1.08)), ui.Animate(&ui.Transition{Animation: playerSpring, Pose: true}))
+					ui.Icon(func() *ui.SVG {
+						if active() {
+							return activeIcon
+						}
+						return icon
+					}).Style(s.Width(25), s.Height(25), s.When(active, s.Y(-3)), ui.Animate(&ui.Transition{Animation: playerSpring, Pose: true}))
 					ui.Box().Style(s.Position(s.Absolute), s.Left(23.5), s.Bottom(2), s.Width(5), s.Height(5), s.Radius(3), s.Background(white), s.Opacity(0), s.When(active, s.Opacity(1)), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 150 * time.Millisecond}, Opacity: true}))
 				})
 			}
-			tab(1, playerLyricsIcon, "歌词")
-			tab(2, playerQueueIcon, "播放列表")
+			tab(1, iconLyrics, iconLyricsActive, "歌词")
+			tab(2, iconQueue, iconQueueActive, "播放列表")
 		})
 	})
 }

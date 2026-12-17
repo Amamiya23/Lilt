@@ -466,9 +466,6 @@ func drawDesktopLyricLayers(current, previous desktopLyricLayouts, height float3
 	})
 }
 
-var desktopLyricsLockIcon = strokeIcon(`<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>`)
-var desktopLyricsMinusIcon = strokeIcon(`<path d="M5 12h14"/>`)
-
 func (d *desktopLyrics) toolbar() {
 	ui.Row().Key("toolbar").Style(style.Height(36), style.Justify(style.Center), style.Align(style.Center)).Children(func() {
 		ui.Row().Style(style.Padding(1, 6), style.Gap(2), style.Align(style.Center), style.Radius(12), style.Background(radixBlack(10)), style.BorderWidth(1), style.BorderColor(radixWhite(3))).Children(func() {

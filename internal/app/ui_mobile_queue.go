@@ -13,8 +13,6 @@ import (
 	"lilt/internal/qqmusic"
 )
 
-var queueGrip = fillIcon(`<circle cx="4" cy="8" r="2"/><circle cx="12" cy="8" r="2"/><circle cx="20" cy="8" r="2"/><circle cx="4" cy="16" r="2"/><circle cx="12" cy="16" r="2"/><circle cx="20" cy="16" r="2"/>`)
-
 func (a *app) mobileQueue() {
 	pl := a.pl
 	count := ui.NewMemo(func() int {

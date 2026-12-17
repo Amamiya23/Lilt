@@ -270,7 +270,7 @@ func (a *app) volumeButton(color style.Color) {
 	b := roundButton(16, color, "音量", playerSurface)
 	b.Children(func() {
 		ui.Icon(func() *ui.SVG { return volumeIcon(vol.Get()) }).
-			Style(style.Width(16), style.Height(16))
+			Style(style.Width(18), style.Height(18))
 	})
 	b.OnClick(func() { open.Set(!open.Peek()) }).OnScroll(a.scrollVolume)
 	pop := popoverColors(a.pal.dark)
@@ -386,7 +386,7 @@ func (a *app) muteButton(color style.Color, surface ...buttonSurface) {
 				return iconMute
 			}
 			return iconVolume
-		}).Style(style.Width(16), style.Height(16))
+		}).Style(style.Width(18), style.Height(18))
 	})
 	b.OnClick(func() {
 		if a.volume > 0 {
@@ -428,6 +428,13 @@ func (a *app) volumeSlider(color, track style.Color, width float32, surface ...b
 func (a *app) transport(color, dim, on style.Color, size float32, surface ...buttonSurface) {
 	pl := a.pl
 	showDot := len(surface) > 0 && surface[0] == mediaSurface
+	modeSize := max(float32(15), size*0.72)
+	shuffle, repeat, repeatOne := iconShuffle, iconRepeat, iconRepeat1
+	// Keep the outer controls lighter than the track buttons in the desktop bar.
+	if len(surface) > 0 && surface[0] == playerSurface {
+		modeSize = size * 0.62
+		shuffle, repeat, repeatOne = iconBarShuffle, iconBarRepeat, iconBarRepeat1
+	}
 	bind := func(b ui.Element, click func()) ui.Element {
 		return b.OnClick(click).OnKey(func(ev ui.KeyEvent) bool {
 			// Mouse focus keeps Space as playback control; Tab focus keeps
@@ -443,10 +450,9 @@ func (a *app) transport(color, dim, on style.Color, size float32, surface ...but
 	}
 	ui.Row().Style(style.Gap(size*0.5), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
 		mode := func(label string, icon func() *ui.SVG, active func() bool, click func()) {
-			iconSize := size * 0.62
-			b := bind(roundButton(iconSize, dim, label, surface...), click)
+			b := bind(roundButton(size*0.62, dim, label, surface...), click)
 			b.Children(func() {
-				ui.Icon(icon).Style(style.Width(iconSize), style.Height(iconSize), style.Dynamic(func() style.Attr {
+				ui.Icon(icon).Style(style.Width(modeSize), style.Height(modeSize), style.Dynamic(func() style.Attr {
 					if active() {
 						return style.TextColor(on)
 					}
@@ -457,7 +463,7 @@ func (a *app) transport(color, dim, on style.Color, size float32, surface ...but
 				drawActiveDot(b, active, on, size)
 			}
 		}
-		mode("随机播放", func() *ui.SVG { a.viewRevision(); return iconShuffle }, func() bool {
+		mode("随机播放", func() *ui.SVG { a.viewRevision(); return shuffle }, func() bool {
 			a.viewRevision()
 			return pl.Shuffle()
 		}, a.action(pl.ToggleShuffle))
@@ -470,9 +476,9 @@ func (a *app) transport(color, dim, on style.Color, size float32, surface ...but
 		mode("循环", func() *ui.SVG {
 			a.viewRevision()
 			if pl.Repeat() == player.RepeatOne {
-				return iconRepeat1
+				return repeatOne
 			}
-			return iconRepeat
+			return repeat
 		}, func() bool { a.viewRevision(); return pl.Repeat() != player.RepeatOff }, a.action(pl.CycleRepeat))
 	})
 }
@@ -612,16 +618,6 @@ func (a *app) playerBar() {
 	})
 }
 
-// Centered lyric lines identify the floating caption window. Open corners
-// leave it free to move; closing the same frame marks its fixed position.
-const desktopLyricsGlyph = `<path d="M7 10h10M9 14h6"/>`
-
-var (
-	iconDesktopLyrics       = strokeIcon(desktopLyricsGlyph + `<path d="M8 4H6a3 3 0 0 0-3 3v2M16 4h2a3 3 0 0 1 3 3v2M21 15v2a3 3 0 0 1-3 3h-2M8 20H6a3 3 0 0 1-3-3v-2"/>`)
-	iconDesktopLyricsLocked = strokeIcon(desktopLyricsGlyph + `<rect x="3" y="4" width="18" height="16" rx="3"/>`)
-	iconTaskbarLyrics       = strokeIcon(`<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 14h18M7 17h10"/>`)
-)
-
 func (a *app) externalLyricsPlayerButton(p palette) {
 	mode := a.settings.lyricsMode()
 	label, icon := "桌面歌词", iconDesktopLyrics
@@ -631,7 +627,10 @@ func (a *app) externalLyricsPlayerButton(p palette) {
 	color, hint := p.muted, "开启"+label
 	if a.settings.lyricsEnabled() {
 		color, hint = p.accent, "关闭"+label
-		if mode == lyricsDesktop {
+		if mode == lyricsTaskbar {
+			icon = iconTaskbarLyricsActive
+		} else {
+			icon = iconDesktopLyricsActive
 			hint += " · 右键锁定"
 			if a.settings.DesktopLyricsLocked {
 				hint, icon = "关闭桌面歌词 · 右键解锁", iconDesktopLyricsLocked
