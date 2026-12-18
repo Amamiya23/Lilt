@@ -19,13 +19,9 @@ func (a *app) mobileLibrary() {
 			pillButton(iconNote, "登录 QQ 音乐", p.accent, p.onAccent).Style(s.Height(48)).OnClick(a.action(a.openLogin))
 			return
 		}
-		ui.ButtonBase().Label("我的主页").Style(s.Align(s.Center), s.Gap(15), s.Margin(0, 0, 26, 0)).OnClick(func() { a.open(route{page: pageUser, id: profile.UserID}) }).Children(func() {
+		ui.Row().Style(s.Align(s.Center), s.Gap(15), s.Margin(0, 0, 24, 0)).Children(func() {
 			a.avatar(profile.AvatarURL, 56, p.press)
-			ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(4)).Children(func() {
-				ui.Text(profile.Nickname).Style(s.FontSize(20), s.FontWeight(700), s.SingleLine(true))
-				ui.Text("我的主页").Style(s.FontSize(13), s.TextColor(p.muted))
-			})
-			ui.Icon(iconForward).Style(s.Width(18), s.Height(18), s.TextColor(p.muted))
+			ui.Text(profile.Nickname).Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.FontSize(20), s.FontWeight(700), s.SingleLine(true), s.Ellipsis("…"))
 		})
 		ui.ButtonBase().Label("已购音乐").Style(s.Height(52), s.Radius(12), s.Background(radixSage(p.dark, 3)), s.Padding(0, 15), s.Align(s.Center), s.Gap(14)).OnClick(func() { a.open(route{page: pagePurchased, tab: purchasedAlbums}) }).Children(func() {
 			ui.Icon(iconPurchased).Style(s.Width(20), s.Height(20), s.TextColor(radixGreen(p.dark, 11)))

@@ -285,6 +285,9 @@ func (a *app) load(r route) {
 		a.loadPurchased(r.tab, false)
 	case pageSettings:
 		a.measureCache()
+		if a.mobile {
+			a.ensureMembership()
+		}
 	case pageSquare:
 		a.loadSquare()
 	}

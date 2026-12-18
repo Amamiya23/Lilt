@@ -179,6 +179,9 @@ func (a *app) signedIn(prof *qqmusic.Profile) {
 		if a.mine == nil && a.saved == nil {
 			a.loadMine(prof.UserID)
 		}
+		if a.membership.userID != prof.UserID || (!a.membership.loaded && !a.membership.loading) {
+			a.ensureMembership()
+		}
 		if a.homeCache.hydrated {
 			a.refreshHomeNeeds()
 		} else {
@@ -229,10 +232,13 @@ func (a *app) signedIn(prof *qqmusic.Profile) {
 		}
 	}
 	if prof == nil {
+		a.resetMembership(0)
 		return
 	}
+	a.resetMembership(prof.UserID)
 	a.loadLiked(prof.UserID)
 	a.loadMine(prof.UserID)
+	a.loadMembership()
 }
 
 func (a *app) openLogin() {
@@ -488,7 +494,7 @@ func (a *app) accountMenuOpen() *ui.Signal[bool] {
 }
 
 // accountRow sits at the foot of the sidebar: who is signed in, with a
-// dropdown to open their page or sign out, or a way to sign in.
+// dropdown to view membership status or sign out, or a way to sign in.
 func (a *app) accountRow(glide *hoverGlideTarget) {
 	c := ui.Current()
 	p := a.pal
@@ -529,13 +535,17 @@ func (a *app) accountRow(glide *hoverGlideTarget) {
 		ui.Icon(iconUpDown).Style(style.Width(13), style.Height(13)).Style(style.TextColor(p.faint))
 	})
 	b.OnClick(func() {
-		open.Set(!open.Peek())
+		next := !open.Peek()
+		open.Set(next)
+		if next {
+			a.ensureMembership()
+		}
 	})
 	a.accountMenu(b, open)
 }
 
 // accountMenu drops up from the account row, as wide as it, in the colors
-// of the volume popover: the listener's own page and signing out.
+// of the volume popover: the listener's membership status and signing out.
 func (a *app) accountMenu(row ui.Element, open *ui.Signal[bool]) {
 	pop := popoverColors(a.pal.dark)
 	motion := ui.Animate(&ui.Transition{
@@ -579,16 +589,15 @@ func (a *app) accountMenu(row ui.Element, open *ui.Signal[bool]) {
 
 func (a *app) accountMenuItems(open *ui.Signal[bool], edge style.Color) (first, last ui.Element) {
 	if a.profile != nil {
-		home := a.menuItem(iconUser, "我的主页", "").OnClick(func() {
-			open.Set(false)
-			a.open(route{page: pageUser, id: a.profile.UserID})
+		ui.DynamicOn(a.membershipRevision, func(uint64) {
+			a.accountMembershipStatus()
 		})
 		ui.Box().Style(style.Height(0.5), style.Margin(4, 8), style.Background(edge))
 		exit := a.menuItem(iconSignOut, "退出登录", "").OnClick(a.action(func() {
 			open.Set(false)
 			a.signOutOpen = true
 		}))
-		return home, exit
+		return exit, exit
 	}
 	r := a.accountRestore
 	if r.err != "" {

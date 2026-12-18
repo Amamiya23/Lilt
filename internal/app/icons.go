@@ -119,6 +119,7 @@ var (
 	iconTrash       = strokeIcon(`<path d="M4.2 6.5h15.6"/><path d="M9.2 6.5V5a1.6 1.6 0 0 1 1.6-1.6h2.4A1.6 1.6 0 0 1 14.8 5v1.5"/><path d="M6.2 6.5h11.6l-.8 11.8a2.3 2.3 0 0 1-2.3 2.1H9.3a2.3 2.3 0 0 1-2.3-2.1Z"/><path d="M10.2 11v5M13.8 11v5" stroke-opacity="0.72"/>`)
 	iconReload      = strokeIcon(`<path d="M19.8 6.8v4.8H15"/><path d="M19.5 11.6a7.8 7.8 0 1 0-2.1 5.6"/>`)
 	iconSignOut     = strokeIcon(`<path d="M10 4H6.5A2.5 2.5 0 0 0 4 6.5v11A2.5 2.5 0 0 0 6.5 20H10"/><path d="M16 8.2 19.8 12 16 15.8M19.5 12H9.5"/>`)
+	iconMembership  = strokeIcon(`<path d="M12 3.5c.9 4.8 3.7 7.6 8.5 8.5-4.8.9-7.6 3.7-8.5 8.5-.9-4.8-3.7-7.6-8.5-8.5 4.8-.9 7.6-3.7 8.5-8.5Z"/>`)
 	iconGrid        = strokeIcon(`<rect x="3.5" y="3.5" width="7" height="7" rx="2.2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2.2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2.2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2.2"/>`)
 	iconInfo        = strokeIcon(`<circle cx="12" cy="12" r="8.5"/><path d="M12 15.8v-4.2"/><circle cx="12" cy="8.2" r="1" fill="currentColor" stroke="none"/>`)
 

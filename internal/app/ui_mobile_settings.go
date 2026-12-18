@@ -178,16 +178,23 @@ func (a *app) mobileSettings() {
 	}), s.Gap(16)).Children(func() {
 		group("账号", func() {
 			ui.DynamicOn(func() *qqmusic.Profile { a.viewRevision(); return a.profile }, func(profile *qqmusic.Profile) {
-				ui.Row().Style(s.Height(64), s.Align(s.Center), s.Gap(10)).Children(func() {
-					name, label, color, action := "QQ 音乐", "登录", radixGreen(p.dark, 11), a.openLogin
-					if profile != nil {
-						a.avatar(profile.AvatarURL, 36, p.press)
-						name, label, color = a.profileName(), "退出登录", radixRed(p.dark, 11)
-						action = func() { a.signOutOpen = true }
+				ui.Row().Style(s.MinHeight(64), s.Padding(10, 0), s.Align(s.Center), s.Gap(10)).Children(func() {
+					if profile == nil {
+						ui.Text("QQ 音乐").Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"), s.FontSize(15), s.FontWeight(500), s.TextColor(p.text))
+						ui.ButtonBase().Label("登录").Style(s.Height(48), s.MinWidth(48), s.NoShrink(true), s.Padding(0, 8), s.Margin(0, -8, 0, 0), s.Align(s.Center), s.Justify(s.Center), s.Radius(12), s.Pressed(s.Background(p.press))).OnClick(a.action(a.openLogin)).Children(func() {
+							ui.Text("登录").Style(s.FontSize(15), s.FontWeight(500), s.TextColor(radixGreen(p.dark, 11)))
+						})
+						return
 					}
-					ui.Text(name).Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"), s.FontSize(15), s.FontWeight(500), s.TextColor(p.text))
-					ui.ButtonBase().Label(label).Style(s.Height(48), s.MinWidth(48), s.NoShrink(true), s.Padding(0, 8), s.Margin(0, -8, 0, 0), s.Align(s.Center), s.Justify(s.Center), s.Radius(12), s.Pressed(s.Background(p.press))).OnClick(a.action(action)).Children(func() {
-						ui.Text(label).Style(s.FontSize(15), s.FontWeight(500), s.TextColor(color))
+					a.avatar(profile.AvatarURL, 36, p.press)
+					ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Align(s.Start), s.Gap(4)).Children(func() {
+						ui.Text(a.profileName()).Style(s.SingleLine(true), s.Ellipsis("…"), s.FontSize(15), s.FontWeight(500), s.TextColor(p.text))
+						ui.DynamicOn(a.membershipRevision, func(uint64) {
+							a.membershipMetaLine()
+						})
+					})
+					ui.ButtonBase().Label("退出登录").Style(s.Height(48), s.MinWidth(48), s.NoShrink(true), s.Padding(0, 8), s.Margin(0, -8, 0, 0), s.Align(s.Center), s.Justify(s.Center), s.Radius(12), s.Pressed(s.Background(p.press))).OnClick(a.action(func() { a.signOutOpen = true })).Children(func() {
+						ui.Text("退出登录").Style(s.FontSize(15), s.FontWeight(500), s.TextColor(radixRed(p.dark, 11)))
 					})
 				})
 			})

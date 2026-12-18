@@ -71,24 +71,25 @@ func (a *app) pageState() *pageScrollState {
 // on the main thread: by the views, and by goroutines through post.
 // sessionWrites owns the synchronized state of its persistence worker.
 type app struct {
-	mobile          bool
-	songSheet       *ui.Signal[*qqmusic.Track]
-	viewChanges     *ui.Signal[uint64]
-	artChanges      *ui.Signal[uint64]
-	commentsChanges *ui.Signal[uint64]
-	volumeChanges   *ui.Signal[float64]
-	win             *mygo.Window
-	mainHidden      bool
-	hiddenTrimTimer *time.Timer
-	lastHiddenTrim  atomic.Int64
-	notch           *notch
-	desktopLyrics   *desktopLyrics
-	taskbarLyrics   *taskbarLyrics
-	thumbnailBar    thumbnailBar
-	tray            *mygo.Tray // the icon in the menu bar or notification area, while it shows
-	art             *artCache
-	pl              *player.Player
-	pal             palette
+	mobile            bool
+	songSheet         *ui.Signal[*qqmusic.Track]
+	viewChanges       *ui.Signal[uint64]
+	artChanges        *ui.Signal[uint64]
+	commentsChanges   *ui.Signal[uint64]
+	membershipChanges *ui.Signal[uint64]
+	volumeChanges     *ui.Signal[float64]
+	win               *mygo.Window
+	mainHidden        bool
+	hiddenTrimTimer   *time.Timer
+	lastHiddenTrim    atomic.Int64
+	notch             *notch
+	desktopLyrics     *desktopLyrics
+	taskbarLyrics     *taskbarLyrics
+	thumbnailBar      thumbnailBar
+	tray              *mygo.Tray // the icon in the menu bar or notification area, while it shows
+	art               *artCache
+	pl                *player.Player
+	pal               palette
 
 	refreshWindowChrome func()
 	systemAppearance    mygo.ThemeSource
@@ -99,6 +100,7 @@ type app struct {
 	profile         *qqmusic.Profile
 	profileVerified bool
 	homeAccount     *qqmusic.Profile
+	membership      membershipState
 	mine, saved     []qqmusic.Playlist // the listener's playlists: made, and saved
 	recPlaylists    []qqmusic.Playlist // playlists picked for the listener by the home feed
 	songShelves     *songShelfData
@@ -294,6 +296,19 @@ func (a *app) refreshComments() {
 	}
 }
 
+func (a *app) membershipRevision() uint64 {
+	if a.membershipChanges == nil {
+		a.membershipChanges = ui.NewSignal(uint64(0))
+	}
+	return a.membershipChanges.Get()
+}
+
+func (a *app) refreshMembership() {
+	if a.membershipChanges != nil {
+		a.membershipChanges.Set(a.membershipChanges.Peek() + 1)
+	}
+}
+
 func (a *app) action(fn func()) func() {
 	return func() {
 		if a.cacheMoving {
@@ -311,6 +326,16 @@ func (a *app) commentAction(fn func()) func() {
 		}
 		fn()
 		a.refreshComments()
+	}
+}
+
+func (a *app) membershipAction(fn func()) func() {
+	return func() {
+		if a.cacheMoving {
+			return
+		}
+		fn()
+		a.refreshMembership()
 	}
 }
 
@@ -394,6 +419,30 @@ func (a *app) postComments(fn func() bool) {
 			return false
 		}
 		a.refreshComments()
+		return true
+	}
+	if a.postFn != nil {
+		a.postFn(func() { apply() })
+		return
+	}
+	if a.win == nil {
+		return
+	}
+	a.win.Update(func() {
+		if apply() {
+			invalidateWindow(a.win)
+		}
+	})
+}
+
+// postMembership runs fn on the main thread and refreshes only membership
+// bindings, so opening the account popover never rebuilds the page behind it.
+func (a *app) postMembership(fn func() bool) {
+	apply := func() bool {
+		if !fn() {
+			return false
+		}
+		a.refreshMembership()
 		return true
 	}
 	if a.postFn != nil {
