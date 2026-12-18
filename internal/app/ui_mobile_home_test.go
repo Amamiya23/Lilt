@@ -86,6 +86,39 @@ func TestMobileHomeShelf(t *testing.T) {
 	}
 }
 
+// The second official song shelf sits below featured playlists and plays its own queue.
+func TestMobileHomeSecondShelf(t *testing.T) {
+	a := catalogApp()
+	a.mobile = true
+	a.profile = &qqmusic.Profile{UserID: 1, Nickname: "Amamiya"}
+	tracks := a.artists[7].profile.Songs
+	first, second := tracks[:3], tracks[3:]
+	a.songShelves = &songShelfData{shelves: []qqmusic.SongShelf{
+		{Title: "第一组推荐", Tracks: first},
+		{Title: "第二组推荐", Tracks: second},
+	}}
+	a.featured = []qqmusic.Playlist{{ID: 400, Name: "精选歌单卡片"}}
+	tt := ui.NewTester(a.view, 390, 1400)
+	defer tt.Close()
+	tt.Advance(time.Second)
+
+	firstHead, okFirst := tt.Find("第一组推荐")
+	featured, okFeatured := tt.Find("精选歌单")
+	secondHead, okSecond := tt.Find("第二组推荐")
+	if !okFirst || !okFeatured || !okSecond {
+		t.Fatalf("missing sections: first %v, featured %v, second %v", okFirst, okFeatured, okSecond)
+	}
+	if !(firstHead.Y < featured.Y && featured.Y < secondHead.Y) {
+		t.Fatalf("shelf order: first %.0f, featured %.0f, second %.0f", firstHead.Y, featured.Y, secondHead.Y)
+	}
+	if err := tt.Click(second[1].Name); err != nil {
+		t.Fatal(err)
+	}
+	if cur := a.pl.Current(); cur == nil || cur.ID != second[1].ID || !reflect.DeepEqual(a.pl.Queue(), second) {
+		t.Fatalf("playing second shelf song: current %v, queue %v", cur, a.pl.Queue())
+	}
+}
+
 // Pulling down at the top of mobile Home refreshes song shelves and the home catalog even when the cache is fresh.
 func TestMobileHomePullToRefresh(t *testing.T) {
 	a := mobileBrowseFixture(pageHome)

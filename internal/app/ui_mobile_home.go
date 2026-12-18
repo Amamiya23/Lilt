@@ -87,6 +87,11 @@ func (a *app) mobileHome() {
 				a.mobileBrowseLink("精选歌单", "歌单广场", route{page: pageSquare})
 				a.mobileRecommendStrip(a.featured[:min(8, n)])
 			}
+			if d := a.songShelves; d != nil && a.homeProfile() != nil {
+				for i := 1; i < min(3, len(d.shelves)); i++ {
+					a.mobileSongShelf(&d.shelves[i])
+				}
+			}
 			a.mobileHomePlaylists()
 		})
 	})
