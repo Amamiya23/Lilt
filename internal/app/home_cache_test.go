@@ -2,6 +2,7 @@ package app
 
 import (
 	"errors"
+	"math"
 	"slices"
 	"testing"
 	"testing/synctest"
@@ -12,6 +13,57 @@ import (
 	"lilt/internal/player"
 	"lilt/internal/qqmusic"
 )
+
+func fullHomeCache(t *testing.T, uid int64, now time.Time) *player.Cache {
+	t.Helper()
+	cache := player.NewCache(t.TempDir(), 8<<20)
+	featured := make([]qqmusic.Playlist, 6)
+	for i := range featured {
+		featured[i] = qqmusic.Playlist{ID: 100 + int64(i), Name: "缓存精选"}
+	}
+	charts := make([]player.CachedChart, 6)
+	for i := range charts {
+		charts[i] = player.CachedChart{
+			Playlist: qqmusic.Playlist{ID: 200 + int64(i), Name: "缓存榜单"},
+			Preview:  []qqmusic.ChartLine{{First: "榜单歌曲"}},
+		}
+	}
+	if !cache.KeepHomeCatalog(player.CachedHomeCatalog{Featured: featured, FeaturedAt: now, Charts: charts, ChartsAt: now}) {
+		t.Fatal("failed to seed home catalog")
+	}
+	daily := make([]qqmusic.Track, 5)
+	for i := range daily {
+		daily[i] = qqmusic.Track{ID: 300 + int64(i), Name: "缓存日推", Artists: []qqmusic.Artist{{Name: "歌手"}}, Duration: 180000}
+	}
+	rec := make([]qqmusic.Playlist, 6)
+	for i := range rec {
+		rec[i] = qqmusic.Playlist{ID: 400 + int64(i), Name: "缓存推荐歌单"}
+	}
+	shelves := []qqmusic.SongShelf{
+		{Title: "缓存推荐一", Tracks: daily},
+		{Title: "缓存推荐二", Tracks: daily[:3]},
+	}
+	if !cache.KeepHomeFeed(uid, player.CachedHomeFeed{Daily: daily, DailyAt: now, RecPlaylists: rec, RecPlaylistsAt: now, SongShelves: shelves, SongShelvesAt: now}) {
+		t.Fatal("failed to seed account home feed")
+	}
+	return cache
+}
+
+func stubHomeSidebarReads(t *testing.T) (chan struct{}, chan struct{}) {
+	t.Helper()
+	oldLists, oldLikes := userPlaylists, readLikedIDs
+	listsDone, likesDone := make(chan struct{}, 1), make(chan struct{}, 1)
+	userPlaylists = func(int64) ([]qqmusic.Playlist, []qqmusic.Playlist, error) {
+		listsDone <- struct{}{}
+		return nil, nil, nil
+	}
+	readLikedIDs = func(int64) ([]int64, error) {
+		likesDone <- struct{}{}
+		return nil, nil
+	}
+	t.Cleanup(func() { userPlaylists, readLikedIDs = oldLists, oldLikes })
+	return listsDone, likesDone
+}
 
 // Pending catalog and feed writes keep only the latest snapshot for each destination.
 func TestHomeCacheWriterCoalescesByDestination(t *testing.T) {
@@ -67,21 +119,34 @@ func TestHomeCacheHydration(t *testing.T) {
 	}
 }
 
+func stubRolloverRecommendations(t *testing.T) {
+	t.Helper()
+	recommended, shelves := homeRecommended, readSongShelves
+	t.Cleanup(func() { homeRecommended, readSongShelves = recommended, shelves })
+	homeRecommended = func() ([]qqmusic.Playlist, error) { return []qqmusic.Playlist{{ID: 4}}, nil }
+	readSongShelves = func() ([]qqmusic.SongShelf, error) {
+		return []qqmusic.SongShelf{{Title: "推荐", Tracks: []qqmusic.Track{{ID: 5}}}}, nil
+	}
+}
+
 // An open page used to keep yesterday's songs at midnight and label them with today's date.
 func TestDailyRollover(t *testing.T) {
+	stubRolloverRecommendations(t)
 	synctest.Test(t, func(t *testing.T) {
 		midnight := beijingMidnight(time.Now()).AddDate(0, 0, 1)
 		time.Sleep(time.Until(midnight) - time.Minute)
 		a := newTestApp()
-		a.homeAt = time.Now()
-		a.homeCache.dailyAt = a.homeAt
+		a.homeCache.dailyAt = time.Now()
+		a.homeCache.hydrated = true
+		a.homeCache.uid = 1
+		a.profile = &qqmusic.Profile{UserID: 1}
 		a.daily = []qqmusic.Track{{ID: 1}}
 		featured, charts, daily := homeFeatured, homeCharts, homeDaily
 		defer func() { homeFeatured, homeCharts, homeDaily = featured, charts, daily }()
 		homeFeatured = func(int) ([]qqmusic.Playlist, error) { return nil, nil }
 		homeCharts = func() ([]qqmusic.Playlist, error) { return nil, nil }
 		homeDaily = func() ([]qqmusic.Track, error) { return []qqmusic.Track{{ID: 2}}, nil }
-		posted := make(chan func(), 3)
+		posted := make(chan func(), 8)
 		a.postFn = func(fn func()) { posted <- fn }
 		view := ui.NewTesterWith(a.watchDailyRollover, 100, 100, ui.TesterOptions{Now: time.Now()})
 		defer view.Close()
@@ -102,6 +167,7 @@ func TestDailyRollover(t *testing.T) {
 
 // A pre-midnight reply used to be stamped with the next day's date and suppress the refresh.
 func TestHomeLoadAcrossMidnight(t *testing.T) {
+	stubRolloverRecommendations(t)
 	// Clean up only after synctest has joined the background cache writer.
 	dir := t.TempDir()
 	for _, cached := range []bool{false, true} {
@@ -109,9 +175,11 @@ func TestHomeLoadAcrossMidnight(t *testing.T) {
 			midnight := beijingMidnight(time.Now()).AddDate(0, 0, 1)
 			time.Sleep(time.Until(midnight) - time.Second)
 			a := newTestApp()
+			a.profile = &qqmusic.Profile{UserID: 1}
 			if cached {
 				a.pl.Cache = player.NewCache(dir, 8<<20)
 				a.homeCache.hydrated = true
+				a.homeCache.uid = 1
 			}
 			featured, charts, daily := homeFeatured, homeCharts, homeDaily
 			defer func() { homeFeatured, homeCharts, homeDaily = featured, charts, daily }()
@@ -147,7 +215,7 @@ func TestHomeLoadAcrossMidnight(t *testing.T) {
 func TestHomeCacheStaleRefreshFailure(t *testing.T) {
 	cache := player.NewCache(t.TempDir(), 8<<20)
 	now := time.Now()
-	cache.KeepHomeCatalog(player.CachedHomeCatalog{Featured: []qqmusic.Playlist{{ID: 1}}, FeaturedAt: now, Charts: []player.CachedChart{{Playlist: qqmusic.Playlist{ID: 2}}}, ChartsAt: now.Add(-5 * time.Hour)})
+	cache.KeepHomeCatalog(player.CachedHomeCatalog{Featured: []qqmusic.Playlist{{ID: 1}}, FeaturedAt: now, Charts: []player.CachedChart{{Playlist: qqmusic.Playlist{ID: 2}}}, ChartsAt: now.Add(-7 * time.Hour)})
 	cache.KeepHomeFeed(0, player.CachedHomeFeed{Daily: []qqmusic.Track{{ID: 3}}, DailyAt: now})
 	old := homeCharts
 	defer func() { homeCharts = old }()
@@ -361,6 +429,506 @@ func TestHomeSongShelfSwapPersistsToDisk(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("swapped song shelves were not persisted to disk cache")
+}
+
+// Local account identity publishes the complete cached Home at once and same-account validation keeps its place.
+func TestHomeBootShowsFullCachedAccountBeforeValidation(t *testing.T) {
+	for _, mobile := range []bool{false, true} {
+		t.Run(map[bool]string{false: "desktop", true: "mobile"}[mobile], func(t *testing.T) {
+			now := time.Now()
+			cache := fullHomeCache(t, 10, now)
+			local := &qqmusic.Profile{UserID: 10, Nickname: "本地听众"}
+			verified := &qqmusic.Profile{UserID: 10, Nickname: "联网听众"}
+			gate := make(chan struct{})
+			oldRestore, oldLocal, oldRead := restoreLoginSession, readLocalLoginAccount, readLoginAccount
+			restoreLoginSession = func() (bool, error) { return true, nil }
+			readLocalLoginAccount = func() *qqmusic.Profile { return local }
+			readLoginAccount = func() (*qqmusic.Profile, error) {
+				<-gate
+				return verified, nil
+			}
+			t.Cleanup(func() {
+				restoreLoginSession, readLocalLoginAccount, readLoginAccount = oldRestore, oldLocal, oldRead
+			})
+			listsDone, likesDone := stubHomeSidebarReads(t)
+			oldFeatured, oldCharts, oldDaily, oldRecommended, oldShelves := homeFeatured, homeCharts, homeDaily, homeRecommended, readSongShelves
+			contentCalls := make(chan string, 5)
+			homeFeatured = func(int) ([]qqmusic.Playlist, error) { contentCalls <- "featured"; return nil, nil }
+			homeCharts = func() ([]qqmusic.Playlist, error) { contentCalls <- "charts"; return nil, nil }
+			homeDaily = func() ([]qqmusic.Track, error) { contentCalls <- "daily"; return nil, nil }
+			homeRecommended = func() ([]qqmusic.Playlist, error) { contentCalls <- "recommended"; return nil, nil }
+			readSongShelves = func() ([]qqmusic.SongShelf, error) { contentCalls <- "shelves"; return nil, nil }
+			t.Cleanup(func() {
+				homeFeatured, homeCharts, homeDaily, homeRecommended, readSongShelves = oldFeatured, oldCharts, oldDaily, oldRecommended, oldShelves
+			})
+
+			a := newTestApp()
+			a.settings = defaultSettings()
+			a.mobile = mobile
+			a.pl.Cache = cache
+			posts := make(chan func(), 16)
+			a.postFn = func(fn func()) { posts <- fn }
+			a.boot()
+			preview := wait(t, posts, "full cached account preview")
+			preview()
+			if len(posts) != 0 {
+				t.Fatal("public cache was published alongside or after the account snapshot")
+			}
+			if a.profile != nil || a.profileVerified || a.homeProfile() == nil || a.homeProfile().Nickname != "本地听众" ||
+				len(a.featured) == 0 || len(a.charts) == 0 || len(a.daily) == 0 || len(a.recPlaylists) == 0 ||
+				a.songShelves == nil || len(a.songShelves.shelves) == 0 || a.homeLoading {
+				t.Fatal("local session did not publish the complete cached account snapshot")
+			}
+			if len(contentCalls) != 0 {
+				t.Fatal("fresh account cache started a content request")
+			}
+			width, height := float32(1180), float32(780)
+			if mobile {
+				width, height = 390, 844
+			}
+			tt := ui.NewTester(a.view, width, height)
+			defer tt.Close()
+			tt.Frame()
+			if !tt.HasText("每日推荐") || !tt.HasText("缓存推荐一") {
+				t.Fatal("cached personal Home sections were not rendered")
+			}
+			tt.Scroll(ui.Point{X: width * 0.6, Y: height * 0.6}, 0, 280)
+			tt.Advance(time.Second)
+			tt.Frame()
+			scrollY := a.pageState().scroll.Y()
+			if scrollY <= 0 {
+				t.Fatal("cached account Home did not scroll")
+			}
+			homeGen, shelves := a.homeGen, a.songShelves
+
+			close(gate)
+			wait(t, posts, "same-account validation")()
+			wait(t, listsDone, "sidebar list read")
+			wait(t, likesDone, "liked-song read")
+			for range 2 {
+				wait(t, posts, "sidebar cache answer")()
+			}
+			tt.Frame()
+			if a.profile != verified || !a.profileVerified || a.homeGen != homeGen || a.songShelves != shelves {
+				t.Fatal("same-account validation rebuilt or replaced the cached Home")
+			}
+			if math.Abs(float64(a.pageState().scroll.Y()-scrollY)) > 1 {
+				t.Fatal("same-account validation moved the Home scroll position")
+			}
+			if len(contentCalls) != 0 {
+				t.Fatal("validation of a fresh account cache started a content request")
+			}
+		})
+	}
+}
+
+// Fresh cached sections avoid all Home content requests, including after foreground refresh checks.
+func TestHomeFreshCacheSkipsRequests(t *testing.T) {
+	now := time.Now()
+	cache := fullHomeCache(t, 10, now)
+	oldFeatured, oldCharts, oldDaily, oldRecommended, oldShelves := homeFeatured, homeCharts, homeDaily, homeRecommended, readSongShelves
+	calls := make(chan string, 1)
+	homeFeatured = func(int) ([]qqmusic.Playlist, error) { calls <- "featured"; return nil, nil }
+	homeCharts = func() ([]qqmusic.Playlist, error) { calls <- "charts"; return nil, nil }
+	homeDaily = func() ([]qqmusic.Track, error) { calls <- "daily"; return nil, nil }
+	homeRecommended = func() ([]qqmusic.Playlist, error) { calls <- "recommended"; return nil, nil }
+	readSongShelves = func() ([]qqmusic.SongShelf, error) { calls <- "shelves"; return nil, nil }
+	t.Cleanup(func() {
+		homeFeatured, homeCharts, homeDaily, homeRecommended, readSongShelves = oldFeatured, oldCharts, oldDaily, oldRecommended, oldShelves
+	})
+
+	a := newTestApp()
+	a.profile = &qqmusic.Profile{UserID: 10}
+	a.pl.Cache = cache
+	posts := make(chan func(), 8)
+	a.postFn = func(fn func()) { posts <- fn }
+	a.loadHome()
+	wait(t, posts, "cache hydration")()
+	if !a.homeCache.hydrated || a.homeLoading || len(a.daily) == 0 || a.songShelves == nil {
+		t.Fatal("fresh cache did not hydrate")
+	}
+	a.freshenHome()
+	a.show(route{page: pageHome})
+	if len(calls) != 0 {
+		t.Fatal("fresh cache made a content request")
+	}
+}
+
+// A temporary validation failure keeps the local preview, while retry promotes it without rebuilding Home.
+func TestHomeAccountRestoreNetworkFailureKeepsPreview(t *testing.T) {
+	now := time.Now()
+	cache := fullHomeCache(t, 10, now)
+	local := &qqmusic.Profile{UserID: 10, Nickname: "本地听众"}
+	verified := &qqmusic.Profile{UserID: 10, Nickname: "联网听众"}
+	oldRestore, oldLocal, oldRead := restoreLoginSession, readLocalLoginAccount, readLoginAccount
+	defer func() { restoreLoginSession, readLocalLoginAccount, readLoginAccount = oldRestore, oldLocal, oldRead }()
+	restoreLoginSession = func() (bool, error) { return true, nil }
+	readLocalLoginAccount = func() *qqmusic.Profile { return local }
+	replies := make(chan accountRestoreReply, 2)
+	replies <- accountRestoreReply{err: errors.New("offline")}
+	replies <- accountRestoreReply{profile: verified}
+	readLoginAccount = func() (*qqmusic.Profile, error) {
+		reply := <-replies
+		return reply.profile, reply.err
+	}
+	listsDone, likesDone := stubHomeSidebarReads(t)
+
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.pl.Cache = cache
+	posts := make(chan func(), 16)
+	a.postFn = func(fn func()) { posts <- fn }
+	a.boot()
+	wait(t, posts, "local preview")()
+	homeGen, shelves := a.homeGen, a.songShelves
+	wait(t, posts, "failed validation")()
+	if a.profile != nil || a.profileVerified || a.homeAccount == nil || a.homeAccount.UserID != 10 ||
+		!a.restored || !a.accountRestore.failed || len(a.daily) == 0 || a.songShelves != shelves || a.homeGen != homeGen {
+		t.Fatal("temporary validation failure discarded the cached account preview")
+	}
+
+	a.freshenHome()
+	if !a.accountRestore.loading {
+		t.Fatal("returning to Home did not retry temporary validation failure")
+	}
+	for a.profile == nil {
+		wait(t, posts, "retry result")()
+	}
+	wait(t, listsDone, "sidebar list read")
+	wait(t, likesDone, "liked-song read")
+	for range 2 {
+		wait(t, posts, "sidebar cache answer")()
+	}
+	if a.profile != verified || !a.profileVerified || a.accountRestore.failed || a.homeGen != homeGen ||
+		a.songShelves != shelves || len(a.daily) == 0 {
+		t.Fatal("successful retry did not promote the preview in place")
+	}
+}
+
+// Retrying an empty daily page after an offline startup must revalidate the account and fetch the missing songs.
+func TestHomeDailyRetryAfterOfflinePreview(t *testing.T) {
+	a := songShelfApp()
+	a.homeAccount, a.profile = a.profile, nil
+	a.accountRestore = accountRestoreState{gen: 1, failed: true}
+	a.daily = nil
+	a.restored = true
+	a.pl.Cache = nil
+	a.route = route{page: pageDaily}
+	oldLocal, oldRead, oldDaily := readLocalLoginAccount, readLoginAccount, homeDaily
+	defer func() { readLocalLoginAccount, readLoginAccount, homeDaily = oldLocal, oldRead, oldDaily }()
+	local := a.homeAccount
+	readLocalLoginAccount = func() *qqmusic.Profile { return local }
+	readLoginAccount = func() (*qqmusic.Profile, error) { return local, nil }
+	homeDaily = func() ([]qqmusic.Track, error) { return []qqmusic.Track{{ID: 701}}, nil }
+	stubHomeSidebarReads(t)
+	posts := make(chan func(), 8)
+	a.postFn = func(fn func()) { posts <- fn }
+	tt := ui.NewTester(a.view, 1180, 780)
+	defer tt.Close()
+	tt.Frame()
+	if err := tt.Click("重试"); err != nil {
+		t.Fatal(err)
+	}
+	if !a.accountRestore.loading {
+		t.Fatal("daily retry skipped account validation")
+	}
+	for range 5 { // Local preview, validation, two sidebar reads and daily songs.
+		wait(t, posts, "retry result")()
+	}
+	if !a.profileVerified || len(a.daily) != 1 || a.daily[0].ID != 701 || a.homeLoading {
+		t.Fatal("retry did not restore the missing daily songs")
+	}
+}
+
+// An explicitly unusable session clears personal preview data and falls back to the public guest Home.
+func TestHomeAccountRestoreInvalidSessionClearsPreview(t *testing.T) {
+	now := time.Now()
+	cache := fullHomeCache(t, 10, now)
+	local := &qqmusic.Profile{UserID: 10, Nickname: "本地听众"}
+	oldRestore, oldLocal, oldRead := restoreLoginSession, readLocalLoginAccount, readLoginAccount
+	defer func() { restoreLoginSession, readLocalLoginAccount, readLoginAccount = oldRestore, oldLocal, oldRead }()
+	restoreLoginSession = func() (bool, error) { return true, nil }
+	readLocalLoginAccount = func() *qqmusic.Profile { return local }
+	readLoginAccount = func() (*qqmusic.Profile, error) {
+		return nil, &qqmusic.SessionError{Stage: "unusable"}
+	}
+
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.pl.Cache = cache
+	posts := make(chan func(), 16)
+	a.postFn = func(fn func()) { posts <- fn }
+	a.boot()
+	wait(t, posts, "local preview")()
+	wait(t, posts, "invalid session result")()
+	for a.homeCache.uid != 0 || !a.homeCache.hydrated || a.homeAccount != nil {
+		wait(t, posts, "guest fallback")()
+	}
+	if a.profile != nil || a.profileVerified || a.homeAccount != nil ||
+		len(a.daily) != 0 || len(a.recPlaylists) != 0 || a.songShelves != nil ||
+		!a.restored || len(a.featured) == 0 || len(a.charts) == 0 || !a.accountRestore.rescan {
+		t.Fatal("invalid session retained personal preview data")
+	}
+}
+
+// Signing out clears the local preview and leaves only the public guest Home.
+func TestHomeLogoutClearsPreview(t *testing.T) {
+	now := time.Now()
+	cache := fullHomeCache(t, 10, now)
+	local := &qqmusic.Profile{UserID: 10, Nickname: "本地听众"}
+	gate := make(chan struct{})
+	oldRestore, oldLocal, oldRead, oldLogout := restoreLoginSession, readLocalLoginAccount, readLoginAccount, logout
+	defer func() {
+		restoreLoginSession, readLocalLoginAccount, readLoginAccount, logout = oldRestore, oldLocal, oldRead, oldLogout
+	}()
+	restoreLoginSession = func() (bool, error) { return true, nil }
+	readLocalLoginAccount = func() *qqmusic.Profile { return local }
+	readLoginAccount = func() (*qqmusic.Profile, error) {
+		<-gate
+		return local, nil
+	}
+	logout = func() {}
+
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.pl.Cache = cache
+	posts := make(chan func(), 16)
+	a.postFn = func(fn func()) { posts <- fn }
+	a.boot()
+	wait(t, posts, "local preview")()
+	a.signOut()
+	if a.profile != nil || a.homeAccount != nil || a.profileVerified || len(a.daily) != 0 ||
+		len(a.recPlaylists) != 0 || a.songShelves != nil {
+		t.Fatal("signing out retained personal Home preview")
+	}
+	close(gate)
+	deadline := time.After(2 * time.Second)
+	for a.homeCache.uid != 0 || !a.homeCache.hydrated || a.homeAccount != nil {
+		select {
+		case fn := <-posts:
+			fn()
+		case <-deadline:
+			t.Fatal("guest Home did not hydrate after sign-out")
+		}
+	}
+	if len(a.featured) == 0 || len(a.charts) == 0 {
+		t.Fatal("signing out discarded the public Home cache")
+	}
+}
+
+// Home cache freshness applies the twelve-hour featured window, six-hour chart window, and daily rollover rules.
+func TestHomeRefreshFreshnessWindows(t *testing.T) {
+	midnight := time.Date(2026, 12, 18, 0, 0, 0, 0, beijing)
+	if homeFresh(1, midnight.Add(-time.Minute), midnight.Add(time.Minute), 6*time.Hour, true) {
+		t.Fatal("a chart cached yesterday stayed fresh after midnight")
+	}
+	if !homeFresh(1, midnight.Add(time.Hour), midnight.Add(2*time.Hour), 6*time.Hour, true) {
+		t.Fatal("a same-day chart inside six hours was treated as stale")
+	}
+	if !homeFresh(1, midnight.Add(11*time.Hour), midnight.Add(12*time.Hour-time.Minute), 12*time.Hour, false) ||
+		homeFresh(1, midnight.Add(time.Hour), midnight.Add(14*time.Hour), 12*time.Hour, false) {
+		t.Fatal("featured playlists did not use a twelve-hour window")
+	}
+	if !homeFresh(1, midnight.Add(time.Hour), midnight.Add(23*time.Hour), 0, true) ||
+		homeFresh(1, midnight.Add(-time.Minute), midnight.Add(time.Minute), 0, true) {
+		t.Fatal("daily recommendations were not refreshed exactly on rollover")
+	}
+}
+
+// Stale sections refresh on demand, keeping featured playlists and song shelves until Home is entered again.
+func TestHomeRefreshDefersFeaturedAndShelvesUntilHomeEntry(t *testing.T) {
+	now := time.Now()
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.profile = &qqmusic.Profile{UserID: 10}
+	a.homeAccount = a.profile
+	a.profileVerified = true
+	a.featured = []qqmusic.Playlist{{ID: 1, Name: "旧精选"}}
+	a.charts = []qqmusic.Playlist{{ID: 2, Name: "旧榜单"}}
+	a.daily = []qqmusic.Track{{ID: 3, Name: "旧日推"}}
+	a.recPlaylists = []qqmusic.Playlist{{ID: 4, Name: "旧推荐歌单"}}
+	a.songShelves = &songShelfData{shelves: []qqmusic.SongShelf{{Title: "旧推荐", Tracks: []qqmusic.Track{{ID: 5}}}}}
+	a.homeCache = homeCacheState{hydrated: true, uid: 10, featuredAt: now, chartsAt: now, dailyAt: now, playlistsAt: now, shelvesAt: now}
+
+	oldFeatured, oldCharts, oldDaily, oldRecommended, oldShelves := homeFeatured, homeCharts, homeDaily, homeRecommended, readSongShelves
+	calls := make(chan string, 8)
+	homeFeatured = func(int) ([]qqmusic.Playlist, error) {
+		calls <- "featured"
+		return []qqmusic.Playlist{{ID: 11, Name: "新精选"}}, nil
+	}
+	homeCharts = func() ([]qqmusic.Playlist, error) {
+		calls <- "charts"
+		return []qqmusic.Playlist{{ID: 22, Name: "新榜单"}}, nil
+	}
+	homeDaily = func() ([]qqmusic.Track, error) {
+		calls <- "daily"
+		return []qqmusic.Track{{ID: 33, Name: "新日推"}}, nil
+	}
+	homeRecommended = func() ([]qqmusic.Playlist, error) {
+		calls <- "recommended"
+		return []qqmusic.Playlist{{ID: 44, Name: "新推荐歌单"}}, nil
+	}
+	readSongShelves = func() ([]qqmusic.SongShelf, error) {
+		calls <- "shelves"
+		return []qqmusic.SongShelf{{Title: "新推荐", Tracks: []qqmusic.Track{{ID: 55}}}}, nil
+	}
+	t.Cleanup(func() {
+		homeFeatured, homeCharts, homeDaily, homeRecommended, readSongShelves = oldFeatured, oldCharts, oldDaily, oldRecommended, oldShelves
+	})
+	posts := make(chan func(), 16)
+	a.postFn = func(fn func()) { posts <- fn }
+
+	a.refreshHomeNeeds()
+	if len(calls) != 0 {
+		t.Fatal("fresh sections made a request")
+	}
+	day := beijingMidnight(now)
+	a.homeCache.featuredAt = now.Add(-13 * time.Hour)
+	a.homeCache.chartsAt = now.Add(-7 * time.Hour)
+	a.homeCache.dailyAt = day.Add(-time.Minute)
+	a.homeCache.playlistsAt = day.Add(-time.Minute)
+	a.homeCache.shelvesAt = now.Add(-7 * time.Hour)
+	a.refreshHomeNeeds()
+	seen := map[string]bool{}
+	for range 5 {
+		seen[wait(t, calls, "stale section request")] = true
+	}
+	for _, name := range []string{"featured", "charts", "daily", "recommended", "shelves"} {
+		if !seen[name] {
+			t.Fatalf("missing stale request %q: %v", name, seen)
+		}
+	}
+	if !a.homeLoading || a.featured[0].Name != "旧精选" || a.charts[0].Name != "旧榜单" ||
+		a.daily[0].Name != "旧日推" || a.recPlaylists[0].Name != "旧推荐歌单" || a.songShelves.shelves[0].Title != "旧推荐" {
+		t.Fatal("an in-flight refresh replaced displayed content")
+	}
+	for range 5 {
+		wait(t, posts, "refresh answer")()
+	}
+	if a.homeLoading || a.featured[0].Name != "旧精选" || !a.homeCache.hasPendingFeatured ||
+		a.charts[0].Name != "新榜单" || a.daily[0].Name != "新日推" || a.recPlaylists[0].Name != "新推荐歌单" ||
+		a.songShelves.shelves[0].Title != "旧推荐" || !a.homeCache.hasPendingShelves {
+		t.Fatal("refresh did not defer featured playlists and song shelves correctly")
+	}
+
+	a.route = route{page: pageCharts}
+	a.show(route{page: pageHome})
+	if a.featured[0].Name != "新精选" || a.songShelves.shelves[0].Title != "新推荐" ||
+		a.homeCache.hasPendingFeatured || a.homeCache.hasPendingShelves || len(calls) != 0 {
+		t.Fatal("returning Home did not apply deferred updates")
+	}
+}
+
+// A manual song-shelf swap takes priority over an in-flight automatic refresh and is not overwritten by its late reply.
+func TestHomeSongShelfManualSwapBeatsBackgroundRefresh(t *testing.T) {
+	a := songShelfApp()
+	a.charts = []qqmusic.Playlist{{ID: 902}}
+	a.homeCache.shelvesAt = time.Now().Add(-7 * time.Hour)
+	posts := make(chan func(), 8)
+	a.postFn = func(fn func()) { posts <- fn }
+	oldShelves := readSongShelves
+	defer func() { readSongShelves = oldShelves }()
+	requests := make(chan chan []qqmusic.SongShelf, 4)
+	readSongShelves = func() ([]qqmusic.SongShelf, error) {
+		reply := make(chan []qqmusic.SongShelf, 1)
+		requests <- reply
+		return <-reply, nil
+	}
+	a.refreshHomeNeeds()
+	auto := wait(t, requests, "automatic shelf refresh")
+	a.loadSongShelves()
+	manual := wait(t, requests, "manual shelf swap")
+	if !a.songShelves.loading {
+		t.Fatal("manual swap did not indicate loading")
+	}
+	manualShelves := []qqmusic.SongShelf{{Title: "手动推荐", Tracks: []qqmusic.Track{{ID: 9001}}}}
+	manual <- manualShelves
+	wait(t, posts, "manual shelf answer")()
+	if a.songShelves.shelves[0].Title != "手动推荐" || a.homeCache.hasPendingShelves {
+		t.Fatal("manual swap did not apply immediately")
+	}
+	autoShelves := []qqmusic.SongShelf{{Title: "后台推荐", Tracks: []qqmusic.Track{{ID: 8001}}}}
+	auto <- autoShelves
+	wait(t, posts, "late automatic shelf answer")()
+	if a.songShelves.shelves[0].Title != "手动推荐" || a.homeCache.hasPendingShelves || a.homeLoading {
+		t.Fatalf("late automatic refresh overwrote the manual swap: title=%q pending=%v loading=%v fetching=%+v", a.songShelves.shelves[0].Title, a.homeCache.hasPendingShelves, a.homeLoading, a.homeCache)
+	}
+}
+
+// A delayed Home request from the previous account is discarded after switching accounts.
+func TestHomeLateAccountResponseDoesNotCrossAccounts(t *testing.T) {
+	now := time.Now()
+	cache := player.NewCache(t.TempDir(), 8<<20)
+	cache.KeepHomeCatalog(player.CachedHomeCatalog{
+		Featured: []qqmusic.Playlist{{ID: 1}}, FeaturedAt: now,
+		Charts: []player.CachedChart{{Playlist: qqmusic.Playlist{ID: 2}}}, ChartsAt: now,
+	})
+	cache.KeepHomeFeed(10, player.CachedHomeFeed{
+		Daily: []qqmusic.Track{{ID: 101, Name: "A日推"}}, DailyAt: now.Add(-48 * time.Hour),
+		RecPlaylists: []qqmusic.Playlist{{ID: 102}}, RecPlaylistsAt: now,
+		SongShelves: []qqmusic.SongShelf{{Title: "A推荐", Tracks: []qqmusic.Track{{ID: 103}}}}, SongShelvesAt: now,
+	})
+	cache.KeepHomeFeed(20, player.CachedHomeFeed{
+		Daily: []qqmusic.Track{{ID: 201, Name: "B日推"}}, DailyAt: now,
+		RecPlaylists: []qqmusic.Playlist{{ID: 202}}, RecPlaylistsAt: now,
+		SongShelves: []qqmusic.SongShelf{{Title: "B推荐", Tracks: []qqmusic.Track{{ID: 203}}}}, SongShelvesAt: now,
+	})
+	cache.KeepUserPlaylists(10, []qqmusic.Playlist{{ID: 11}}, nil)
+	cache.KeepUserPlaylists(20, []qqmusic.Playlist{{ID: 21}}, nil)
+	cache.KeepLikedIDs(10, []int64{101})
+	cache.KeepLikedIDs(20, []int64{201})
+
+	oldFeatured, oldCharts, oldDaily, oldRecommended, oldShelves := homeFeatured, homeCharts, homeDaily, homeRecommended, readSongShelves
+	dailyCalls := make(chan chan []qqmusic.Track, 2)
+	unexpected := make(chan string, 4)
+	homeFeatured = func(int) ([]qqmusic.Playlist, error) { unexpected <- "featured"; return nil, nil }
+	homeCharts = func() ([]qqmusic.Playlist, error) { unexpected <- "charts"; return nil, nil }
+	homeDaily = func() ([]qqmusic.Track, error) {
+		reply := make(chan []qqmusic.Track, 1)
+		dailyCalls <- reply
+		return <-reply, nil
+	}
+	homeRecommended = func() ([]qqmusic.Playlist, error) { unexpected <- "recommended"; return nil, nil }
+	readSongShelves = func() ([]qqmusic.SongShelf, error) { unexpected <- "shelves"; return nil, nil }
+	t.Cleanup(func() {
+		homeFeatured, homeCharts, homeDaily, homeRecommended, readSongShelves = oldFeatured, oldCharts, oldDaily, oldRecommended, oldShelves
+	})
+
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.pl.Cache = cache
+	posts := make(chan func(), 32)
+	a.postFn = func(fn func()) { posts <- fn }
+	drainUntil := func(label string, done func() bool) {
+		t.Helper()
+		deadline := time.After(2 * time.Second)
+		for !done() {
+			select {
+			case fn := <-posts:
+				fn()
+			case <-deadline:
+				t.Fatalf("timed out waiting for %s: hydrated=%v uid=%d profile=%+v", label, a.homeCache.hydrated, a.homeCache.uid, a.profile)
+			}
+		}
+	}
+	a.signedIn(&qqmusic.Profile{UserID: 10, Nickname: "A"})
+	drainUntil("account A hydration", func() bool {
+		return a.homeCache.hydrated && a.homeCache.uid == 10 && a.mine != nil && a.liked != nil
+	})
+	delayed := wait(t, dailyCalls, "account A daily refresh")
+	a.signedIn(&qqmusic.Profile{UserID: 20, Nickname: "B"})
+	drainUntil("account B hydration", func() bool {
+		return a.homeCache.hydrated && a.homeCache.uid == 20 && len(a.daily) == 1 && a.daily[0].ID == 201 && a.liked[201] && a.mine != nil
+	})
+	if a.homeCache.uid != 20 || len(a.daily) != 1 || a.daily[0].ID != 201 {
+		t.Fatalf("account B did not hydrate its own feed: uid=%d daily=%+v", a.homeCache.uid, a.daily)
+	}
+	delayed <- []qqmusic.Track{{ID: 111, Name: "迟到的A日推"}}
+	wait(t, posts, "delayed account A result")()
+	if a.homeProfile().UserID != 20 || a.homeCache.uid != 20 || len(a.daily) != 1 || a.daily[0].ID != 201 ||
+		len(a.songShelves.shelves) != 1 || a.songShelves.shelves[0].Title != "B推荐" || len(unexpected) != 0 {
+		t.Fatal("delayed response from account A changed account B's Home")
+	}
 }
 
 // Mounting the window before boot() runs (as on Windows) must not leave Home stuck on a Retry button while startup restore runs.

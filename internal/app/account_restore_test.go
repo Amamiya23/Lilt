@@ -24,13 +24,14 @@ type accountRestoreReply struct {
 
 func fakeAccountRestore(t *testing.T, saved bool, replies ...accountRestoreReply) (chan struct{}, chan accountRestoreReply) {
 	t.Helper()
-	oldRestore, oldRead := restoreLoginSession, readLoginAccount
+	oldRestore, oldLocal, oldRead := restoreLoginSession, readLocalLoginAccount, readLoginAccount
 	restored, asked := make(chan struct{}, 8), make(chan accountRestoreReply, 8)
 	responses := make(chan accountRestoreReply, len(replies))
 	for _, r := range replies {
 		responses <- r
 	}
 	restoreLoginSession = func() (bool, error) { restored <- struct{}{}; return saved, nil }
+	readLocalLoginAccount = func() *qqmusic.Profile { return nil }
 	readLoginAccount = func() (*qqmusic.Profile, error) {
 		var r accountRestoreReply
 		select {
@@ -41,7 +42,7 @@ func fakeAccountRestore(t *testing.T, saved bool, replies ...accountRestoreReply
 		asked <- r
 		return r.profile, r.err
 	}
-	t.Cleanup(func() { restoreLoginSession, readLoginAccount = oldRestore, oldRead })
+	t.Cleanup(func() { restoreLoginSession, readLocalLoginAccount, readLoginAccount = oldRestore, oldLocal, oldRead })
 	return restored, asked
 }
 
@@ -146,24 +147,21 @@ func TestAccountRestoreDoesNotOverrideQRLogin(t *testing.T) {
 func TestAccountRestoreBootReplacedByQR(t *testing.T) {
 	restored, asked := fakeAccountRestore(t, true, accountRestoreReply{profile: &qqmusic.Profile{UserID: 7, Nickname: "Old account"}})
 	qrAsked := make(chan struct{}, 1)
-	oldQR, oldApply := beginLoginQR, applyLoginProfile
+	oldQR := beginLoginQR
 	beginLoginQR = func() (string, error) { qrAsked <- struct{}{}; return "", errors.New("QR offline") }
-	initialized := 0
-	applyLoginProfile = func(a *app, p *qqmusic.Profile) {
-		if p != nil {
-			t.Error("startup replacement used the old account")
-		}
-		initialized++
-		a.homeLoading = false // the isolated page loader has completed
-	}
-	t.Cleanup(func() { beginLoginQR, applyLoginProfile = oldQR, oldApply })
+	t.Cleanup(func() { beginLoginQR = oldQR })
 	a := newTestApp()
 	a.settings = defaultSettings()
+	a.restored = true // Keep playback restoration independent of the guest home and QR results.
+	a.pl.Cache = fullHomeCache(t, 7, time.Now())
+	posts := make(chan func(), 8)
+	a.postFn = func(fn func()) { posts <- fn }
 	a.boot()
 	wait(t, restored, "startup credentials")
 	r := wait(t, asked, "startup recovery")
 	gen := a.accountRestore.gen
 	tt := ui.NewTester(a.view, 1000, 700)
+	defer tt.Close()
 	tt.Frame()
 	tt.Click("账户")
 	tt.Frame()
@@ -171,14 +169,17 @@ func TestAccountRestoreBootReplacedByQR(t *testing.T) {
 		t.Fatal(err)
 	}
 	wait(t, qrAsked, "a replacement startup QR")
-	if initialized != 1 || a.homeLoading || a.accountRestore.loading || !a.login.open {
+	for !a.homeCache.hydrated || a.login.err == "" {
+		wait(t, posts, "startup replacement")()
+	}
+	homeGen := a.homeGen
+	if len(a.featured) == 0 || a.homeAccount != nil || a.homeLoading || a.accountRestore.loading || !a.login.open {
 		t.Fatal("replacing boot recovery left the initial pages waiting for a discarded request")
 	}
-	a.acceptLoginQR(a.login.gen, "", nil, errors.New("QR offline"))
 	tt.Frame()
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.acceptAccountRestore(gen, r.profile, r.err) || a.profile != nil || a.login.open || initialized != 1 {
+	if a.acceptAccountRestore(gen, r.profile, r.err) || a.profile != nil || a.login.open || a.homeGen != homeGen {
 		t.Fatal("dismissed QR accepted an old recovery or restarted initialization")
 	}
 }

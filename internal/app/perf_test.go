@@ -1151,7 +1151,7 @@ var skeletonScenes = []struct {
 	name string
 	set  func(a *app)
 }{
-	{"home", func(a *app) {}},
+	{"home", func(a *app) { a.accountRestore.boot = true }},
 	{"charts", func(a *app) { a.route = route{page: pageCharts} }},
 	{"daily", func(a *app) { a.route = route{page: pageDaily} }},
 	{"playlist", func(a *app) {

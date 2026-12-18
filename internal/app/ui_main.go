@@ -247,6 +247,7 @@ func (a *app) show(r route) {
 	if a.route.page == pageSquare && r.page != pageSquare {
 		a.square.tagsOpen = false
 	}
+	enteringHome := a.route.page != pageHome && r.page == pageHome
 	a.route = r
 	if r.page == pageSearch {
 		a.query, a.searched = r.query, r
@@ -255,6 +256,9 @@ func (a *app) show(r route) {
 		}
 	}
 	a.prunePageStates()
+	if enteringHome {
+		a.applyHomePending()
+	}
 	a.load(r)
 	a.refreshView()
 }
@@ -743,85 +747,6 @@ var (
 	homeDaily       = qqmusic.DailySongs
 	homeRecommended = qqmusic.RecommendedPlaylists
 )
-
-type homeLoad struct {
-	gen              int
-	at               time.Time
-	pending          int
-	cataloguePending int
-	catalogueOK      bool
-}
-
-func (h *homeLoad) answered(a *app, apply func(), err error, catalogue bool) {
-	if h.gen != a.homeGen {
-		return
-	}
-	if err == nil {
-		apply()
-	}
-	if catalogue {
-		h.cataloguePending--
-		h.catalogueOK = h.catalogueOK || err == nil
-		if h.cataloguePending == 0 {
-			if h.catalogueOK {
-				a.homeAt = h.at
-			} else if len(a.featured) == 0 && len(a.charts) == 0 {
-				a.homeErr = "无法连接 QQ 音乐，请检查网络"
-			}
-		}
-	}
-	h.pending--
-	a.homeSectionAnswered(h.pending, h.at)
-}
-
-// The midnight timer skips an active load. Catch up once when that batch finishes.
-func (a *app) homeSectionAnswered(pending int, started time.Time) {
-	a.homeLoading = pending > 0
-	if pending == 0 && !started.IsZero() && dailyRenewed(started, time.Now()) {
-		a.loadHome()
-	}
-}
-
-func (a *app) loadHome() {
-	if a.pl != nil && a.pl.Cache != nil {
-		a.loadCachedHome()
-		return
-	}
-	a.homeLoading, a.homeErr = true, ""
-	a.homeGen++
-	a.loadSongShelves()
-	signedIn := a.profile != nil
-	h := &homeLoad{gen: a.homeGen, at: time.Now(), pending: 3, cataloguePending: 2}
-	if signedIn {
-		h.pending++
-	}
-	featured, charts, daily, recommended := homeFeatured, homeCharts, homeDaily, homeRecommended
-	go func() {
-		lists, err := featured(30)
-		a.post(func() { h.answered(a, func() { a.featured = lists }, err, true) })
-	}()
-	go func() {
-		lists, err := charts()
-		a.post(func() { h.answered(a, func() { a.charts = lists }, err, true) })
-	}()
-	go func() {
-		songs, err := daily()
-		a.post(func() { h.answered(a, func() { a.daily, a.homeCache.dailyAt = songs, h.at }, err, false) })
-	}()
-	if signedIn {
-		go func() {
-			lists, err := recommended()
-			a.post(func() { h.answered(a, func() { a.recPlaylists = lists }, err, false) })
-		}()
-	}
-}
-
-// freshenHome also catches up after the window has been asleep overnight.
-func (a *app) freshenHome() {
-	if !a.homeLoading && !a.homeAt.IsZero() && dailyRenewed(a.homeAt, time.Now()) {
-		a.loadHome()
-	}
-}
 
 var beijing = time.FixedZone("CST", 8*60*60)
 

@@ -243,6 +243,23 @@ var deletePersistedSession = func() {
 
 func Logout() { ClearSession() }
 
+// LocalAccount returns the saved identity already in memory without contacting QQ.
+func LocalAccount() *Profile {
+	s := sessionSnapshot()
+	if !s.valid() && !s.canRefresh() {
+		return nil
+	}
+	id, err := strconv.ParseInt(s.MusicID, 10, 64)
+	if err != nil || id <= 0 {
+		return nil
+	}
+	nickname := s.Nickname
+	if nickname == "" {
+		nickname = s.MusicID
+	}
+	return &Profile{UserID: id, Nickname: nickname, AvatarURL: s.AvatarURL}
+}
+
 // Account uses the credential's ID: GetLoginUserInfo does not return one.
 func Account() (*Profile, error) {
 	prior := sessionSnapshot()

@@ -96,23 +96,25 @@ type app struct {
 	route   route
 	history []route // sidebar root first, immediate parent last
 
-	profile        *qqmusic.Profile
-	mine, saved    []qqmusic.Playlist // the listener's playlists: made, and saved
-	recPlaylists   []qqmusic.Playlist // playlists picked for the listener by the home feed
-	songShelves    *songShelfData
-	shelfPagers    map[*qqmusic.SongShelf]*songShelfPager
-	login          loginState
-	signOutOpen    bool
-	accountRestore accountRestoreState
-	accountOpen    *ui.Signal[bool] // the dropdown of the account row shows
-	naming         nameDialog       // the name of a playlist asked for
-	deleting       deleteDialog     // whether to delete a playlist, asked
-	liked          map[int64]bool   // the songs the listener likes
-	likeGen        map[int64]int
-	likedAlbums    *likedAlbumData
-	likedScroll    likedScrollState
-	toast          string   // a message to show once
-	picked         pickedUp // the song a login picked up, waiting to play
+	profile         *qqmusic.Profile
+	profileVerified bool
+	homeAccount     *qqmusic.Profile
+	mine, saved     []qqmusic.Playlist // the listener's playlists: made, and saved
+	recPlaylists    []qqmusic.Playlist // playlists picked for the listener by the home feed
+	songShelves     *songShelfData
+	shelfPagers     map[*qqmusic.SongShelf]*songShelfPager
+	login           loginState
+	signOutOpen     bool
+	accountRestore  accountRestoreState
+	accountOpen     *ui.Signal[bool] // the dropdown of the account row shows
+	naming          nameDialog       // the name of a playlist asked for
+	deleting        deleteDialog     // whether to delete a playlist, asked
+	liked           map[int64]bool   // the songs the listener likes
+	likeGen         map[int64]int
+	likedAlbums     *likedAlbumData
+	likedScroll     likedScrollState
+	toast           string   // a message to show once
+	picked          pickedUp // the song a login picked up, waiting to play
 
 	daily         []qqmusic.Track
 	dailySpin     spinState          // the record on the daily card
@@ -122,7 +124,6 @@ type app struct {
 	charts        []qqmusic.Playlist
 	homeErr       string
 	homeLoading   bool
-	homeAt        time.Time // when what the home page shows was asked for
 	homeGen       int
 	homeCache     homeCacheState
 	homeWriter    homeCacheWriter
@@ -539,18 +540,19 @@ func Run() error {
 		}
 	}
 	a := &app{
-		mobile:      mobile,
-		homeLoading: true,
-		playlists:   map[int64]*qqmusic.Playlist{},
-		loadingPl:   map[int64]bool{},
-		plErr:       map[int64]string{},
-		artists:     map[int64]*artistData{},
-		albums:      map[int64]*albumData{},
-		users:       map[int64]*userData{},
-		searches:    map[route]*searchData{},
-		lyricAt:     -1,
-		queueAt:     -1,
-		cacheUsed:   -1,
+		mobile:         mobile,
+		homeLoading:    true,
+		accountRestore: accountRestoreState{boot: true},
+		playlists:      map[int64]*qqmusic.Playlist{},
+		loadingPl:      map[int64]bool{},
+		plErr:          map[int64]string{},
+		artists:        map[int64]*artistData{},
+		albums:         map[int64]*albumData{},
+		users:          map[int64]*userData{},
+		searches:       map[route]*searchData{},
+		lyricAt:        -1,
+		queueAt:        -1,
+		cacheUsed:      -1,
 	}
 	mygo.App.WhenReady(func() {
 		a.settings = loadSettings()

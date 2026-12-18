@@ -35,12 +35,20 @@ func (a *app) section(title string) ui.Element {
 	return ui.Text(title).Style(style.FontSize(19), style.FontWeight(700), style.LetterSpacing(-0.3), style.Margin(34, 0, 14, 0))
 }
 
+func (a *app) homeDailyPending() bool {
+	if a.homeProfile() == nil {
+		return a.accountRestore.boot
+	}
+	return len(a.daily) == 0 && (a.homeCache.fetchingDaily || !a.homeCache.hydrated && a.homeLoading ||
+		a.profile == nil && a.accountRestore.loading)
+}
+
 func (a *app) homePage() {
 	a.watchDailyRollover()
 	c := ui.Current()
 	hasShelves := a.songShelves != nil && len(a.songShelves.shelves) > 0
-	// Keep the daily card's first-load space until the rest of Home answers.
-	loading := len(a.featured) == 0 && len(a.charts) == 0 && (a.homeLoading || !hasShelves)
+	// Public sections can be ready while the daily card is still loading.
+	loading := len(a.featured) == 0 && len(a.charts) == 0 && !hasShelves && len(a.daily) == 0 && len(a.recPlaylists) == 0
 	if loading && !a.homeLoading {
 		a.centered(a.homeErr, a.loadHome)
 		return
@@ -53,26 +61,30 @@ func (a *app) homePage() {
 	allowHover := scrollHoverAllowed(scroll, state.Y)
 	scroll.Children(func() {
 		hello := greeting(now)
-		if a.profile != nil {
-			hello += "，" + a.profile.Nickname
+		if profile := a.homeProfile(); profile != nil {
+			hello += "，" + profile.Nickname
 		}
 		ui.Row().Style(style.Gap(16), style.Align(style.Center), style.Margin(0, 0, 20, 0)).Children(func() {
 			ui.Text(hello).Style(style.FontSize(30), style.FontWeight(700), style.LetterSpacing(-0.6),
 				style.Grow(1), style.Shrink(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
-			if a.profile != nil {
+			if a.homeProfile() != nil {
 				busy := a.songShelves != nil && a.songShelves.loading
 				label := "换一批"
 				if busy {
 					label = "更新中…"
 				}
-				a.shelfAction(iconReload, label).Label("更换歌曲推荐").Disabled(busy).OnClick(a.action(a.loadSongShelves))
+				a.shelfAction(iconReload, label).Label("更换歌曲推荐").Disabled(busy || !a.canRefreshSongShelves()).OnClick(a.action(a.loadSongShelves))
 			}
 		})
+		if a.homeDailyPending() {
+			a.pageShimmer().bone(dailyRadius).Style(style.Height(dailyHeight))
+		} else {
+			a.dailyCard(a.dailyCardDate(now), allowHover)
+		}
 		if loading {
 			a.homeSkeleton(a.pageShimmer())
 			return
 		}
-		a.dailyCard(a.dailyCardDate(now), allowHover)
 		a.songShelfSection(0, 1, allowHover)
 
 		if len(a.recPlaylists) > 0 {

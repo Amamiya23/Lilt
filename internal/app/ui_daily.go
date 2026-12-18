@@ -47,7 +47,7 @@ func (a *app) dailyArt(now time.Time, size float32) {
 func (a *app) dailyCard(now time.Time, allowHover func() bool) {
 	c := ui.Current()
 	songs := a.daily
-	if a.profile == nil || len(songs) == 0 {
+	if a.homeProfile() == nil || len(songs) == 0 {
 		return
 	}
 	// The catalog mounts a new layout when the window size changes.
@@ -765,7 +765,7 @@ func drawRecord(p *ui.Painter, r ui.Rect, bmp *ui.Bitmap, angle float32) {
 
 // dailyBlurb says whose taste the day's songs follow.
 func (a *app) dailyBlurb() string {
-	if a.profile == nil {
+	if a.homeProfile() == nil {
 		return "登录 QQ 音乐查看每日推荐"
 	}
 	return "根据你的音乐口味生成"

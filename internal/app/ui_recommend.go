@@ -18,47 +18,84 @@ type songShelfData struct {
 	shelves []qqmusic.SongShelf
 	loading bool
 	err     string
-	silent  bool
 }
 
 func (a *app) loadSongShelves() {
-	a.loadSongShelvesRefresh(false)
+	a.requestSongShelves(true)
 }
 
-func (a *app) loadSongShelvesRefresh(silent bool) {
-	if a.profile == nil || a.songShelves != nil && a.songShelves.loading {
+func (a *app) canRefreshSongShelves() bool {
+	return a.profile != nil && !a.homeCache.hydrating
+}
+
+func (a *app) requestSongShelves(manual bool) {
+	if !a.canRefreshSongShelves() {
 		return
 	}
-	if a.songShelves == nil {
-		a.songShelves = &songShelfData{}
+	st := &a.homeCache
+	if manual {
+		if st.fetchingShelves && st.shelfManual {
+			return
+		}
+	} else if st.fetchingShelves || a.songShelves != nil && a.songShelves.loading {
+		return
 	}
 	d := a.songShelves
-	d.loading, d.err = true, ""
-	d.silent = silent
+	if d == nil {
+		d = &songShelfData{}
+		a.songShelves = d
+	}
+	if manual || len(d.shelves) == 0 {
+		d.loading, d.err = true, ""
+	}
+	st.shelvesSeq++
+	seq := st.shelvesSeq
+	st.fetchingShelves, st.shelfManual = true, manual
+	gen, uid, at := a.homeGen, a.homeUID(), time.Now()
 	fetch := readSongShelves
 	go func() {
 		shelves, err := fetch()
-		a.post(func() { a.songShelvesAnswered(d, shelves, err) })
+		a.post(func() { a.songShelvesFinished(gen, uid, seq, at, manual, d, shelves, err) })
 	}()
+	a.settleHome()
 }
 
-func (a *app) songShelvesAnswered(d *songShelfData, shelves []qqmusic.SongShelf, err error) {
-	if a.songShelves != d {
+func (a *app) songShelvesFinished(gen int, uid int64, seq int, at time.Time, manual bool, d *songShelfData, shelves []qqmusic.SongShelf, err error) {
+	if !a.homeAnswerValid(gen, uid) || a.songShelves != d || seq != a.homeCache.shelvesSeq {
 		return
 	}
+	st := &a.homeCache
+	st.fetchingShelves, st.shelfManual = false, false
 	d.loading = false
 	if err != nil {
-		if !d.silent || len(d.shelves) == 0 {
+		if manual || len(d.shelves) == 0 {
 			d.err = "歌曲推荐加载失败"
 		}
+		a.settleHome()
 		return
 	}
-	d.shelves, d.err = shelves, ""
-	if a.pl != nil && a.pl.Cache != nil {
-		a.homeCache.shelvesAt = time.Now()
-		a.persistHome()
+	if len(shelves) == 0 {
+		if len(d.shelves) == 0 {
+			d.shelves, d.err = nil, ""
+		}
+		a.settleHome()
+		return
 	}
-	a.shelfPagers = nil
+	if len(d.shelves) > 0 && !manual {
+		st.pendingShelves = slices.Clone(shelves)
+		st.hasPendingShelves = true
+	} else {
+		d.shelves = shelves
+		st.hasPendingShelves, st.pendingShelves = false, nil
+		a.shelfPagers = nil
+	}
+	st.shelvesAt = at
+	d.err = ""
+	a.persistHome()
+	a.settleHome()
+	if dailyRenewed(at, time.Now()) {
+		a.refreshHomeNeeds()
+	}
 }
 
 // Account changes discard personal snapshots, including those in history.
@@ -92,8 +129,8 @@ func (a *app) shelfAction(icon *ui.SVG, label string) ui.Element {
 }
 
 func (a *app) songShelfSection(start, end int, allowHover func() bool) {
-	if a.profile == nil {
-		if start != 0 {
+	if a.homeProfile() == nil {
+		if start != 0 || a.accountRestore.boot {
 			return
 		}
 		ui.Row().Style(style.Margin(28, 0, 0, 0), style.Align(style.Center)).Children(func() {
@@ -120,6 +157,9 @@ func (a *app) songShelfSection(start, end int, allowHover func() bool) {
 		a.songShelf(shelf, allowHover)
 	}
 	if start == 0 && (d.err != "" || len(d.shelves) == 0) {
+		if a.profile == nil {
+			return
+		}
 		ui.Row().Key("status").Style(style.Margin(24, 0, 0, 0), style.Gap(10), style.Align(style.Center)).Children(func() {
 			message := d.err
 			if message == "" {
@@ -299,7 +339,7 @@ func (a *app) songShelfRow(shelf *qqmusic.SongShelf, i int, allowHover func() bo
 
 func (a *app) songShelfPage() {
 	shelf := a.route.shelf
-	if shelf == nil || a.profile == nil {
+	if shelf == nil || a.homeProfile() == nil {
 		a.centered("暂无歌曲推荐", nil)
 		return
 	}

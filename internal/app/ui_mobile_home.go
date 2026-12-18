@@ -32,16 +32,18 @@ func (a *app) mobileHome() {
 	now := ui.Current().Now()
 	a.mobileBrowse("", func() {
 		hello := greeting(now)
-		if a.profile != nil {
-			hello += "，" + a.profile.Nickname
+		if profile := a.homeProfile(); profile != nil {
+			hello += "，" + profile.Nickname
 		}
 		ui.Row().Style(s.Align(s.Center), s.Height(38), s.Margin(0, 0, 12, 0)).Children(func() {
 			ui.Text(hello).Style(s.FontSize(25), s.FontWeight(750), s.LetterSpacing(-0.45), s.Grow(1), s.MinWidth(0), s.Shrink(1), s.SingleLine(true), s.Ellipsis("…"))
 		})
-		if len(a.daily) > 0 && a.profile != nil {
+		if a.homeProfile() != nil && len(a.daily) > 0 {
 			a.mobileDailyCard()
+		} else if a.homeDailyPending() {
+			a.mobileDailySkeleton(a.pageShimmer())
 		}
-		if d := a.songShelves; d != nil && len(d.shelves) > 0 && a.profile != nil {
+		if d := a.songShelves; d != nil && len(d.shelves) > 0 && a.homeProfile() != nil {
 			a.mobileSongShelf(&d.shelves[0])
 		}
 		a.mobileHomePlaylists()
@@ -85,7 +87,7 @@ func (a *app) mobileSongShelf(shelf *qqmusic.SongShelf) {
 		if busy {
 			label = "更新中…"
 		}
-		ui.ButtonBase().Label("更换歌曲推荐").Disabled(busy).Style(
+		ui.ButtonBase().Label("更换歌曲推荐").Disabled(busy || !a.canRefreshSongShelves()).Style(
 			s.Height(30), s.Padding(0, 10), s.Gap(4), s.Radius(999), s.Align(s.Center), s.NoShrink(true),
 			s.Background(radixSage(a.pal.dark, 3)), s.TextColor(a.pal.muted),
 			s.Hover(s.Background(radixSage(a.pal.dark, 4))),
@@ -251,6 +253,10 @@ func (a *app) mobileChartFill(pl *qqmusic.Playlist) s.Color {
 	return fill.Mix(art.tint, mix)
 }
 
+func mobileDailyLayout() s.Attr {
+	return s.Of(s.Height(116), s.Padding(12, 14), s.Radius(20), s.Gap(10), s.Align(s.Center))
+}
+
 func (a *app) mobileDailyCard() {
 	songs := a.daily
 	ours, playing := a.dailyPlaying()
@@ -270,7 +276,7 @@ func (a *app) mobileDailyCard() {
 	})
 	ink := radixSage(false, 12)
 	card := ui.ButtonBase().Key("daily").Label("每日推荐").Style(
-		s.Height(116), s.Padding(12, 14), s.Radius(20), s.Gap(10), s.Align(s.Center), s.TextColor(radixPaper),
+		mobileDailyLayout(), s.TextColor(radixPaper),
 		s.Background(func() s.Color { return aura.Get()[0] }), s.Overflow(s.Clip),
 		s.Shadow(s.BoxShadow{Y: 10, Blur: 24, Spread: -10, Color: radixInk.Alpha(0.28)}),
 	)

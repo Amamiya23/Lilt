@@ -30,8 +30,11 @@ func songShelfApp() *app {
 		{Title: "Amamiya，这是你的幸运好歌 🍀", Tracks: tracks[10:16]},
 	}}
 	a.featured = []qqmusic.Playlist{{ID: 900, Name: "精选歌单"}}
+	a.charts = []qqmusic.Playlist{{ID: 902, Name: "热歌榜"}}
 	a.recPlaylists = []qqmusic.Playlist{{ID: 901, Name: "为你推荐的歌单"}}
 	a.daily = []qqmusic.Track{{ID: 101, Name: "今日歌曲", Duration: 180000}}
+	now := time.Now()
+	a.homeCache = homeCacheState{hydrated: true, uid: 1, featuredAt: now, chartsAt: now, dailyAt: now, playlistsAt: now, shelvesAt: now}
 	return a
 }
 
@@ -79,13 +82,55 @@ func TestSongShelfPlayback(t *testing.T) {
 	}
 }
 
+// A click during a new account's cache read used to lose the request or leave the refresh button stuck.
+func TestSongShelfRefreshWaitsForHomeCache(t *testing.T) {
+	real := readSongShelves
+	defer func() { readSongShelves = real }()
+	readSongShelves = func() ([]qqmusic.SongShelf, error) {
+		return []qqmusic.SongShelf{{Tracks: []qqmusic.Track{{ID: 1001}}}}, nil
+	}
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.profile = &qqmusic.Profile{UserID: 1}
+	a.pl.Cache = fullHomeCache(t, 1, time.Now())
+	posts := make(chan func(), 4)
+	a.postFn = func(fn func()) { posts <- fn }
+	a.loadHome()
+	applyCache := wait(t, posts, "home cache read")
+	tt := ui.NewTester(a.view, 1200, 800)
+	defer tt.Close()
+	tt.Frame()
+	button, ok := tt.Find("更换歌曲推荐")
+	if !ok {
+		t.Fatal("missing refresh button during sign-in")
+	}
+	tt.ClickAt(button.Center())
+	if a.homeCache.fetchingShelves || a.songShelves != nil {
+		t.Fatal("manual request started before the cache could replace its state")
+	}
+	applyCache()
+	a.pl.Cache = nil
+	a.refreshView()
+	tt.Frame()
+	if err := tt.Click("更换歌曲推荐"); err != nil {
+		t.Fatal(err)
+	}
+	wait(t, posts, "manual refresh")()
+	if a.songShelves.loading || a.songShelves.shelves[0].Tracks[0].ID != 1001 {
+		t.Fatal("manual refresh did not replace the cached shelf")
+	}
+}
+
 // Returning from a shelf restores Home and refreshing releases the popped snapshot without interrupting playback.
 func TestSongShelfNavigationAndRefresh(t *testing.T) {
+	updated := []qqmusic.SongShelf{{Title: "更新后的歌曲推荐", Tracks: []qqmusic.Track{{ID: 1001, Name: "新的推荐歌曲"}}}}
 	requests := make(chan bool, 2)
 	real := readSongShelves
-	readSongShelves = func() ([]qqmusic.SongShelf, error) { requests <- true; return nil, nil }
+	readSongShelves = func() ([]qqmusic.SongShelf, error) { requests <- true; return updated, nil }
 	defer func() { readSongShelves = real }()
 	a := songShelfApp()
+	posts := make(chan func(), 4)
+	a.postFn = func(fn func()) { posts <- fn }
 	d := a.songShelves
 	snapshot := &d.shelves[0]
 	a.pl.Cue([]qqmusic.Track{{ID: 999, Name: "正在收听的歌曲", Duration: 180000}})
@@ -125,10 +170,12 @@ func TestSongShelfNavigationAndRefresh(t *testing.T) {
 	wait(t, requests, "recommendation refresh")
 	a.loadSongShelves()
 	if len(requests) != 0 || !d.loading || &d.shelves[0] != snapshot {
-		t.Fatal("refresh discarded the old shelves or started a duplicate request")
+		t.Fatalf("refresh discarded the old shelves or started a duplicate request: requests=%d loading=%v same=%v fetching=%v manual=%v seq=%d", len(requests), d.loading, &d.shelves[0] == snapshot, a.homeCache.fetchingShelves, a.homeCache.shelfManual, a.homeCache.shelvesSeq)
 	}
-	updated := []qqmusic.SongShelf{{Title: "更新后的歌曲推荐", Tracks: []qqmusic.Track{{ID: 1001, Name: "新的推荐歌曲"}}}}
-	a.songShelvesAnswered(d, updated, nil)
+	wait(t, posts, "recommendation result")()
+	if d.loading || !reflect.DeepEqual(d.shelves, updated) {
+		t.Fatal("manual refresh did not immediately publish the new shelves")
+	}
 	tt.Frame()
 	if !reflect.DeepEqual(a.pl.Queue(), queue) || !reflect.DeepEqual(a.daily, daily) {
 		t.Fatal("refresh changed playback or daily recommendations")
@@ -258,7 +305,7 @@ func TestSongShelfCarouselIndependentAndRefresh(t *testing.T) {
 		t.Fatal("another shelf's interaction reset the first shelf")
 	}
 	updated := append([]qqmusic.SongShelf(nil), d.shelves...)
-	a.songShelvesAnswered(d, updated, nil)
+	a.songShelvesFinished(a.homeGen, a.homeUID(), a.homeCache.shelvesSeq, time.Now(), true, d, updated, nil)
 	a.refreshView()
 	tt.Frame()
 	if err := tt.Click(d.shelves[0].Tracks[0].Name); err != nil {
@@ -432,7 +479,7 @@ func TestSongShelfRefreshFailureAndAccountChange(t *testing.T) {
 	pager.move(1)
 	a.shelfPagers = map[*qqmusic.SongShelf]*songShelfPager{snapshot: pager}
 	d.loading = true
-	a.songShelvesAnswered(d, nil, errors.New("offline"))
+	a.songShelvesFinished(a.homeGen, a.homeUID(), a.homeCache.shelvesSeq, time.Now(), true, d, nil, errors.New("offline"))
 	if d.loading || d.err == "" || &d.shelves[0] != snapshot || a.shelfPagers[snapshot] != pager || pager.page != 1 {
 		t.Fatal("failed refresh discarded the previous recommendations")
 	}
@@ -440,7 +487,7 @@ func TestSongShelfRefreshFailureAndAccountChange(t *testing.T) {
 	a.history = []route{{page: pageHome}, a.route}
 	a.pageState()
 	a.clearSongShelves()
-	a.songShelvesAnswered(d, []qqmusic.SongShelf{{Title: "Old account"}}, nil)
+	a.songShelvesFinished(a.homeGen, a.homeUID(), a.homeCache.shelvesSeq, time.Now(), true, d, []qqmusic.SongShelf{{Title: "Old account"}}, nil)
 	if a.songShelves != nil || a.shelfPagers != nil || a.route.page != pageHome || len(a.history) != 0 || len(a.pageStates) != 0 {
 		t.Fatal("account change retained personal recommendations or their navigation")
 	}

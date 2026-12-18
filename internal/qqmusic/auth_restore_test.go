@@ -372,6 +372,34 @@ func TestOversizedQQRenewalSurvivesRestart(t *testing.T) {
 	}
 }
 
+// LocalAccount exposes a usable positive UID and nickname from the in-memory session without a refresh or server lookup.
+func TestLocalAccount(t *testing.T) {
+	prior := sessionSnapshot()
+	t.Cleanup(func() { setSession(prior) })
+
+	setSession(Session{MusicID: "10001", MusicKey: "key", LoginType: 2, Nickname: "本地听众"})
+	if profile := LocalAccount(); profile == nil || profile.UserID != 10001 || profile.Nickname != "本地听众" {
+		t.Fatalf("usable session returned %+v", profile)
+	}
+
+	setSession(Session{MusicID: "10002", MusicKey: "key", LoginType: 2, Nickname: "", CreatedAt: 1, ExpiresIn: 1, RefreshToken: "refresh"})
+	if profile := LocalAccount(); profile == nil || profile.UserID != 10002 || profile.Nickname != "10002" {
+		t.Fatalf("refreshable expired session returned %+v", profile)
+	}
+
+	for _, session := range []Session{
+		{},
+		{MusicID: "not-a-uid", MusicKey: "key", LoginType: 2},
+		{MusicID: "-1", MusicKey: "key", LoginType: 2},
+		{MusicID: "10003", MusicKey: "key", LoginType: 2, CreatedAt: 1, ExpiresIn: 1},
+	} {
+		setSession(session)
+		if profile := LocalAccount(); profile != nil {
+			t.Fatalf("unusable session returned %+v", profile)
+		}
+	}
+}
+
 func TestSessionPersistenceSizeAndRedactedLogs(t *testing.T) {
 	t.Setenv("MYGO_ENV", "production")
 	b := bytes.Repeat([]byte("x"), maxSessionSize+1)

@@ -117,15 +117,16 @@ func TestStartupPreloadsPublicHomeCacheWhileAccountRestores(t *testing.T) {
 	})
 
 	gate := make(chan struct{})
-	oldRestore, oldRead := restoreLoginSession, readLoginAccount
+	oldRestore, oldLocal, oldRead := restoreLoginSession, readLocalLoginAccount, readLoginAccount
 	restoreLoginSession = func() (bool, error) { return true, nil }
+	readLocalLoginAccount = func() *qqmusic.Profile { return nil }
 	readLoginAccount = func() (*qqmusic.Profile, error) {
 		<-gate
 		return nil, nil
 	}
 	t.Cleanup(func() {
 		close(gate)
-		restoreLoginSession, readLoginAccount = oldRestore, oldRead
+		restoreLoginSession, readLocalLoginAccount, readLoginAccount = oldRestore, oldLocal, oldRead
 	})
 
 	posts := make(chan func(), 8)

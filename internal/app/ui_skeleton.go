@@ -96,19 +96,34 @@ func boneWidth(i int) float32 { return boneWidths[i%len(boneWidths)] }
 // Skeletons of the pages, shaped as homePage, chartsPage, trackRows and
 // the cards they show.
 
+// homeSkeleton fills the home sections below the daily card's slot.
 func (a *app) homeSkeleton(s shimmer) {
-	s.bone(dailyRadius).Style(style.Height(dailyHeight))
 	cards := a.columns(168)
-	if a.profile != nil {
+	if a.homeProfile() != nil {
 		a.songShelfSkeleton(s)
 		a.section("今日为你推荐")
 		a.playlistCardsSkeleton(s, cards, 168, false)
 	}
-	if a.profile != nil {
+	if a.homeProfile() != nil {
 		a.songShelfSkeleton(s)
 	}
 	a.section("精选歌单")
 	a.playlistCardsSkeleton(s, cards*2, 168, false)
+}
+
+func (a *app) mobileDailySkeleton(s shimmer) {
+	ui.Row().Key("daily-skeleton").Style(
+		mobileDailyLayout(), style.Width(style.Fill), style.NoShrink(true),
+		style.Background(radixSage(a.pal.dark, 3)),
+		style.BorderWidth(1), style.BorderColor(radixSage(a.pal.dark, 6)),
+	).Children(func() {
+		s.bone(11).Style(style.Width(76), style.Height(76), style.Margin(0, 12, 0, 0))
+		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(8), style.Align(style.Start), style.Justify(style.Center)).Children(func() {
+			s.bone(7).Style(style.Width(style.Percent(58)), style.Height(19))
+			s.bone(6).Style(style.Width(style.Percent(78)), style.Height(12))
+		})
+		s.bone(19).Style(style.Width(38), style.Height(38))
+	})
 }
 
 func (a *app) chartCardsSkeleton(s shimmer) {

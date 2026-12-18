@@ -10,37 +10,43 @@ import (
 	"lilt/internal/qqmusic"
 )
 
+// Each completed section is visible immediately and late replies from an older load are ignored.
 func TestHomePublishesSectionsIndependently(t *testing.T) {
 	a := newTestApp()
 	a.homeGen, a.homeLoading = 1, true
-	h := &homeLoad{gen: 1, at: time.Now(), pending: 4, cataloguePending: 2}
-	h.answered(a, func() { a.featured = []qqmusic.Playlist{{ID: 1}} }, nil, true)
+	a.homeCache = homeCacheState{hydrated: true, fetchingFeatured: true, fetchingCharts: true, fetchingDaily: true, fetchingRecommended: true}
+	at := time.Now()
+	a.homeFeaturedAnswered(1, 0, at, []qqmusic.Playlist{{ID: 1}}, nil)
 	if len(a.featured) != 1 || !a.homeLoading {
 		t.Fatal("first section waited for the remaining requests")
 	}
-	h.answered(a, func() { t.Fatal("failed section was published") }, errors.New("offline"), true)
-	if a.homeAt != h.at || a.homeErr != "" {
+	a.homeChartsAnswered(1, 0, at, nil, errors.New("offline"))
+	if a.homeCache.featuredAt != at || a.homeErr != "" || len(a.featured) != 1 {
 		t.Fatal("one failed catalogue discarded a successful section")
 	}
-	h.answered(a, func() { a.daily = []qqmusic.Track{{ID: 2}} }, nil, false)
-	h.answered(a, func() { a.recPlaylists = []qqmusic.Playlist{{ID: 3}} }, nil, false)
+	a.homeDailyAnswered(1, 0, at, []qqmusic.Track{{ID: 2}}, nil)
+	a.homeRecommendedAnswered(1, 0, at, []qqmusic.Playlist{{ID: 3}}, nil)
 	if a.homeLoading || len(a.daily) != 1 || len(a.recPlaylists) != 1 {
 		t.Fatal("home did not finish after all sections answered")
 	}
 	a.homeGen++
-	h.answered(a, func() { t.Fatal("stale home result was applied") }, nil, false)
+	a.homeDailyAnswered(1, 0, at, []qqmusic.Track{{ID: 4}}, nil)
+	if a.daily[0].ID != 2 {
+		t.Fatal("stale home result was applied")
+	}
 }
 
+// Failed requests keep previously loaded songs and leave them eligible for another refresh.
 func TestHomeFailuresPreserveLoadedSections(t *testing.T) {
 	a := newTestApp()
 	a.daily = []qqmusic.Track{{ID: 7}}
 	a.homeLoading = true
-	h := &homeLoad{pending: 3, cataloguePending: 2}
-	fail := func() { t.Fatal("failed section was applied") }
-	h.answered(a, fail, errors.New("offline"), true)
-	h.answered(a, fail, errors.New("offline"), true)
-	h.answered(a, fail, errors.New("offline"), false)
-	if a.homeLoading || a.homeErr == "" || len(a.daily) != 1 || !a.homeAt.IsZero() {
+	a.homeCache = homeCacheState{hydrated: true, fetchingFeatured: true, fetchingCharts: true, fetchingDaily: true}
+	at, err := time.Now(), errors.New("offline")
+	a.homeFeaturedAnswered(0, 0, at, nil, err)
+	a.homeChartsAnswered(0, 0, at, nil, err)
+	a.homeDailyAnswered(0, 0, at, nil, err)
+	if a.homeLoading || a.homeErr == "" || len(a.daily) != 1 || a.daily[0].ID != 7 || !a.homeCache.dailyAt.IsZero() {
 		t.Fatal("failed refresh lost loaded data or was marked fresh")
 	}
 }
