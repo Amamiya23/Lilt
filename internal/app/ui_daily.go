@@ -779,6 +779,8 @@ func (a *app) dailyCardDate(now time.Time) time.Time {
 	return now.In(beijing)
 }
 
+const dailyRetryInterval = time.Minute
+
 // A page left open across midnight receives no navigation or focus event.
 func (a *app) watchDailyRollover() {
 	c := ui.Current()
@@ -786,7 +788,16 @@ func (a *app) watchDailyRollover() {
 	var schedule func()
 	schedule = func() {
 		now := c.Now()
-		cancel = c.After(beijingMidnight(now).AddDate(0, 0, 1).Sub(now), func() {
+		next := beijingMidnight(now).AddDate(0, 0, 1)
+		if retry := a.homeCache.dailyRetryAt; !retry.IsZero() && retry.Before(next) {
+			next = retry
+		}
+		delay := next.Sub(now)
+		if delay < 0 {
+			delay = 0
+		}
+		cancel = c.After(delay, func() {
+			a.homeCache.dailyRetryAt = time.Time{}
 			schedule()
 			a.freshenHome()
 		})

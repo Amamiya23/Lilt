@@ -744,7 +744,7 @@ func (a *app) centered(err string, retry func()) {
 var (
 	homeFeatured    = qqmusic.FeaturedPlaylists
 	homeCharts      = qqmusic.Charts
-	homeDaily       = qqmusic.DailySongs
+	homeDaily       = qqmusic.DailySongsUpdated
 	homeRecommended = qqmusic.RecommendedPlaylists
 )
 

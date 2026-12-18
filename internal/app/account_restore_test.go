@@ -282,7 +282,7 @@ func TestAccountRecoveryClearsLoginPlaybackError(t *testing.T) {
 	oldShelves, oldPlaylists, oldLiked := readSongShelves, userPlaylists, readLikedIDs
 	homeFeatured = func(int) ([]qqmusic.Playlist, error) { return nil, nil }
 	homeCharts = func() ([]qqmusic.Playlist, error) { return nil, nil }
-	homeDaily = func() ([]qqmusic.Track, error) { return nil, nil }
+	homeDaily = func() ([]qqmusic.Track, time.Time, error) { return nil, time.Time{}, nil }
 	homeRecommended = func() ([]qqmusic.Playlist, error) { return nil, nil }
 	readSongShelves = func() ([]qqmusic.SongShelf, error) { return nil, nil }
 	userPlaylists = func(int64) ([]qqmusic.Playlist, []qqmusic.Playlist, error) { return nil, nil, nil }

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"testing"
+	"time"
 )
 
 func fakeLibraryRPC(t *testing.T, fn func(string, map[string]json.RawMessage) any) {
@@ -688,5 +689,27 @@ func TestLikedIDsRejectsIncompletePrefetch(t *testing.T) {
 	})
 	if _, err := LikedIDs(10001); err == nil {
 		t.Fatal("expected error when prefetched pages still leave liked list incomplete")
+	}
+}
+
+// Daily songs carry the server's generation time so a pre-update response is not treated as today's.
+func TestDailySongsUpdated(t *testing.T) {
+	const generated = int64(1797523752)
+	fakeLibraryRPC(t, func(method string, param map[string]json.RawMessage) any {
+		if method != "uniform_get_Dissinfo" || string(param["dirid"]) != "202" {
+			t.Errorf("unexpected daily request %s %v", method, string(param["dirid"]))
+		}
+		return map[string]any{
+			"code":     0,
+			"dirinfo":  map[string]any{"dirid": 202, "mtime": generated},
+			"songlist": []any{map[string]any{"id": 42, "mid": "daily42", "name": "Daily song"}},
+		}
+	})
+	songs, updated, err := DailySongsUpdated()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(songs) != 1 || songs[0].ID != 42 || !updated.Equal(time.Unix(generated, 0)) {
+		t.Fatalf("daily songs or update time = %+v, %v", songs, updated)
 	}
 }

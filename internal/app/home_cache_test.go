@@ -145,7 +145,7 @@ func TestDailyRollover(t *testing.T) {
 		defer func() { homeFeatured, homeCharts, homeDaily = featured, charts, daily }()
 		homeFeatured = func(int) ([]qqmusic.Playlist, error) { return nil, nil }
 		homeCharts = func() ([]qqmusic.Playlist, error) { return nil, nil }
-		homeDaily = func() ([]qqmusic.Track, error) { return []qqmusic.Track{{ID: 2}}, nil }
+		homeDaily = func() ([]qqmusic.Track, time.Time, error) { return []qqmusic.Track{{ID: 2}}, time.Time{}, nil }
 		posted := make(chan func(), 8)
 		a.postFn = func(fn func()) { posted <- fn }
 		view := ui.NewTesterWith(a.watchDailyRollover, 100, 100, ui.TesterOptions{Now: time.Now()})
@@ -161,6 +161,59 @@ func TestDailyRollover(t *testing.T) {
 		}
 		if a.daily[0].ID != 2 || a.dailyCardDate(time.Now()).Day() != midnight.Day() {
 			t.Fatal("songs and date did not advance together")
+		}
+	})
+}
+
+// Old cached daily lists without the trusted timestamp marker refresh instead of keeping a stale midnight snapshot.
+func TestLegacyDailyCacheIsNotTrusted(t *testing.T) {
+	now := time.Now()
+	a := newTestApp()
+	a.homeGen = 1
+	a.applyHomeSnapshot(1, &qqmusic.Profile{UserID: 10}, player.CachedHomeCatalog{}, player.CachedHomeFeed{
+		Daily: []qqmusic.Track{{ID: 1}}, DailyAt: now,
+	})
+	if len(a.daily) != 1 || !a.homeCache.dailyAt.IsZero() {
+		t.Fatalf("legacy daily cache was trusted: daily=%v dailyAt=%v", a.daily, a.homeCache.dailyAt)
+	}
+}
+
+// A daily list QQ generated the previous day must keep its old date right after midnight and retry until the server updates.
+func TestDailyRolloverRetriesStaleServerList(t *testing.T) {
+	stubRolloverRecommendations(t)
+	synctest.Test(t, func(t *testing.T) {
+		midnight := beijingMidnight(time.Now()).AddDate(0, 0, 1)
+		time.Sleep(time.Until(midnight))
+		a := newTestApp()
+		a.profile = &qqmusic.Profile{UserID: 1}
+		a.homeCache = homeCacheState{hydrated: true, uid: 1, fetchingDaily: true, featuredAt: time.Now(), chartsAt: time.Now(), playlistsAt: time.Now(), shelvesAt: time.Now()}
+		a.homeCache.dailyAt = midnight.Add(-time.Hour)
+		a.daily = []qqmusic.Track{{ID: 1}}
+		a.homeDailyAnswered(0, 1, time.Now(), []qqmusic.Track{{ID: 1}}, midnight.Add(-23*time.Hour), nil)
+		if !dailyRenewed(a.homeCache.dailyAt, time.Now()) || a.homeCache.dailyRetryAt.IsZero() || a.dailyCardDate(time.Now()).Day() != midnight.AddDate(0, 0, -1).Day() {
+			t.Fatalf("stale server daily was marked fresh: dailyAt=%v retryAt=%v", a.homeCache.dailyAt, a.homeCache.dailyRetryAt)
+		}
+
+		featured, charts, daily := homeFeatured, homeCharts, homeDaily
+		defer func() { homeFeatured, homeCharts, homeDaily = featured, charts, daily }()
+		homeFeatured = func(int) ([]qqmusic.Playlist, error) { return nil, nil }
+		homeCharts = func() ([]qqmusic.Playlist, error) { return nil, nil }
+		calls := 0
+		homeDaily = func() ([]qqmusic.Track, time.Time, error) {
+			calls++
+			return []qqmusic.Track{{ID: 2}}, midnight.Add(9 * time.Minute), nil
+		}
+		posted := make(chan func(), 8)
+		a.postFn = func(fn func()) { posted <- fn }
+		view := ui.NewTesterWith(a.watchDailyRollover, 100, 100, ui.TesterOptions{Now: time.Now()})
+		defer view.Close()
+		view.Advance(dailyRetryInterval)
+		synctest.Wait()
+		for len(posted) > 0 {
+			(<-posted)()
+		}
+		if calls != 1 || a.daily[0].ID != 2 || dailyRenewed(a.homeCache.dailyAt, time.Now()) || !a.homeCache.dailyRetryAt.IsZero() {
+			t.Fatalf("daily retry did not replace the stale list: calls=%d daily=%v dailyAt=%v retryAt=%v", calls, a.daily, a.homeCache.dailyAt, a.homeCache.dailyRetryAt)
 		}
 	})
 }
@@ -185,8 +238,8 @@ func TestHomeLoadAcrossMidnight(t *testing.T) {
 			defer func() { homeFeatured, homeCharts, homeDaily = featured, charts, daily }()
 			homeFeatured = func(int) ([]qqmusic.Playlist, error) { return []qqmusic.Playlist{{ID: 1}}, nil }
 			homeCharts = func() ([]qqmusic.Playlist, error) { return []qqmusic.Playlist{{ID: 2}}, nil }
-			homeDaily = func() ([]qqmusic.Track, error) {
-				return []qqmusic.Track{{ID: int64(time.Now().In(beijing).Day())}}, nil
+			homeDaily = func() ([]qqmusic.Track, time.Time, error) {
+				return []qqmusic.Track{{ID: int64(time.Now().In(beijing).Day())}}, time.Time{}, nil
 			}
 			posted := make(chan func(), 8)
 			a.postFn = func(fn func()) { posted <- fn }
@@ -455,7 +508,7 @@ func TestHomeBootShowsFullCachedAccountBeforeValidation(t *testing.T) {
 			contentCalls := make(chan string, 5)
 			homeFeatured = func(int) ([]qqmusic.Playlist, error) { contentCalls <- "featured"; return nil, nil }
 			homeCharts = func() ([]qqmusic.Playlist, error) { contentCalls <- "charts"; return nil, nil }
-			homeDaily = func() ([]qqmusic.Track, error) { contentCalls <- "daily"; return nil, nil }
+			homeDaily = func() ([]qqmusic.Track, time.Time, error) { contentCalls <- "daily"; return nil, time.Time{}, nil }
 			homeRecommended = func() ([]qqmusic.Playlist, error) { contentCalls <- "recommended"; return nil, nil }
 			readSongShelves = func() ([]qqmusic.SongShelf, error) { contentCalls <- "shelves"; return nil, nil }
 			t.Cleanup(func() {
@@ -530,7 +583,7 @@ func TestHomeFreshCacheSkipsRequests(t *testing.T) {
 	calls := make(chan string, 1)
 	homeFeatured = func(int) ([]qqmusic.Playlist, error) { calls <- "featured"; return nil, nil }
 	homeCharts = func() ([]qqmusic.Playlist, error) { calls <- "charts"; return nil, nil }
-	homeDaily = func() ([]qqmusic.Track, error) { calls <- "daily"; return nil, nil }
+	homeDaily = func() ([]qqmusic.Track, time.Time, error) { calls <- "daily"; return nil, time.Time{}, nil }
 	homeRecommended = func() ([]qqmusic.Playlist, error) { calls <- "recommended"; return nil, nil }
 	readSongShelves = func() ([]qqmusic.SongShelf, error) { calls <- "shelves"; return nil, nil }
 	t.Cleanup(func() {
@@ -619,7 +672,7 @@ func TestHomeDailyRetryAfterOfflinePreview(t *testing.T) {
 	local := a.homeAccount
 	readLocalLoginAccount = func() *qqmusic.Profile { return local }
 	readLoginAccount = func() (*qqmusic.Profile, error) { return local, nil }
-	homeDaily = func() ([]qqmusic.Track, error) { return []qqmusic.Track{{ID: 701}}, nil }
+	homeDaily = func() ([]qqmusic.Track, time.Time, error) { return []qqmusic.Track{{ID: 701}}, time.Time{}, nil }
 	stubHomeSidebarReads(t)
 	posts := make(chan func(), 8)
 	a.postFn = func(fn func()) { posts <- fn }
@@ -760,9 +813,9 @@ func TestHomeRefreshDefersFeaturedAndShelvesUntilHomeEntry(t *testing.T) {
 		calls <- "charts"
 		return []qqmusic.Playlist{{ID: 22, Name: "新榜单"}}, nil
 	}
-	homeDaily = func() ([]qqmusic.Track, error) {
+	homeDaily = func() ([]qqmusic.Track, time.Time, error) {
 		calls <- "daily"
-		return []qqmusic.Track{{ID: 33, Name: "新日推"}}, nil
+		return []qqmusic.Track{{ID: 33, Name: "新日推"}}, time.Time{}, nil
 	}
 	homeRecommended = func() ([]qqmusic.Playlist, error) {
 		calls <- "recommended"
@@ -883,10 +936,10 @@ func TestHomeLateAccountResponseDoesNotCrossAccounts(t *testing.T) {
 	unexpected := make(chan string, 4)
 	homeFeatured = func(int) ([]qqmusic.Playlist, error) { unexpected <- "featured"; return nil, nil }
 	homeCharts = func() ([]qqmusic.Playlist, error) { unexpected <- "charts"; return nil, nil }
-	homeDaily = func() ([]qqmusic.Track, error) {
+	homeDaily = func() ([]qqmusic.Track, time.Time, error) {
 		reply := make(chan []qqmusic.Track, 1)
 		dailyCalls <- reply
-		return <-reply, nil
+		return <-reply, time.Time{}, nil
 	}
 	homeRecommended = func() ([]qqmusic.Playlist, error) { unexpected <- "recommended"; return nil, nil }
 	readSongShelves = func() ([]qqmusic.SongShelf, error) { unexpected <- "shelves"; return nil, nil }

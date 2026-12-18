@@ -24,13 +24,13 @@ func TestHomePublishesSectionsIndependently(t *testing.T) {
 	if a.homeCache.featuredAt != at || a.homeErr != "" || len(a.featured) != 1 {
 		t.Fatal("one failed catalogue discarded a successful section")
 	}
-	a.homeDailyAnswered(1, 0, at, []qqmusic.Track{{ID: 2}}, nil)
+	a.homeDailyAnswered(1, 0, at, []qqmusic.Track{{ID: 2}}, time.Time{}, nil)
 	a.homeRecommendedAnswered(1, 0, at, []qqmusic.Playlist{{ID: 3}}, nil)
 	if a.homeLoading || len(a.daily) != 1 || len(a.recPlaylists) != 1 {
 		t.Fatal("home did not finish after all sections answered")
 	}
 	a.homeGen++
-	a.homeDailyAnswered(1, 0, at, []qqmusic.Track{{ID: 4}}, nil)
+	a.homeDailyAnswered(1, 0, at, []qqmusic.Track{{ID: 4}}, time.Time{}, nil)
 	if a.daily[0].ID != 2 {
 		t.Fatal("stale home result was applied")
 	}
@@ -45,7 +45,7 @@ func TestHomeFailuresPreserveLoadedSections(t *testing.T) {
 	at, err := time.Now(), errors.New("offline")
 	a.homeFeaturedAnswered(0, 0, at, nil, err)
 	a.homeChartsAnswered(0, 0, at, nil, err)
-	a.homeDailyAnswered(0, 0, at, nil, err)
+	a.homeDailyAnswered(0, 0, at, nil, time.Time{}, err)
 	if a.homeLoading || a.homeErr == "" || len(a.daily) != 1 || a.daily[0].ID != 7 || !a.homeCache.dailyAt.IsZero() {
 		t.Fatal("failed refresh lost loaded data or was marked fresh")
 	}
@@ -65,7 +65,7 @@ func TestHomeRequestsRunConcurrently(t *testing.T) {
 	}
 	homeFeatured = func(int) ([]qqmusic.Playlist, error) { wait(); return nil, nil }
 	homeCharts = func() ([]qqmusic.Playlist, error) { wait(); return nil, nil }
-	homeDaily = func() ([]qqmusic.Track, error) { wait(); return nil, nil }
+	homeDaily = func() ([]qqmusic.Track, time.Time, error) { wait(); return nil, time.Time{}, nil }
 	homeRecommended = func() ([]qqmusic.Playlist, error) { wait(); return nil, nil }
 	defer func() {
 		close(release)

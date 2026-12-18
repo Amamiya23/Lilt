@@ -14,6 +14,7 @@ type homeCacheState struct {
 	hydrated, hydrating                                   bool
 	uid                                                   int64
 	featuredAt, chartsAt, dailyAt, playlistsAt, shelvesAt time.Time
+	dailyRetryAt                                          time.Time
 
 	fetchingFeatured, fetchingCharts, fetchingDaily, fetchingRecommended, fetchingShelves bool
 	shelfManual                                                                           bool
@@ -222,7 +223,9 @@ func (a *app) applyHomeSnapshot(gen int, profile *qqmusic.Profile, catalog playe
 	}
 	if len(feed.Daily) > 0 {
 		a.daily = slices.Clone(feed.Daily)
-		state.dailyAt = feed.DailyAt
+		if feed.DailyVersion >= player.HomeFeedDailyVersion {
+			state.dailyAt = feed.DailyAt
+		}
 	} else if !ownerChanged && len(a.daily) > 0 {
 		state.dailyAt = oldState.dailyAt
 	} else {
@@ -320,10 +323,11 @@ func (a *app) refreshHomeNeeds() {
 	if a.profile != nil && a.profile.UserID == uid {
 		if !st.fetchingDaily && !homeFresh(len(a.daily), st.dailyAt, now, 0, true) {
 			st.fetchingDaily = true
+			st.dailyRetryAt = time.Time{}
 			fetch := homeDaily
 			go func() {
-				items, err := fetch()
-				a.post(func() { a.homeDailyAnswered(gen, uid, now, items, err) })
+				items, updated, err := fetch()
+				a.post(func() { a.homeDailyAnswered(gen, uid, now, items, updated, err) })
 			}()
 		}
 		if !st.fetchingRecommended && !homeFresh(len(a.recPlaylists), st.playlistsAt, now, 0, true) {
@@ -387,14 +391,23 @@ func (a *app) homeChartsAnswered(gen int, uid int64, at time.Time, items []qqmus
 	}
 }
 
-func (a *app) homeDailyAnswered(gen int, uid int64, at time.Time, items []qqmusic.Track, err error) {
+func (a *app) homeDailyAnswered(gen int, uid int64, at time.Time, items []qqmusic.Track, updated time.Time, err error) {
 	if !a.homeAnswerValid(gen, uid) {
 		return
 	}
 	a.homeCache.fetchingDaily = false
 	if err == nil && len(items) > 0 {
+		stamp := at
+		if !updated.IsZero() {
+			stamp = updated
+		}
 		a.daily = items
-		a.homeCache.dailyAt = at
+		a.homeCache.dailyAt = stamp
+		if dailyRenewed(stamp, time.Now()) {
+			a.homeCache.dailyRetryAt = time.Now().Add(dailyRetryInterval)
+		} else {
+			a.homeCache.dailyRetryAt = time.Time{}
+		}
 		a.persistHome()
 	}
 	a.settleHome()

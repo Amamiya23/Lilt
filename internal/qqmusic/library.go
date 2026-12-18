@@ -121,17 +121,31 @@ func savedPlaylists(encryptUin string) ([]Playlist, error) {
 
 func libraryMore(o object) bool { return number(o, "hasmore") == 1 || string(o["hasmore"]) == "true" }
 func DailySongs() ([]Track, error) {
+	tracks, _, err := DailySongsUpdated()
+	return tracks, err
+}
+
+// DailySongsUpdated also returns when QQ generated the list. Right after
+// Beijing midnight the server can still return yesterday's songs; that update
+// time lets callers keep retrying instead of caching them as today's.
+func DailySongsUpdated() ([]Track, time.Time, error) {
 	if _, err := signedSession(); err != nil {
-		return nil, err
+		return nil, time.Time{}, err
 	}
 	var data object
 	if err := rpc("music.srfDissInfo.aiDissInfo", "uniform_get_Dissinfo", map[string]any{"dirid": 202, "optype": 3, "tag": 1, "userinfo": 0, "pic_dpi": 300}, &data); err != nil {
-		return nil, err
+		return nil, time.Time{}, err
 	}
 	if code, ok := data["code"]; ok && string(code) != "0" {
-		return nil, fmt.Errorf("qqmusic: daily songs code %s", code)
+		return nil, time.Time{}, fmt.Errorf("qqmusic: daily songs code %s", code)
 	}
-	return convertTracks(objects(data, "songlist")), nil
+	var updated time.Time
+	if info := obj(data["dirinfo"]); info != nil {
+		if sec := number(info, "mtime"); sec > 0 {
+			updated = time.Unix(sec, 0)
+		}
+	}
+	return convertTracks(objects(data, "songlist")), updated, nil
 }
 
 func LikedIDs(uid int64) ([]int64, error) {

@@ -45,9 +45,15 @@ type CachedHomeCatalog struct {
 	ChartsAt   time.Time
 }
 
+// HomeFeedDailyVersion marks cached daily lists whose timestamp is trusted.
+// Older feeds stamped the local fetch time, which could record yesterday's
+// list at midnight as today's.
+const HomeFeedDailyVersion = 1
+
 type CachedHomeFeed struct {
 	Daily          []qqmusic.Track
 	DailyAt        time.Time
+	DailyVersion   int `json:"dailyVersion,omitempty"`
 	RecPlaylists   []qqmusic.Playlist
 	RecPlaylistsAt time.Time
 	SongShelves    []qqmusic.SongShelf
@@ -104,6 +110,7 @@ func (c *Cache) LookupHomeFeed(uid int64) (v CachedHomeFeed, ok bool) {
 	return
 }
 func (c *Cache) KeepHomeFeed(uid int64, v CachedHomeFeed) bool {
+	v.DailyVersion = HomeFeedDailyVersion
 	return c != nil && uid >= 0 && c.keepJSON(c.homeFeedPath(uid), v)
 }
 func (c *Cache) likedIDsPath(uid int64) string {
