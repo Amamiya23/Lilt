@@ -53,7 +53,7 @@ func (a *app) mobileView() {
 			a.mobilePageShell().Children(func() {
 				ui.DynamicOn(func() bool { a.viewRevision(); return a.route.page == pageSearch }, func(search bool) {
 					if search {
-						a.phoneSearchField()
+						a.mobileSearchField()
 					}
 				})
 				ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Overflow(s.Clip)).Children(func() {
@@ -62,7 +62,7 @@ func (a *app) mobileView() {
 						if settings {
 							ui.DynamicOn(func() bool { a.viewRevision(); return a.pal.dark }, func(bool) {
 								a.setPageScroll(nil)
-								a.phoneTitle()
+								a.mobileTitle()
 								a.mobileSettings()
 							})
 							return
@@ -83,7 +83,7 @@ func (a *app) mobileView() {
 							case pageSearch:
 								a.searchPage()
 							default:
-								a.phoneTitle()
+								a.mobileTitle()
 								a.renderContent()
 							}
 						})
@@ -114,13 +114,13 @@ func (a *app) mobileView() {
 					edge.Repaint()
 				})
 			})
-			ui.DynamicOn(func() bool { a.viewRevision(); return a.pal.dark }, func(bool) { a.phoneDock(mode) })
+			ui.DynamicOn(func() bool { a.viewRevision(); return a.pal.dark }, func(bool) { a.mobileDock(mode) })
 		})
 	})
 	ui.Show(func() bool { return a.npOpenTarget() || reveal.Get() > 0 }, func() {
 		a.mobilePlayer(mode, reveal)
 	})
-	a.phoneSheet()
+	a.mobileSongSheet()
 	ui.DynamicOn(func() bool { a.viewRevision(); return a.pal.dark }, func(bool) {
 		a.loginDialog()
 		a.signOutDialog()
@@ -164,9 +164,9 @@ func (a *app) mobilePageShell() ui.Element {
 			x, duration = 32, 220*time.Millisecond
 		case next.depth < prev.depth:
 			x = -22
-		case next.depth == 0 && phoneTabIndex(next.page) > phoneTabIndex(prev.page):
+		case next.depth == 0 && mobileTabIndex(next.page) > mobileTabIndex(prev.page):
 			x = 18
-		case next.depth == 0 && phoneTabIndex(next.page) < phoneTabIndex(prev.page):
+		case next.depth == 0 && mobileTabIndex(next.page) < mobileTabIndex(prev.page):
 			x = -18
 		default:
 			return
@@ -179,7 +179,7 @@ func (a *app) mobilePageShell() ui.Element {
 		ui.LivePose(func() s.Transform { return s.Transform{X: offset.Get() * (1 - progress.Get())} }))
 }
 
-func (a *app) phoneTitle() {
+func (a *app) mobileTitle() {
 	safe := ui.Current().SafeArea()
 	title := map[pageKind]string{pageSettings: "设置", pageDaily: "每日推荐", pagePlaylist: "歌单", pageArtist: "歌手", pageAlbum: "专辑", pageUser: "个人主页", pagePurchased: "已购音乐", pageSongShelf: "歌曲推荐"}[a.route.page]
 	if a.route.page == pagePlaylist && a.isLikedPlaylist(a.route.id) {
@@ -195,47 +195,70 @@ func (a *app) phoneTitle() {
 }
 
 const (
-	phoneBarHeight = 54
-	phoneBottom    = 12
-	phoneNavWidth  = 114
+	mobileBarHeight = 54
+	mobileBottom    = 12
+	mobileNavWidth  = 114
 )
 
 func (a *app) mobileBottomInset() float32 {
-	return float32(phoneBarHeight + phoneBottom + 14)
+	return float32(mobileBarHeight + mobileBottom + 14)
 }
 
-func (a *app) phoneDock(mode *ui.Signal[int]) {
+func (a *app) mobileInsets() (top, bottom float32) {
+	return 0, a.mobileBottomInset() + ui.Current().SafeArea().Get().Bottom
+}
+
+func (a *app) mobileListInset() float32 {
+	return 12
+}
+
+func (a *app) mobileToastInsets(npOpen bool) (left, bottom float32) {
+	if !npOpen {
+		return 0, a.mobileBottomInset()
+	}
+	return 0, 80
+}
+
+func (a *app) mobileDialogBack(panel ui.Element, close func()) {
+	panel.OverlayShortcut(0, ui.KeyBack, close)
+}
+
+func (a *app) mobileProfileHeaderSize() (size, font float32) {
+	return 88, 21
+}
+
+func (a *app) mobileDock(mode *ui.Signal[int]) {
 	safe := ui.Current().SafeArea()
 	ui.Row().PassThrough(true).Style(
 		s.Position(s.Absolute), s.Left(16), s.Right(16),
-		s.Bottom(func() float32 { return phoneBottom + safe.Get().Bottom }),
+		s.Bottom(func() float32 { return mobileBottom + safe.Get().Bottom }),
 		s.Align(s.Center),
 	).Children(func() {
 		ui.DynamicOn(func() bool { a.viewRevision(); return a.pl.Current() != nil }, func(playing bool) {
-			row := ui.Row().Style(s.Width(s.Fill), s.Height(phoneBarHeight), s.Align(s.Center))
+			row := ui.Row().Style(s.Width(s.Fill), s.Height(mobileBarHeight), s.Align(s.Center))
 			if playing {
 				row.Style(s.Justify(s.SpaceBetween), s.Gap(10))
 			} else {
 				row.Style(s.Justify(s.Center))
 			}
 			row.Children(func() {
-				a.phoneNav()
+				a.mobileNav()
 				if playing {
-					a.phoneMini(mode)
+					a.mobileMini(mode)
 				}
 			})
 		})
 	})
 }
 
-func phoneGlass(dark bool, radius float32, padding s.Attr, body func()) ui.Element {
+func mobileGlass(dark bool, radius float32, padding s.Attr, body func()) ui.Element {
 	fill, rim := radixPaper.Alpha(.48), white.Alpha(.82)
 	shadow := s.BoxShadow{Y: 6, Blur: 18, Spread: -6, Color: radixInk.Alpha(.10)}
 	if dark {
 		fill, rim = radixSage(true, 2).Alpha(.46), white.Alpha(.20)
 		shadow = s.BoxShadow{Y: 8, Blur: 22, Spread: -6, Color: radixInk.Alpha(.34)}
 	}
-	el := ui.Row().Style(s.Height(phoneBarHeight), padding, s.Align(s.Center), s.Radius(radius), s.Shadow(shadow)).Material(glass.Blur{Radius: 18})
+	el := ui.Row().Style(s.Height(mobileBarHeight), padding, s.Align(s.Center), s.Radius(radius), s.Shadow(shadow)).Material(glass.Blur{Radius: 18})
 	el.Children(func() {
 		ui.Box().IgnoreInput(true).Style(fullPlaybackLayer(), s.Radius(radius), s.Background(fill), s.BorderWidth(1), s.BorderColor(rim))
 		body()
@@ -243,7 +266,7 @@ func phoneGlass(dark bool, radius float32, padding s.Attr, body func()) ui.Eleme
 	return el
 }
 
-var phoneTabs = [...]struct {
+var mobileTabs = [...]struct {
 	label      string
 	icon       *ui.SVG
 	activeIcon *ui.SVG
@@ -253,8 +276,8 @@ var phoneTabs = [...]struct {
 	{"我的", iconLibrary, iconLibraryActive, pageLibrary},
 }
 
-func phoneTabIndex(root pageKind) int {
-	for i, tab := range phoneTabs {
+func mobileTabIndex(root pageKind) int {
+	for i, tab := range mobileTabs {
 		if root == tab.page {
 			return i
 		}
@@ -262,9 +285,9 @@ func phoneTabIndex(root pageKind) int {
 	return 0
 }
 
-func (a *app) phoneNav() {
+func (a *app) mobileNav() {
 	c, p := ui.Current(), a.pal
-	index := ui.NewMemo(func() int { a.viewRevision(); return phoneTabIndex(a.root().page) })
+	index := ui.NewMemo(func() int { a.viewRevision(); return mobileTabIndex(a.root().page) })
 	slide := ui.NewAnimated(float32(index.Peek()), segmentMotion)
 	ui.Watch(index.Get, func(i, _ int) {
 		if c.Preferences().ReduceMotion {
@@ -274,17 +297,17 @@ func (a *app) phoneNav() {
 		}
 	})
 	const buttonW = 52
-	nav := phoneGlass(p.dark, phoneBarHeight/2, s.Padding(5), func() {
-		track := ui.Row().Style(s.Width(buttonW*len(phoneTabs)), s.Height(s.Fill), s.Align(s.Stretch))
+	nav := mobileGlass(p.dark, mobileBarHeight/2, s.Padding(5), func() {
+		track := ui.Row().Style(s.Width(buttonW*len(mobileTabs)), s.Height(s.Fill), s.Align(s.Stretch))
 		track.Children(func() {
 			pill := radixGreen(p.dark, 3).Alpha(.82)
 			if p.dark {
 				pill = radixGreen(true, 4).Alpha(.72)
 			}
 			ui.Box().PassThrough(true).Style(s.Position(s.Absolute), s.Top(0), s.Bottom(0), s.Left(0), s.Width(buttonW), s.Radius(22), s.Background(pill), ui.LivePose(func() s.Transform {
-				return s.Transform{X: slide.Get() * track.Size().Get().Width / float32(len(phoneTabs))}
+				return s.Transform{X: slide.Get() * track.Size().Get().Width / float32(len(mobileTabs))}
 			}))
-			for i, tab := range phoneTabs {
+			for i, tab := range mobileTabs {
 				active := func() bool { return index.Get() == i }
 				ui.ButtonBase().Label(tab.label).AccessSelected(active).Style(
 					s.Width(buttonW), s.Height(s.Fill), s.Gap(0), s.Justify(s.Center), s.Align(s.Center),
@@ -307,15 +330,15 @@ func (a *app) phoneNav() {
 			}
 		})
 	})
-	nav.Style(s.Width(phoneNavWidth), s.NoShrink(true))
+	nav.Style(s.Width(mobileNavWidth), s.NoShrink(true))
 }
 
-func (a *app) phoneMini(mode *ui.Signal[int]) {
+func (a *app) mobileMini(mode *ui.Signal[int]) {
 	c, p := ui.Current(), a.pal
 	pos := a.playbackPosition()
-	mini := phoneGlass(p.dark, phoneBarHeight/2, s.Padding(0, 7, 0, 8), func() {
+	mini := mobileGlass(p.dark, mobileBarHeight/2, s.Padding(0, 7, 0, 8), func() {
 		area := ui.ButtonBase().Label("正在播放").Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Overflow(s.Clip))
-		offset := a.phoneMiniSwipe(area, func() { mode.Set(0); a.setNowPlaying(true) })
+		offset := a.mobileMiniSwipe(area, func() { mode.Set(0); a.setNowPlaying(true) })
 		area.Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Gap(8), ui.LivePose(func() s.Transform { return s.Transform{X: offset.Get()} }), ui.LiveOpacity(func() float32 { return 1 - .35*clamp01(abs32(offset.Get())/100) })).Children(func() {
 				ui.Dynamic(func() {
@@ -387,11 +410,11 @@ func (a *app) phoneMini(mode *ui.Signal[int]) {
 	})
 	mini.Style(s.Gap(4), s.NoShrink(true), s.Width(func() s.Length {
 		w := c.Size().Get().Width
-		return s.Px(min(204, max(168, w-16*2-phoneNavWidth-14)))
+		return s.Px(min(204, max(168, w-16*2-mobileNavWidth-14)))
 	}))
 }
 
-func (a *app) phoneMiniSwipe(area ui.Element, tap func()) *ui.Animated {
+func (a *app) mobileMiniSwipe(area ui.Element, tap func()) *ui.Animated {
 	c := ui.Current()
 	offset := ui.NewAnimated(0, playerSpring)
 	var start ui.Point
@@ -456,7 +479,24 @@ func (a *app) phoneMiniSwipe(area ui.Element, tap func()) *ui.Animated {
 	return offset
 }
 
-func (a *app) phoneSearchField() {
+func (a *app) mobileSearchRoute(r route) {
+	a.nowPlaying = false
+	if a.route.page == pageSearch {
+		a.show(r)
+	} else {
+		a.open(r)
+	}
+}
+
+func (a *app) mobileSearchHistoryBottom() float32 {
+	return a.mobileBottomInset()
+}
+
+func (a *app) mobileSearchHistoryPadding() s.Attr {
+	return s.Padding(8, 12)
+}
+
+func (a *app) mobileSearchField() {
 	safe := ui.Current().SafeArea()
 	if a.searchDraft == nil {
 		a.searchDraft = ui.NewSignal(a.query)
@@ -489,7 +529,7 @@ func (a *app) phoneSearchField() {
 	})
 }
 
-func (a *app) phoneSearchTabs() {
+func (a *app) mobileSearchTabs() {
 	if a.route.query == "" {
 		return
 	}

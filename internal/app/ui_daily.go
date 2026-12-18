@@ -817,12 +817,7 @@ func (a *app) dailyPage() {
 	now := a.dailyCardDate(c.Now())
 	songs := a.daily
 	if a.mobile {
-		if loading {
-			s := a.pageShimmer()
-			a.trackSkeleton(s, true, func() { a.phoneCollectionSkeleton(s) })
-			return
-		}
-		a.trackRows(songs, true, func() { a.phoneCollection("每日推荐", "每日推荐", "", songs) })
+		a.mobileDailyPage(loading, songs)
 		return
 	}
 	s := a.pageShimmer()

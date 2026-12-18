@@ -47,7 +47,7 @@ func (a *app) searchTab(kind qqmusic.SearchType) {
 
 func (a *app) searchHeader() {
 	if a.mobile {
-		a.phoneSearchTabs()
+		a.mobileSearchTabs()
 		return
 	}
 	p := a.pal
@@ -129,7 +129,7 @@ func (a *app) searchHistory() {
 			})
 			bottom := float32(12)
 			if a.mobile {
-				bottom = a.mobileBottomInset()
+				bottom = a.mobileSearchHistoryBottom()
 			}
 			scroll := ui.ScrollView().Key(state).TrackScroll(state).ScrollbarStyle(bar).Style(s.Grow(1), s.MinHeight(0), s.Padding(0, bar.TrackWidth, bottom, 0))
 			allowHover := scrollHoverAllowed(scroll, state.Y)
@@ -148,7 +148,7 @@ func (a *app) searchHistory() {
 	}
 	padding := s.Padding(pageGap, pagePad-12, playerBarHeight, pagePad-12)
 	if a.mobile {
-		padding = s.Padding(8, 12)
+		padding = a.mobileSearchHistoryPadding()
 	}
 	ui.Row().Style(s.Grow(1), s.MinHeight(0), s.Align(s.Stretch), padding, s.Gap(30)).Children(func() {
 		if len(history) > 0 && (!tabs || !a.hotSearches.selected) {

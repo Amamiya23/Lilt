@@ -121,7 +121,7 @@ func TestMobileDockGaps(t *testing.T) {
 	tt := ui.NewTester(func() {
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			ui.ButtonBase().Style(s.Width(s.Fill), s.Height(s.Fill)).OnClick(func() { taps++ })
-			a.phoneDock(ui.NewSignal(0))
+			a.mobileDock(ui.NewSignal(0))
 		})
 	}, 390, 844)
 	for _, pt := range []ui.Point{{X: 180, Y: 772}, {X: 6, Y: 808}, {X: 6, Y: 743}} {

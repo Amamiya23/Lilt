@@ -10,8 +10,8 @@ import (
 )
 
 const (
-	phoneCardPadding = 16
-	phoneCardBorder  = 1
+	mobileCardPadding = 16
+	mobileCardBorder  = 1
 )
 
 var (
@@ -41,22 +41,26 @@ var (
 )
 
 // Only the trailing control handles taps. Leave the label and gutter free for scrolling.
-func phoneSettingRow(p palette, label string, trailing func()) {
+func mobileSettingRow(p palette, label string, trailing func()) {
 	ui.Row().Key(label).Style(s.Height(56), s.Align(s.Center), s.Gap(8)).Children(func() {
 		ui.Text(label).Style(s.NoShrink(true), s.Grow(1), s.FontSize(15), s.FontWeight(500), s.TextColor(p.text))
 		trailing()
 	})
 }
 
+func (a *app) mobileEnterSettings() {
+	a.ensureMembership()
+}
+
 func (a *app) mobileSelect(label string, options []string, index int, choose func(int)) ui.Element {
 	p := a.pal
 	var trigger ui.Element
-	phoneSettingRow(p, label, func() {
+	mobileSettingRow(p, label, func() {
 		selected := ui.NewSignal(options[index])
 		open := ui.NewSignal(false)
 		sel := ui.SelectBaseOpen(selected, open)
 		// Anchor the menu at the card edge while keeping the chevron inset.
-		const inset = phoneCardPadding + phoneCardBorder
+		const inset = mobileCardPadding + mobileCardBorder
 		trigger = sel.Trigger.Label("选择"+label).Value(selected).Style(
 			s.Height(48), s.MinWidth(0), s.Shrink(1), s.Direction(s.Horizontal),
 			s.Align(s.Center), s.Gap(6), s.Padding(0, inset, 0, 6), s.Margin(0, -inset, 0, 0),
@@ -96,7 +100,7 @@ func (a *app) mobileSelect(label string, options []string, index int, choose fun
 			// settle back into the trigger together.
 			surface := ui.Column().TrackScroll(scroll).Style(
 				s.Width(s.Fill), s.MaxHeight(6*height), s.Shrink(1), s.MinHeight(0), s.Overflow(s.Scroll),
-				s.Padding(7), s.Radius(20), s.Background(phoneSettingsSurface(p)),
+				s.Padding(7), s.Radius(20), s.Background(mobileSettingsSurface(p)),
 				s.BorderWidth(1), s.BorderColor(p.hairline),
 				s.Shadow(s.BoxShadow{Y: 6, Blur: 24, Color: radixInk.Alpha(.14)}),
 				s.Origin(1, 0),
@@ -131,7 +135,7 @@ func (a *app) mobileSelect(label string, options []string, index int, choose fun
 	return trigger
 }
 
-func phoneSettingsSurface(p palette) s.Color {
+func mobileSettingsSurface(p palette) s.Color {
 	if p.dark {
 		return radixSage(true, 3)
 	}
@@ -156,7 +160,7 @@ func (a *app) mobileSettings() {
 	group := func(title string, body func()) {
 		ui.Column().Key(title).Style(s.Gap(7)).Children(func() {
 			ui.Text(title).Style(s.Margin(0, 16), s.FontSize(14), s.FontWeight(600), s.TextColor(p.muted))
-			ui.Column().Style(s.Radius(22), s.Padding(0, phoneCardPadding), s.Background(phoneSettingsSurface(p)), s.BorderWidth(phoneCardBorder), s.BorderColor(p.hairline)).Dividers(s.Rule{Width: 1, Color: p.hairline}).Children(body)
+			ui.Column().Style(s.Radius(22), s.Padding(0, mobileCardPadding), s.Background(mobileSettingsSurface(p)), s.BorderWidth(mobileCardBorder), s.BorderColor(p.hairline)).Dividers(s.Rule{Width: 1, Color: p.hairline}).Children(body)
 		})
 	}
 	save := func() { cfg.save(); a.redraw() }
@@ -219,7 +223,7 @@ func (a *app) mobileSettings() {
 			}
 			a.mobileSelect("音质", quality, selected, func(i int) { cfg.Quality = qualityLevels[i].level; save() })
 			choice("音量平衡", cfg.volumeBalance(), volumeBalances, func(id string) { cfg.setVolumeBalance(id); a.pl.RefreshGain() })
-			phoneSettingRow(p, "播放操作淡入淡出", func() {
+			mobileSettingRow(p, "播放操作淡入淡出", func() {
 				fade := ui.NewSignal(cfg.PlaybackFade)
 				ui.SwitchBase(fade).Label("切换播放操作淡入淡出").Style(s.Width(48), s.Height(48), s.Align(s.Center), s.Justify(s.Center)).OnChange(func() { cfg.PlaybackFade = fade.Peek(); save() }).Children(func() {
 					ui.Row().Style(s.Width(48), s.Height(28), s.Padding(2), s.Radius(14), s.Background(radixSage(p.dark, 8)), s.When(fade, s.Background(radixGreen(p.dark, 9))), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 150 * time.Millisecond}, Colors: true})).Children(func() {
@@ -228,7 +232,7 @@ func (a *app) mobileSettings() {
 				})
 			})
 			choice("进度条特效", cfg.progressEffect(), progressEffects, cfg.setProgressEffect)
-			phoneSettingRow(p, "动态背景", func() {
+			mobileSettingRow(p, "动态背景", func() {
 				flow := ui.NewSignal(cfg.backdropStyle() == backdropFlow)
 				ui.SwitchBase(flow).Label("切换动态背景").Style(s.Width(48), s.Height(48), s.Align(s.Center), s.Justify(s.Center)).OnChange(func() {
 					if flow.Peek() {
@@ -255,7 +259,7 @@ func (a *app) mobileSettings() {
 			}
 			a.mobileSelect("缓存上限", sizes, selected, func(i int) { cfg.CacheMB = cacheLimits[i].mb; save(); a.applyCacheLimit() }).Disabled(func() bool { a.viewRevision(); return a.cacheMoving })
 			if a.pl.Cache != nil {
-				phoneSettingRow(p, "歌曲缓存", func() {
+				mobileSettingRow(p, "歌曲缓存", func() {
 					ui.Text(func() string { a.viewRevision(); return a.cacheUsage() }).Style(s.FontSize(14), s.TextColor(p.muted), s.SingleLine(true), s.MinWidth(0), s.Shrink(1), s.Ellipsis("…"))
 					ui.ButtonBase().Label("清除缓存").Disabled(func() bool { a.viewRevision(); return a.cacheMoving || a.cacheUsed <= 0 }).Style(s.Width(48), s.Height(48), s.Align(s.Center), s.Justify(s.Center), s.Radius(12), s.Pressed(s.Background(p.press))).OnClick(func() { confirmClear.Set(true) }).Children(func() {
 						ui.Text("清除").Style(s.FontSize(14), s.TextColor(radixRed(p.dark, 11)))

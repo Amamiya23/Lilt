@@ -575,6 +575,39 @@ func (a *app) canHideOnClose() bool {
 // Linux styles the GTK window and returns a callback to refresh its style.
 var styleWindowChrome = func(*mygo.Window) func() { return nil }
 
+func newApp(mobile bool) *app {
+	return &app{
+		mobile:         mobile,
+		homeLoading:    true,
+		accountRestore: accountRestoreState{boot: true},
+		playlists:      map[int64]*qqmusic.Playlist{},
+		loadingPl:      map[int64]bool{},
+		plErr:          map[int64]string{},
+		artists:        map[int64]*artistData{},
+		albums:         map[int64]*albumData{},
+		users:          map[int64]*userData{},
+		searches:       map[route]*searchData{},
+		lyricAt:        -1,
+		queueAt:        -1,
+		cacheUsed:      -1,
+	}
+}
+
+// initPlayer sets up playback before the window, which lays out its content
+// as it is made and asks the player what plays.
+func (a *app) initPlayer() {
+	a.art = newArtCache(a.postArt)
+	a.pl = player.New(a.post)
+	a.pl.Quality = func() string { return a.settings.Quality }
+	a.pl.Normalize = func() string { return a.settings.volumeBalance() }
+	a.pl.PlaybackFade = func() bool { return a.settings.PlaybackFade }
+	a.pl.Cache = newSongCache(a.settings)
+	a.art.disk = a.pl.Cache
+	a.pl.Changed = a.playerChanged
+	a.volume = a.settings.Volume
+	a.pl.SetVolume(a.volume)
+}
+
 // Run runs the app until it quits.
 func Run() error {
 	const mobile = runtime.GOOS == "android" || runtime.GOOS == "ios"
@@ -591,130 +624,22 @@ func Run() error {
 			migrateWindowStates(filepath.Join(dir, "window-state.json"))
 		}
 	}
-	a := &app{
-		mobile:         mobile,
-		homeLoading:    true,
-		accountRestore: accountRestoreState{boot: true},
-		playlists:      map[int64]*qqmusic.Playlist{},
-		loadingPl:      map[int64]bool{},
-		plErr:          map[int64]string{},
-		artists:        map[int64]*artistData{},
-		albums:         map[int64]*albumData{},
-		users:          map[int64]*userData{},
-		searches:       map[route]*searchData{},
-		lyricAt:        -1,
-		queueAt:        -1,
-		cacheUsed:      -1,
-	}
+	a := newApp(mobile)
 	mygo.App.WhenReady(func() {
 		a.settings = loadSettings()
-		if mobile && a.settings.ProgressEffect == "" && !a.settings.Smoke {
-			a.settings.setProgressEffect(progressSquiggly)
-		}
-		if !mobile {
-			a.startUpdateChecks()
-			a.systemAppearance = watchSystemAppearance(a.systemAppearanceChanged)
+		if mobile {
+			a.prepareMobile()
+		} else {
+			a.prepareDesktop()
 		}
 		a.applyAppearance()
 		a.npPane = a.lyricsPaneChosen()
-		// Before the window: on Windows it lays out its content as it is
-		// made, and the view asks the player what plays.
-		a.art = newArtCache(a.postArt)
-		a.pl = player.New(a.post)
-		a.pl.Quality = func() string { return a.settings.Quality }
-		a.pl.Normalize = func() string { return a.settings.volumeBalance() }
-		a.pl.PlaybackFade = func() bool { return a.settings.PlaybackFade }
-		a.pl.Cache = newSongCache(a.settings)
-		a.art.disk = a.pl.Cache
-		a.pl.Changed = a.playerChanged
-		a.volume = a.settings.Volume
-		a.pl.SetVolume(a.volume)
+		a.initPlayer()
 		if mobile {
-			a.win = mygo.NewWindow(mygo.WindowOptions{
-				Title:           mygo.App.Name(),
-				BackgroundColor: "light-dark(#fbfdfc, #101211)",
-				Content:         ui.View(a.view),
-			})
-			a.boot()
-			// Mobile hosts can reclaim a background process without a quit event.
-			mygo.Power.OnSuspend(func() {
-				a.suspendMainWindow()
-				a.saveSession()
-			})
-			mygo.Power.OnResume(func() {
-				a.resumeMainWindow()
-				a.freshenHome()
-			})
+			a.startMobile()
 			return
 		}
-		vibrancy := a.settings.sidebarVibrancy()
-		solidSidebar := runtime.GOOS == "windows" && vibrancy == mygo.VibrancyNone
-		if solidSidebar {
-			// Windows needs material support at creation to switch back to a backdrop later.
-			vibrancy = mygo.VibrancyAcrylic
-		}
-		a.win = mygo.NewWindow(mygo.WindowOptions{
-			Title:         mygo.App.Name(),
-			Width:         1180,
-			Height:        780,
-			MinWidth:      880,
-			MinHeight:     580,
-			StateKey:      "main",
-			TitleBarStyle: mygo.TitleBarHidden,
-			// As tall as the edge over a page (Linux, Windows).
-			TitleBarHeight: buttonsHeight,
-			// Inset from the corner, within the sidebar, as macOS 26's
-			// apps with a sidebar place them.
-			TrafficLightPosition: &mygo.Point{X: 20, Y: 20},
-			Vibrancy:             vibrancy,
-			Hidden:               solidSidebar,
-			BackgroundColor:      "light-dark(#fbfdfc, #101211)",
-			Content:              ui.View(a.view),
-		})
-		a.refreshWindowChrome = styleWindowChrome(a.win)
-		if runtime.GOOS == "windows" {
-			a.thumbnailBar.set = a.win.SetThumbBar
-			a.thumbnailBar.dark = taskbarUsesDarkTheme
-			a.thumbnailBar.offTheme = mygo.Theme.OnUpdated(a.syncThumbnailTheme)
-			a.syncThumbnailBar()
-		}
-		if solidSidebar {
-			a.win.SetVibrancy(mygo.VibrancyNone)
-			a.win.OnReadyToShow(a.win.Show)
-		}
-		a.setMenu()
-		a.boot()
-		a.startPendingCacheMigration()
-		// The notch player is macOS's, over its menu bar: elsewhere it would
-		// hang at the top of the screen as a black box.
-		if runtime.GOOS == "darwin" {
-			a.notch = newNotch(a)
-		}
-		// From the menu bar alone, the Dock icon shows while the window
-		// does.
-		a.syncDock()
-		a.win.OnShow(a.syncDock)
-		a.win.OnShow(a.resumeMainWindow)
-		a.win.OnHide(a.syncDock)
-		a.win.OnHide(a.suspendMainWindow)
-		a.win.OnMinimize(a.suspendMainWindow)
-		a.win.OnRestore(a.resumeMainWindow)
-		// Shown or switched to the morning after, it shows the new day's.
-		a.win.OnFocus(func() {
-			a.freshenHome()
-			a.resumeMainWindow()
-		})
-		a.applyTray()
-		a.syncDesktopLyrics()
-		a.syncTaskbarLyrics()
-		if shotHook != nil {
-			shotHook(a)
-		}
-		// Closing the window follows the listener's choice. Without a tray
-		// or Dock to bring it back, closing it always quits.
-		a.win.OnClose(func(e *mygo.CloseEvent) {
-			a.mainWindowClose(e, a.win.Hide, mygo.App.Quit)
-		})
+		a.startDesktop()
 	})
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
 		a.quitting = true

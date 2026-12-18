@@ -286,7 +286,7 @@ func (a *app) load(r route) {
 	case pageSettings:
 		a.measureCache()
 		if a.mobile {
-			a.ensureMembership()
+			a.mobileEnterSettings()
 		}
 	case pageSquare:
 		a.loadSquare()
@@ -554,7 +554,7 @@ const pageGap = 12
 // bottom: pages pad their content by it, and scroll under the bars.
 func (a *app) insets() (top, bottom float32) {
 	if a.mobile {
-		return 0, a.mobileBottomInset() + ui.Current().SafeArea().Get().Bottom
+		return a.mobileInsets()
 	}
 	if a.route.page == pageSearch {
 		return 0, playerBarHeight

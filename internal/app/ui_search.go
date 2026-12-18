@@ -114,12 +114,7 @@ func (a *app) searchFor(r route) {
 		return
 	}
 	if a.mobile {
-		a.nowPlaying = false
-		if a.route.page == pageSearch {
-			a.show(r)
-		} else {
-			a.open(r)
-		}
+		a.mobileSearchRoute(r)
 		return
 	}
 	a.switchRoot(r)

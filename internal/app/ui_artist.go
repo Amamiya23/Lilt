@@ -334,7 +334,7 @@ func (a *app) pageScroll(state *ui.ScrollState) ui.Element {
 
 func (a *app) listInset() float32 {
 	if a.mobile {
-		return 12
+		return a.mobileListInset()
 	}
 	return pagePad - 12
 }
@@ -362,8 +362,7 @@ func (a *app) artistHeader(d *artistData) {
 		songs = d.latest
 	}
 	if a.mobile {
-		a.phoneCollection("歌手", ar.Name, ar.PicURL, songs)
-		segmented(&a.artistTab, a.action(func() { a.loadArtist(ar.ID) }), "热门", "最新", "专辑")
+		a.mobileArtistHeader(ar, songs)
 		return
 	}
 	ui.Row().Style(style.Gap(28), style.Align(style.End), style.Padding(0, 0, 8, 0)).Children(func() {
@@ -420,8 +419,7 @@ var artistTabTitles = [...]string{"歌曲", "歌曲", "专辑", "动态"}
 
 func (a *app) artistHeaderSkeleton(s shimmer) {
 	if a.mobile {
-		a.phoneCollectionSkeleton(s)
-		s.bone(6).Style(style.Width(174), style.Height(28))
+		a.mobileArtistHeaderSkeleton(s)
 		return
 	}
 	ui.Row().Style(style.Gap(28), style.Align(style.End), style.Padding(0, 0, 8, 0)).Children(func() {

@@ -367,7 +367,7 @@ func (a *app) signOutDialog() {
 		backdrop.Style(style.Background(radixInk.Alpha(0.35)))
 		styleDialogPanel(panel.Key("sign-out"), p, 22)
 		if a.mobile {
-			panel.OverlayShortcut(0, ui.KeyBack, func() { open.Set(false) })
+			a.mobileDialogBack(panel, func() { open.Set(false) })
 		}
 		panel.Style(style.Width(300), style.Padding(26, 20, 20, 20), style.Align(style.Center))
 		ui.Text("退出当前账号？").Style(style.FontSize(18), style.FontWeight(700))

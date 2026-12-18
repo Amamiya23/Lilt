@@ -8,7 +8,7 @@ import (
 	"lilt/internal/qqmusic"
 )
 
-func (a *app) phoneTrackInfo(tr *qqmusic.Track, size float32, color s.Color, subtitle string) {
+func (a *app) mobileTrackInfo(tr *qqmusic.Track, size float32, color s.Color, subtitle string) {
 	a.cover(tr.Album.PicURL, 128, size, 8)
 	ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(3)).Children(func() {
 		mediumMusicText(tr.Name).Style(s.FontSize(15), s.TextColor(color), s.SingleLine(true))
@@ -16,7 +16,7 @@ func (a *app) phoneTrackInfo(tr *qqmusic.Track, size float32, color s.Color, sub
 	})
 }
 
-func (a *app) phoneTrack(tracks []qqmusic.Track, i int, playing bool) ui.Element {
+func (a *app) mobileTrack(tracks []qqmusic.Track, i int, playing bool) ui.Element {
 	tr := &tracks[i]
 	p := a.pal
 	row := ui.Row().Style(s.Height(57), s.Align(s.Center), s.Radius(10), s.Padding(0, 0, 0, 8))
@@ -40,14 +40,14 @@ func (a *app) phoneTrack(tracks []qqmusic.Track, i int, playing bool) ui.Element
 			if a.route.page == pageSearch && tr.Album.Name != "" {
 				subtitle += " · " + tr.Album.Name
 			}
-			a.phoneTrackInfo(tr, 42, color, subtitle)
+			a.mobileTrackInfo(tr, 42, color, subtitle)
 		})
 		iconButton(iconMore, 18, p.muted, "歌曲操作").Style(s.Width(44), s.Height(48)).OnClick(func() { a.mobileSongMenu(tr) })
 	})
 	return row
 }
 
-func (a *app) phoneCollection(kind, title, url string, songs []qqmusic.Track) {
+func (a *app) mobileCollection(kind, title, url string, songs []qqmusic.Track) {
 	p := a.pal
 	ui.Row().Style(s.Align(s.Center), s.Gap(18), s.Padding(0, 6)).Children(func() {
 		switch kind {
@@ -83,9 +83,39 @@ func (a *app) phoneCollection(kind, title, url string, songs []qqmusic.Track) {
 	})
 }
 
+func (a *app) mobileAlbumHeader(al *qqmusic.AlbumProfile) {
+	a.mobileCollection("专辑", al.Name, al.PicURL, al.Songs)
+}
+
+func (a *app) mobileArtistHeader(ar *qqmusic.ArtistProfile, songs []qqmusic.Track) {
+	a.mobileCollection("歌手", ar.Name, ar.PicURL, songs)
+	segmented(&a.artistTab, a.action(func() { a.loadArtist(ar.ID) }), "热门", "最新", "专辑")
+}
+
+func (a *app) mobilePlaylistHeader(pl *qqmusic.Playlist) {
+	a.mobileCollection("歌单", pl.Name, pl.Cover(), pl.Tracks)
+}
+
+func (a *app) mobileLikedHeader(id int64) {
+	var tracks []qqmusic.Track
+	if pl := a.playlists[id]; pl != nil {
+		tracks = pl.Tracks
+	}
+	a.mobileCollection("收藏", "我喜欢", "", tracks)
+}
+
+func (a *app) mobileDailyPage(loading bool, songs []qqmusic.Track) {
+	if loading {
+		s := a.pageShimmer()
+		a.trackSkeleton(s, true, func() { a.mobileCollectionSkeleton(s) })
+		return
+	}
+	a.trackRows(songs, true, func() { a.mobileCollection("每日推荐", "每日推荐", "", songs) })
+}
+
 func (a *app) mobileSongMenu(tr *qqmusic.Track) { a.songSheet.Set(tr) }
 
-func (a *app) phoneSheet() {
+func (a *app) mobileSongSheet() {
 	open := ui.NewSignal(false)
 	ui.Watch(a.songSheet.Get, func(tr, _ *qqmusic.Track) { open.Set(tr != nil) })
 	ui.Watch(open.Get, func(on, _ bool) {
@@ -106,7 +136,7 @@ func (a *app) phoneSheet() {
 				return s.Of(s.MaxHeight(c.Size().Get().Height*.8), s.Padding(12, 20, 8+c.SafeArea().Get().Bottom, 20))
 			}))
 		ui.Box().Style(s.Width(42), s.Height(4), s.Radius(2), s.AlignSelf(s.Center), s.Background(p.hairline))
-		ui.Row().Style(s.Height(92), s.Gap(14), s.Align(s.Center), s.BorderColor(p.hairline), s.BorderWidth(0, 0, 1, 0)).Children(func() { a.phoneTrackInfo(tr, 52, p.text, tr.ArtistNames()) })
+		ui.Row().Style(s.Height(92), s.Gap(14), s.Align(s.Center), s.BorderColor(p.hairline), s.BorderWidth(0, 0, 1, 0)).Children(func() { a.mobileTrackInfo(tr, 52, p.text, tr.ArtistNames()) })
 		sub := ui.NewSignal("")
 		ui.DynamicOn(sub.Get, func(section string) {
 			ui.Column().Key(section).Style(s.Overflow(s.Scroll), s.Shrink(1), s.MinHeight(0), s.Enter(s.X(14), s.Opacity(0)), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 170 * time.Millisecond}, Pose: true, Opacity: true})).Children(func() {

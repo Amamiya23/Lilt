@@ -17,6 +17,72 @@ var playerSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 380 * time.Mi
 
 const mobileBackdropFade = 600 * time.Millisecond
 
+const (
+	mobileLyricsTopPad = 56
+)
+
+type lyricRowMetrics struct {
+	padding, gap float32
+}
+
+func mobileLyricsStyle(hasTranslation bool) linesStyle {
+	if hasTranslation {
+		return linesStyle{size: 23.5, translationSize: 14, weight: 800, lineHeight: 1.22}
+	}
+	return linesStyle{size: 25, translationSize: 14, weight: 800, lineHeight: 1.24}
+}
+
+func mobileLyricRowMetrics(hasTranslation bool) lyricRowMetrics {
+	if hasTranslation {
+		return lyricRowMetrics{padding: 5, gap: 2}
+	}
+	return lyricRowMetrics{padding: 6, gap: 2}
+}
+
+// mobileLyricLineOpacity keeps the active lyric bright and lets surrounding
+// lines recede smoothly with distance instead of flattening behind a floor.
+func mobileLyricLineOpacity(i, cur int) float32 {
+	if cur < 0 {
+		return 0.32
+	}
+	d := i - cur
+	switch {
+	case d == 0:
+		return 1
+	case d == 1:
+		return 0.38
+	case d == 2:
+		return 0.27
+	case d == 3:
+		return 0.19
+	case d > 3:
+		return 0.14
+	case d == -1:
+		return 0.22
+	case d == -2:
+		return 0.15
+	default:
+		return 0.11
+	}
+}
+
+func (a *app) mobileLyricsAppearance(hasTranslation bool, lang, font string) linesStyle {
+	st := mobileLyricsStyle(hasTranslation)
+	st.font = a.originalLyricsFont(lang, font)
+	st.translationFont = font
+	st.lang = lang
+	return st
+}
+
+func (a *app) mobileLyricScrollPadding(topPad, height float32) s.Attr {
+	return s.Padding(topPad, 0, height*.64, 0)
+}
+
+func (a *app) mobileLyricRowStyle(hasTranslation bool) s.Attr {
+	metrics := mobileLyricRowMetrics(hasTranslation)
+	return s.Of(s.Padding(metrics.padding, 0), s.Gap(metrics.gap))
+}
+
 const mobileBackdropSource = `package main
 
 var Top vec4

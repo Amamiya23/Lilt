@@ -19,11 +19,14 @@ const (
 )
 
 func (a *app) showToast(c *ui.Context, message string) {
-	timeout := desktopToastTimeout
+	c.AddToast(ui.Toast{ID: message, Title: message, Timeout: a.toastTimeout()})
+}
+
+func (a *app) toastTimeout() time.Duration {
 	if a.mobile {
-		timeout = mobileToastTimeout
+		return mobileToastTimeout
 	}
-	c.AddToast(ui.Toast{ID: message, Title: message, Timeout: timeout})
+	return desktopToastTimeout
 }
 
 var toastFade = ui.Animation{Duration: 200 * time.Millisecond}
@@ -193,10 +196,7 @@ func attachToastLeftSwipe(ts ui.ToastParts) {
 // based on the explicit view state rather than build order.
 func (a *app) toastInsets(npOpen bool, defaultBottom float32) (left, bottom float32) {
 	if a.mobile {
-		if !npOpen {
-			return 0, a.mobileBottomInset()
-		}
-		return 0, 80
+		return a.mobileToastInsets(npOpen)
 	}
 	if !npOpen {
 		return sidebarWidth, playerBarHeight + pageGap

@@ -249,15 +249,7 @@ func (a *app) applyHomeSnapshot(gen int, profile *qqmusic.Profile, catalog playe
 		state.shelvesAt = feed.SongShelvesAt
 	}
 	a.homeErr = ""
-	if a.mobileRefreshPending {
-		a.mobileRefreshPending = false
-		if a.mobileRefreshing {
-			a.homeCache.featuredAt, a.homeCache.chartsAt, a.homeCache.playlistsAt = time.Time{}, time.Time{}, time.Time{}
-			if a.canRefreshSongShelves() {
-				a.loadSongShelves()
-			}
-		}
-	}
+	a.applyMobileRefreshPending()
 	a.refreshHomeNeeds()
 }
 
@@ -491,42 +483,6 @@ func (a *app) forceRefreshHomeCatalog() {
 	a.refreshHomeNeeds()
 }
 
-// refreshMobileHome pulls fresh song shelves and home recommendations for the
-// mobile Home pull-to-refresh gesture.
-func (a *app) refreshMobileHome() {
-	if a.mobileRefreshing {
-		return
-	}
-	a.mobileRefreshing = true
-	st := &a.homeCache
-	if !st.hydrated {
-		a.mobileRefreshPending = true
-		if !st.hydrating {
-			a.loadHome()
-		}
-		a.settleMobileRefresh()
-		return
-	}
-	if a.canRefreshSongShelves() {
-		a.loadSongShelves()
-	}
-	a.forceRefreshHomeCatalog()
-	a.settleMobileRefresh()
-}
-
-func (a *app) settleMobileRefresh() {
-	if !a.mobileRefreshing {
-		return
-	}
-	st := &a.homeCache
-	if !st.hydrated || st.hydrating || st.fetchingFeatured || st.fetchingCharts || st.fetchingRecommended || st.fetchingShelves ||
-		a.songShelves != nil && a.songShelves.loading {
-		return
-	}
-	a.applyHomePending()
-	a.mobileRefreshing, a.mobileRefreshPending = false, false
-}
-
 func (a *app) freshenHome() {
 	if !a.homeCache.hydrated {
 		if a.accountRestore.loading && a.homeAccount == nil && a.profile == nil {
@@ -547,7 +503,7 @@ func (a *app) discardHomePreview() {
 	a.profile = nil
 	a.profileVerified = false
 	a.homeCache = homeCacheState{}
-	a.mobileRefreshing, a.mobileRefreshPending = false, false
+	a.resetMobileRefresh()
 	a.daily = nil
 	a.recPlaylists = nil
 	a.homeErr = ""

@@ -269,7 +269,7 @@ func (a *app) playlistPage() {
 
 func (a *app) playlistHeader(pl *qqmusic.Playlist) {
 	if a.mobile {
-		a.phoneCollection("歌单", pl.Name, pl.Cover(), pl.Tracks)
+		a.mobilePlaylistHeader(pl)
 		return
 	}
 	p := a.pal
@@ -439,7 +439,7 @@ func (a *app) trackRow(tracks []qqmusic.Track, i int, pid int64, playing, covers
 
 func (a *app) trackRowWithSource(tracks []qqmusic.Track, i int, pid int64, playing, covers, wide bool, glide *hoverGlideTarget, allowHover func() bool, local bool) ui.Element {
 	if a.mobile {
-		return a.phoneTrack(tracks, i, playing)
+		return a.mobileTrack(tracks, i, playing)
 	}
 	search := a.route.page == pageSearch
 	tr := &tracks[i]

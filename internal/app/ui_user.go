@@ -87,7 +87,7 @@ func (a *app) userPage() {
 	u := d.user
 	size, font := float32(artistPhotoSize), float32(30)
 	if a.mobile {
-		size, font = 88, 21
+		size, font = a.mobileProfileHeaderSize()
 	}
 	a.scrollPageRows(func(allowHover func() bool, _ *hoverGlideTarget) {
 		ui.Row().Style(style.Gap(28), style.Align(style.Center)).Children(func() {

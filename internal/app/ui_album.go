@@ -67,7 +67,7 @@ func (a *app) albumPage() {
 
 func (a *app) albumHeader(al *qqmusic.AlbumProfile) {
 	if a.mobile {
-		a.phoneCollection("专辑", al.Name, al.PicURL, al.Songs)
+		a.mobileAlbumHeader(al)
 		return
 	}
 	p := a.pal

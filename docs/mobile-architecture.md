@@ -1,0 +1,66 @@
+# 移动端结构与桌面边界
+
+Lilt 最初是桌面客户端，Android 版作为同一应用在移动平台上的界面与生命周期适配加入。二者共用业务状态、播放器与 QQ 音乐接口，只在入口、窗口生命周期和视图层按平台分流。
+
+## 目录与文件分工
+
+非 UI 分层保持平台无关，移动端直接复用：
+
+- `internal/player/`：播放、缓存、淡入淡出
+- `internal/qqmusic/`：接口、登录、鉴权与模型
+- `internal/lyrics/`：歌词解析与 QRC 解密
+- `internal/network/`：代理等网络适配
+- `cmd/` 与 `scripts/`：探针/工具与构建脚本（Android 安装脚本为 `scripts/android-install.ps1`）
+
+`internal/app/` 是单包，共享状态与桌面/移动端视图放在一起，按文件名区分职责：
+
+| 文件 | 职责 |
+|------|------|
+| `app.go` | `app` 状态、公共方法、`Run()` 公共启动流程与 `newApp` / `initPlayer` |
+| `app_mobile.go` | 移动端启动前设置与窗口/前后台生命周期（`prepareMobile`、`startMobile`） |
+| `app_desktop.go` | 桌面端启动前设置与窗口/托盘/桌面歌词等初始化（`prepareDesktop`、`startDesktop`） |
+| `ui_main.go` | 视图入口，按 `a.mobile` 分发到 `mobileView()` 或 `mainView()` |
+| `ui_mobile.go` | 移动端主壳、页面切换、底部 Dock、迷你播放条、搜索栏、通用移动端辅助 |
+| `ui_mobile_home.go` | 移动端首页、榜单、歌单广场与移动端卡片 |
+| `ui_mobile_library.go` | 移动端“我的”与歌单分组 |
+| `ui_mobile_player.go` | 移动端全屏播放页、封面/歌词切换、转场与移动端歌词样式 |
+| `ui_mobile_queue.go` | 移动端播放队列面板与手势排序/滑出 |
+| `ui_mobile_settings.go` | 移动端设置页与移动端选择器 |
+| `ui_mobile_tracks.go` | 移动端歌曲行、集合页头、歌曲操作面板与各页面移动端页头 |
+| `ui_mobile_skeleton.go` | 移动端骨架屏 |
+| `home_cache_mobile.go` | 首页下拉刷新状态机与挂起刷新处理 |
+| `ui_mobile*_test.go` | 移动端交互与布局测试；帧预算测试仍保留在 `perf_test.go` |
+
+桌面端专用文件（`desktop_lyrics*`、`taskbar_lyrics*`、`notch*`、`tray.go`、`window_state*` 等）继续留在 `internal/app/`，由运行时判断跳过，无需为移动端拆包。
+
+## 平台判定与边界约定
+
+- 平台在 `Run()` 中一次性判定：`runtime.GOOS == "android" || runtime.GOOS == "ios"`，写入 `a.mobile`，此后视为只读。
+- 共享文件（`ui_album.go`、`ui_artist.go`、`ui_daily.go`、`ui_pages.go`、`ui_like.go`、`ui_skeleton.go`、`ui_nowplaying.go` 等）保留桌面实现；移动端分支只做单行转发，例如：
+
+  ```go
+  if a.mobile {
+      return a.mobileAlbumHeader(al)
+  }
+  ```
+
+  具体移动端布局和交互放到 `ui_mobile*.go` 的辅助函数里，避免移动端改动散进桌面文件。极小的平台开关（把 `a.mobile` 作为布尔参数或读取移动端常量）可以留在共享文件。
+- 移动端辅助函数统一使用 `mobile` 前缀（不使用 `phone` 前缀），便于检索和归类。
+- 移动端专用状态机放在独立文件（如 `home_cache_mobile.go`），共享文件仅保留对它的调用。
+- 共享核心层（`player`、`qqmusic`、`lyrics`、`network`）不感知移动端；平台差异留在 `internal/app` 内。
+- 不为移动端单独拆 Go 子包：`app` 的方法、状态和视图闭包高度耦合，拆包需要大量导出并增加循环依赖风险。
+
+## 移动端交互要点
+
+- 安全区：页面顶部/底部留白使用 `ui.Current().SafeArea()`；底部 Dock 与滚动内容使用 `mobileBottomInset()`、`mobileInsets()`。
+- 返回键：用 `ui.KeyBack` 处理页面返回、全屏播放关闭和弹窗关闭（共享弹窗通过 `mobileDialogBack` 绑定）。
+- 触摸：列表/播放器的手势处理保留在 `ui_mobile*.go`；移动端不显示桌面端的定位当前歌曲按钮、悬停效果等指针交互。
+- 启动流程：移动端跳过单实例锁、旧数据迁移、更新检查、托盘和桌面歌词初始化；通过 `mygo.Power.OnSuspend` / `OnResume` 保存会话与恢复界面。
+
+## 新增移动端功能检查清单
+
+1. 新移动端界面或辅助函数放入对应 `ui_mobile*.go`（或新建 `ui_mobile_<主题>.go`），使用 `mobile` 前缀。
+2. 共享页面需要移动端差异时，只保留单行分发；不要在两处各写一份桌面/移动端实现。
+3. 新移动端状态放 `app` 字段或独立移动端状态文件，避免污染共享缓存/播放逻辑。
+4. 测试写入 `ui_mobile*_test.go`；不要改动 `perf_test.go` 的桌面帧预算测试，移动端帧预算按既有约定放在其中。
+5. 构建与真机安装见 `scripts/android-install.ps1`、`README.md` 的构建说明及本地 `.trellis/spec/guides/android-build.md`。
