@@ -61,7 +61,6 @@ func (a *app) mobileSelect(label string, options []string, index int, choose fun
 			s.Height(48), s.MinWidth(0), s.Shrink(1), s.Direction(s.Horizontal),
 			s.Align(s.Center), s.Gap(6), s.Padding(0, inset, 0, 6), s.Margin(0, -inset, 0, 0),
 			s.Radius(12), s.TextColor(p.muted),
-			s.When(open, s.Background(p.press), s.TextColor(p.text)),
 			s.Pressed(s.Background(p.press), s.Scale(0.975)),
 			mobileSelectTrigger,
 		).Children(func() {
