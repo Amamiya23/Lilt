@@ -704,6 +704,54 @@ func findCoverRect(t *testing.T, tt *ui.Tester, label string) ui.Rect {
 	return r
 }
 
+// Mobile flow follows the setting while mounted, crossfades songs, and only
+// advances its clock while playing with motion allowed.
+func TestMobileBackdropFlow(t *testing.T) {
+	a := mobileArtPlayerApp(4)
+	a.pl.Hold(0)
+	a.settings.setBackdropStyle(backdropFlow)
+	tt := ui.NewTester(a.mobileBackdrop, 80, 160)
+	tt.Advance(time.Second)
+	flowTint := sampleBackdrop(tt.Image())
+	a.pl.Next()
+	a.refreshView()
+	tt.Frame()
+	tt.Advance(96 * time.Millisecond)
+	midTint := sampleBackdrop(tt.Image())
+	tt.Advance(time.Second)
+	secondTint := sampleBackdrop(tt.Image())
+	if colorDistance(flowTint, secondTint) < 30 {
+		t.Fatalf("fixture flow backdrops are not distinct: %v vs %v", flowTint, secondTint)
+	}
+	if !colorBetween(midTint, flowTint, secondTint, 6) ||
+		colorDistance(midTint, flowTint) < 3 || colorDistance(midTint, secondTint) < 3 {
+		t.Fatalf("flow backdrop jumped instead of crossfading: %v -> %v -> %v", flowTint, midTint, secondTint)
+	}
+	a.settings.setBackdropStyle(backdropFrosted)
+	a.refreshView()
+	tt.Frame()
+	staticTint := sampleBackdrop(tt.Image())
+	if colorDistance(secondTint, staticTint) < 8 {
+		t.Fatalf("flow and static backdrops look alike: %v vs %v", secondTint, staticTint)
+	}
+
+	var state mobileBackdropState
+	now := time.Unix(10, 0)
+	if state.step(now, false, true, true) || state.drift != 0 {
+		t.Fatal("flow moved while the setting was off")
+	}
+	if state.step(now, true, false, true) || state.drift != 0 {
+		t.Fatal("flow moved while paused")
+	}
+	if state.step(now, true, true, false) || state.speed != 0 || state.drift != 0 {
+		t.Fatal("flow moved with motion disabled")
+	}
+	now = now.Add(backdropFrame)
+	if !state.step(now, true, true, true) || state.speed <= 0 || state.drift <= 0 {
+		t.Fatal("playing flow did not start drifting")
+	}
+}
+
 // Next and Prev slide the cover and title in their direction while the
 // backdrop crossfades, then everything settles with no idle frames.
 func TestMobilePlayerTrackSwitchMotion(t *testing.T) {

@@ -228,6 +228,21 @@ func (a *app) mobileSettings() {
 				})
 			})
 			choice("进度条特效", cfg.progressEffect(), progressEffects, cfg.setProgressEffect)
+			phoneSettingRow(p, "动态背景", func() {
+				flow := ui.NewSignal(cfg.backdropStyle() == backdropFlow)
+				ui.SwitchBase(flow).Label("切换动态背景").Style(s.Width(48), s.Height(48), s.Align(s.Center), s.Justify(s.Center)).OnChange(func() {
+					if flow.Peek() {
+						cfg.setBackdropStyle(backdropFlow)
+					} else {
+						cfg.setBackdropStyle(backdropFrosted)
+					}
+					save()
+				}).Children(func() {
+					ui.Row().Style(s.Width(48), s.Height(28), s.Padding(2), s.Radius(14), s.Background(radixSage(p.dark, 8)), s.When(flow, s.Background(radixGreen(p.dark, 9))), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 150 * time.Millisecond}, Colors: true})).Children(func() {
+						ui.Box().Style(s.Width(24), s.Height(24), s.Radius(12), s.Background(radixPaper), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 160 * time.Millisecond}, Pose: true}), s.When(flow, s.X(20)))
+					})
+				})
+			})
 		})
 		group("缓存", func() {
 			sizes := make([]string, len(cacheLimits))

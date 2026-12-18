@@ -94,6 +94,8 @@ type mobileBackdropState struct {
 	base   []mobileBackdropLayer
 	target *mobileBackdropLayer
 	shown  bool
+	flowDrift
+	uniforms map[string]any
 }
 
 // mobileBackdrop crossfades the blurred artwork beneath the mobile player while
@@ -110,6 +112,11 @@ func (a *app) mobileBackdrop() {
 	})
 	el.Cache()
 	ui.Effect(func() { state.fade.Get(); state.el.Repaint() })
+	ui.Effect(func() {
+		a.viewRevision()
+		a.settings.backdropStyle()
+		state.el.Repaint()
+	})
 	ui.Watch(func() float32 { return state.fade.Get() }, func(v, _ float32) {
 		if v >= 1 && state.target != nil {
 			state.base = []mobileBackdropLayer{{art: state.target.art, tint: state.target.tint, w: 1}}
@@ -228,7 +235,34 @@ func (s *mobileBackdropState) update(cue mobileBackdropCue) {
 	s.fade.Set(1)
 }
 
+// step advances the flow clock only while the flow style is selected, the
+// music plays, and motion is allowed.
+func (s *mobileBackdropState) step(now time.Time, flow, playing, animate bool) bool {
+	if !flow {
+		s.speed, s.last = 0, time.Time{}
+		return false
+	}
+	return s.stepFlow(now, playing, animate)
+}
+
+func (s *mobileBackdropState) hasFlowArt() bool {
+	if s.target != nil && s.target.art != nil && s.target.art.backdrop != nil {
+		return true
+	}
+	for _, l := range s.base {
+		if l.art != nil && l.art.backdrop != nil {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *mobileBackdropState) draw(p *ui.Painter, r ui.Rect) {
+	flow := s.a.settings.backdropStyle() == backdropFlow
+	moving := s.step(p.Now(), flow, s.a.pl.Playing(), p.Accelerated() && !p.ReduceMotion() && s.hasFlowArt())
+	if flow && s.uniforms == nil {
+		s.uniforms = make(map[string]any, 6)
+	}
 	k := float32(0)
 	if s.target != nil {
 		k = clamp01(s.fade.Peek())
@@ -239,7 +273,11 @@ func (s *mobileBackdropState) draw(p *ui.Painter, r ui.Rect) {
 			return
 		}
 		total += weight
-		drawMobileBackdropLayer(p, r, l.art, l.tint, weight/total)
+		if flow {
+			drawFlowWithAlpha(p, r, l.art, l.tint, float32(s.drift), weight/total, s.uniforms)
+		} else {
+			drawMobileBackdropLayer(p, r, l.art, l.tint, weight/total)
+		}
 	}
 	for _, l := range s.base {
 		w := l.w
@@ -252,7 +290,14 @@ func (s *mobileBackdropState) draw(p *ui.Painter, r ui.Rect) {
 		paint(*s.target, k)
 	}
 	if total <= 0 {
-		drawMobileBackdropLayer(p, r, nil, radixSage(true, 9), 1)
+		if flow {
+			drawFlowWithAlpha(p, r, nil, radixSage(true, 9), float32(s.drift), 1, s.uniforms)
+		} else {
+			drawMobileBackdropLayer(p, r, nil, radixSage(true, 9), 1)
+		}
+	}
+	if moving {
+		p.RepaintAfter(backdropFrame)
 	}
 }
 

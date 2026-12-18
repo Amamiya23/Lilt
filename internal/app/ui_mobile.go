@@ -16,8 +16,19 @@ func (a *app) mobileView() {
 	mode := ui.NewSignal(0)
 	a.collectionTabs = ui.NewAnimated(float32(a.route.tab), segmentMotion)
 	ui.Watch(func() route { a.viewRevision(); return a.route }, func(r, _ route) { a.collectionTabs.Jump(float32(r.tab)) })
-	ui.Watch(func() bool { a.viewRevision(); return a.pl.Current() != nil }, func(ready, _ bool) {
-		if ready {
+	ui.Watch(func() string {
+		a.viewRevision()
+		if a.pl.Current() == nil {
+			return ""
+		}
+		return a.settings.backdropStyle()
+	}, func(style, _ string) {
+		switch style {
+		case "":
+			return
+		case backdropFlow:
+			go flowShader()
+		default:
 			go mobileBackdropShader()
 		}
 	})
@@ -79,19 +90,19 @@ func (a *app) mobileView() {
 					})
 				})
 			})
-			// Progressive blur under the status bar so scrolled covers soften cleanly behind system icons.
+			// A long, gentle page-colored fade under the status bar keeps icons
+			// readable over scrolled content without a visible edge or blur bar.
 			ui.Show(func() bool { return safe.Get().Top > 0 }, func() {
 				edge := ui.Box().PassThrough(true).Style(
 					s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0),
-					s.Dynamic(func() s.Attr { return s.Height(safe.Get().Top + 16) }),
-				).Material(glass.Blur{
-					Radius: 10,
-					Mask:   &ui.LinearGradient{From: s.RGB(0, 0, 0), To: s.Transparent, Angle: 180},
-				}).Draw(func(p *ui.Painter, r ui.Rect) {
+					s.Dynamic(func() s.Attr { return s.Height(safe.Get().Top + 96) }),
+				).Draw(func(p *ui.Painter, r ui.Rect) {
 					bg := a.pal.bg
 					p.FillGradient(r, ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
-						{Color: bg.Alpha(0.48), At: 0},
-						{Color: bg.Alpha(0.18), At: 0.6},
+						{Color: bg.Alpha(0.84), At: 0},
+						{Color: bg.Alpha(0.63), At: 0.26},
+						{Color: bg.Alpha(0.29), At: 0.55},
+						{Color: bg.Alpha(0.07), At: 0.8},
 						{Color: bg.Alpha(0), At: 1},
 					}}, 0)
 				})
