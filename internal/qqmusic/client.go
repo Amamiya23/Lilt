@@ -265,25 +265,39 @@ func rpcWithSession(ctx context.Context, s Session, module, method string, param
 		return err
 	}
 	var body struct {
-		Code *int `json:"code"`
+		Code json.RawMessage `json:"code"`
 		Req  *struct {
-			Code    *int            `json:"code"`
-			Subcode int             `json:"subcode"`
+			Code    json.RawMessage `json:"code"`
+			Subcode json.RawMessage `json:"subcode"`
 			Data    json.RawMessage `json:"data"`
 		} `json:"req_0"`
 	}
 	if err = json.Unmarshal(b, &body); err != nil {
 		return fmt.Errorf("qqmusic: malformed RPC response: %w", err)
 	}
-	if body.Code == nil || body.Req == nil || body.Req.Code == nil {
+	if !hasRaw(body.Code) || body.Req == nil || !hasRaw(body.Req.Code) {
 		return fmt.Errorf("qqmusic: missing RPC status")
 	}
-	if *body.Code != 0 || *body.Req.Code != 0 || body.Req.Subcode != 0 {
-		code := *body.Req.Code
-		if code == 0 {
-			code = body.Req.Subcode
+	gateway, ok := parseNumber(body.Code)
+	if !ok {
+		return fmt.Errorf("qqmusic: invalid RPC status")
+	}
+	code, ok := parseNumber(body.Req.Code)
+	if !ok {
+		return fmt.Errorf("qqmusic: invalid RPC status")
+	}
+	var subcode int64
+	if hasRaw(body.Req.Subcode) {
+		subcode, ok = parseNumber(body.Req.Subcode)
+		if !ok {
+			return fmt.Errorf("qqmusic: invalid RPC status")
 		}
-		return &ProtocolError{*body.Code, code, module, method}
+	}
+	if gateway != 0 || code != 0 || subcode != 0 {
+		if code == 0 {
+			code = subcode
+		}
+		return &ProtocolError{int(gateway), int(code), module, method}
 	}
 	if out == nil {
 		return nil
@@ -345,22 +359,30 @@ func cgiContext(ctx context.Context, path string, q url.Values, out any) error {
 	if match := jsonpPattern.FindSubmatch(b); match != nil {
 		b = match[1]
 	}
-	var status struct {
-		Code    *int `json:"code"`
-		Subcode int  `json:"subcode"`
-	}
+	var status object
 	if err = json.Unmarshal(b, &status); err != nil {
 		return err
 	}
-	if status.Code == nil {
+	rawCode, ok := status["code"]
+	if !ok || !hasRaw(rawCode) {
 		return fmt.Errorf("qqmusic: missing CGI status")
 	}
-	if *status.Code != 0 || status.Subcode != 0 {
-		code := *status.Code
-		if code == 0 {
-			code = status.Subcode
+	code, ok := parseNumber(rawCode)
+	if !ok {
+		return fmt.Errorf("qqmusic: invalid CGI status")
+	}
+	var subcode int64
+	if raw, ok := status["subcode"]; ok && hasRaw(raw) {
+		subcode, ok = parseNumber(raw)
+		if !ok {
+			return fmt.Errorf("qqmusic: invalid CGI status")
 		}
-		return &ProtocolError{0, code, "cgi", path}
+	}
+	if code != 0 || subcode != 0 {
+		if code == 0 {
+			code = subcode
+		}
+		return &ProtocolError{0, int(code), "cgi", path}
 	}
 	return json.Unmarshal(b, out)
 }
@@ -464,6 +486,7 @@ func albumCover(mid string) string {
 	}
 	return "https://y.gtimg.cn/music/photo_new/T002R500x500M000" + mid + ".jpg?max_age=2592000"
 }
+
 // Cover returns the portrait used by artist detail and Smartbox.
 func (ar Artist) Cover() string { return artistCover(ar.MID) }
 

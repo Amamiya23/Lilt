@@ -312,6 +312,32 @@ func TestPlaylistPlayRequestOrder(t *testing.T) {
 	}
 }
 
+// Playlist detail failures distinguish a login requirement from generic load failures.
+func TestPlaylistLoadErrorMessage(t *testing.T) {
+	old := playlistDetail
+	defer func() { playlistDetail = old }()
+	for _, tc := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"login required", fmt.Errorf("wrapped: %w", qqmusic.ErrLoginRequired), "登录后可查看此歌单"},
+		{"generic", errors.New("offline"), "歌单加载失败"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			playlistDetail = func(int64) (*qqmusic.Playlist, error) { return nil, tc.err }
+			a := newTestApp()
+			posted := make(chan func(), 4)
+			a.postFn = func(fn func()) { posted <- fn }
+			a.loadPlaylist(7, false)
+			wait(t, posted, "playlist detail")()
+			if got := a.plErr[7]; got != tc.want {
+				t.Fatalf("plErr[7] = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 // Overview fills a full album row beyond Smartbox's 2-album cap by merging
 // artist discography and distinct albums from loaded songs without duplicates.
 func TestSearchOverviewAlbumsFillsRow(t *testing.T) {

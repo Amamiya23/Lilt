@@ -82,34 +82,108 @@ func PlaylistDetail(id int64) (*Playlist, error) {
 		return ownedPlaylist(id)
 	}
 	var data object
-	err := cgi("/qzone/fcg-bin/fcg_ucc_getcdinfo_byids_cp.fcg", url.Values{"disstid": {strconv.FormatInt(id, 10)}, "type": {"1"}, "json": {"1"}, "utf8": {"1"}, "onlysong": {"0"}, "new_format": {"1"}}, &data)
-	if err != nil {
+	publicErr := cgi("/qzone/fcg-bin/fcg_ucc_getcdinfo_byids_cp.fcg", url.Values{"disstid": {strconv.FormatInt(id, 10)}, "type": {"1"}, "json": {"1"}, "utf8": {"1"}, "onlysong": {"0"}, "new_format": {"1"}}, &data)
+	publicCode10 := false
+	if publicErr != nil {
 		var protocol *ProtocolError
-		if !errors.As(err, &protocol) || protocol.Code != 10 || sessionSnapshot().MusicKey == "" {
-			return nil, err
+		if !errors.As(publicErr, &protocol) {
+			return nil, publicErr
 		}
-		return authenticatedPlaylist(id)
+		publicCode10 = protocol.Code == 10
+	} else if p := parsePublicPlaylist(id, data); p != nil {
+		return p, nil
 	}
+
+	// The public CGI rejects some algorithmic or privacy-restricted lists even
+	// though uniform_get_Dissinfo can still serve them anonymously.
+	fallback, fallbackErr := dissInfoPlaylist(id)
+	if fallbackErr == nil && validPlaylistDetail(fallback) {
+		return fallback, nil
+	}
+	fallbackEmpty := fallbackErr == nil
+	if fallbackEmpty {
+		fallbackErr = fmt.Errorf("qqmusic: playlist %d returned empty detail", id)
+	}
+
+	if s := sessionSnapshot(); s.MusicKey != "" && s.EncryptUin != "" {
+		owned, ownedErr := ownedPlaylist(id)
+		if ownedErr == nil && validPlaylistDetail(owned) {
+			return owned, nil
+		}
+		if ownedErr != nil {
+			fallbackErr = ownedErr
+		}
+	}
+
+	loginRequired := isPlaylistAuthError(fallbackErr) ||
+		publicCode10 && sessionSnapshot().MusicKey == "" && (fallbackEmpty || isPlaylistAuthError(fallbackErr))
+	if loginRequired {
+		cause := fallbackErr
+		if cause == nil {
+			cause = publicErr
+		}
+		if cause != nil {
+			return nil, fmt.Errorf("%w: %w", ErrLoginRequired, cause)
+		}
+		return nil, ErrLoginRequired
+	}
+	if fallbackErr != nil {
+		return nil, fallbackErr
+	}
+	if publicErr != nil {
+		return nil, publicErr
+	}
+	return nil, fmt.Errorf("qqmusic: playlist %d not found", id)
+}
+
+// IsLoginRequired reports whether an error means the resource needs a signed-in account.
+func IsLoginRequired(err error) bool {
+	return errors.Is(err, ErrLoginRequired)
+}
+
+func isPlaylistAuthError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, ErrLoginRequired) {
+		return true
+	}
+	var protocol *ProtocolError
+	if !errors.As(err, &protocol) {
+		return false
+	}
+	return protocol.Code == 80120 || isCredentialRejection(err)
+}
+
+func parsePublicPlaylist(id int64, data object) *Playlist {
 	entries := objects(data, "cdlist")
 	if len(entries) == 0 {
-		if s := sessionSnapshot(); s.MusicKey != "" && s.EncryptUin != "" {
-			return ownedPlaylist(id)
-		}
-		return nil, fmt.Errorf("qqmusic: playlist %d not found", id)
+		return nil
 	}
 	info := entries[0]
-	p := &Playlist{ID: id, Name: text(info, "dissname", "title"), CoverURL: text(info, "logo", "picurl"), Description: text(info, "desc"), TrackCount: int(number(info, "total_song_num", "songnum")), PlayCount: float64(number(info, "visitnum", "listennum")), Tracks: convertTracks(objects(info, "songlist"))}
+	p := &Playlist{
+		ID: id, Name: text(info, "dissname", "title"), CoverURL: text(info, "logo", "picurl"),
+		Description: text(info, "desc"), TrackCount: int(number(info, "total_song_num", "songnum")),
+		PlayCount: float64(number(info, "visitnum", "listennum")), Tracks: convertTracks(objects(info, "songlist")),
+	}
 	p.Creator.Nickname = text(info, "nickname", "nick")
 	p.Creator.UserID = number(info, "uin")
-	if len(p.Tracks) == 0 && p.TrackCount > 0 {
-		if s := sessionSnapshot(); s.MusicKey != "" && s.EncryptUin != "" {
-			return ownedPlaylist(id)
-		}
+	if !validPlaylistDetail(p) {
+		return nil
 	}
 	if p.TrackCount == 0 {
 		p.TrackCount = len(p.Tracks)
 	}
-	return p, nil
+	return p
+}
+
+// validPlaylistDetail rejects blank shells such as an empty dirinfo or a total
+// without any parsed tracks.
+func validPlaylistDetail(p *Playlist) bool {
+	if p == nil || (p.Name == "" && len(p.Tracks) == 0) {
+		return false
+	}
+	return p.TrackCount == 0 || len(p.Tracks) > 0
 }
 
 // Private owned playlists can return a successful empty shell from the public CGI.
@@ -194,13 +268,13 @@ func playlistHasMore(data object) bool {
 // These RPCs can reject inside a successful musicu envelope; an absent list is not an empty library.
 func playlistSongEntries(data object, module, method string) ([]object, error) {
 	for _, key := range []string{"code", "subcode"} {
-		if raw, ok := data[key]; ok {
-			var code int
-			if json.Unmarshal(raw, &code) != nil {
+		if raw, ok := data[key]; ok && hasRaw(raw) {
+			code, ok := parseNumber(raw)
+			if !ok {
 				return nil, fmt.Errorf("qqmusic: invalid playlist %s", key)
 			}
 			if code != 0 {
-				return nil, &ProtocolError{0, code, module, method}
+				return nil, &ProtocolError{0, int(code), module, method}
 			}
 		}
 	}
@@ -212,7 +286,9 @@ func playlistSongEntries(data object, module, method string) ([]object, error) {
 	return entries, nil
 }
 
-func authenticatedPlaylist(id int64) (*Playlist, error) {
+// dissInfoPlaylist reads a playlist through uniform_get_Dissinfo, which works
+// both anonymously and with a signed-in session.
+func dissInfoPlaylist(id int64) (*Playlist, error) {
 	p := &Playlist{ID: id}
 	var tracks []Track
 	var total int

@@ -345,6 +345,10 @@ func TestPrivatePlaylistUsesOwnerRead(t *testing.T) {
 			} `json:"req_0"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&request)
+		if request.Req.Method == "uniform_get_Dissinfo" {
+			rpcReply(w, map[string]any{"subcode": 80120, "songlist": []any{}})
+			return
+		}
 		if request.Req.Method != "CgiGetDiss" || request.Req.Param["disstid"] != float64(123) || request.Req.Param["enc_host_uin"] != "encrypted-owner" {
 			t.Errorf("wrong owner read: %+v", request)
 		}
@@ -375,7 +379,7 @@ func TestSessionPlaylistRejectsInnerStatus(t *testing.T) {
 				if kind == "owner" {
 					_, err = ownedPlaylist(123)
 				} else {
-					_, err = authenticatedPlaylist(123)
+					_, err = dissInfoPlaylist(123)
 				}
 				if err == nil {
 					t.Fatal("rejected/malformed playlist accepted")
@@ -847,6 +851,129 @@ func testSpeculativePlaylistError(t *testing.T, read func() ([]int64, error)) {
 				}
 			})
 		})
+	}
+}
+
+// Public CGI rejections, empty shells and missing tracks fall back to uniform_get_Dissinfo
+// both anonymously and with a session, preserving the existing parameter shape.
+func TestPlaylistDetailFallsBackToDissInfo(t *testing.T) {
+	for _, publicResponse := range []string{
+		`{"code":0,"subcode":4000,"msg":"check privacy error!"}`,
+		`{"code":"0","subcode":"4000","msg":"check privacy error!"}`,
+		`{"code":0,"cdlist":[]}`,
+		`{"code":0,"cdlist":[{"dissname":"Broken","total_song_num":2,"songlist":[]}]}`,
+	} {
+		for _, account := range []struct {
+			name    string
+			session Session
+		}{
+			{"anonymous", Session{}},
+			{"session", Session{MusicID: "123", MusicKey: "fixture-credential", LoginType: 2, EncryptUin: "encrypted"}},
+		} {
+			t.Run(publicResponse+"/"+account.name, func(t *testing.T) {
+				dissInfoCalls := 0
+				withQQServer(t, func(w http.ResponseWriter, r *http.Request) {
+					if r.Method == http.MethodGet {
+						_, _ = io.WriteString(w, publicResponse)
+						return
+					}
+					var request struct {
+						Comm map[string]any
+						Req  struct {
+							Module, Method string
+							Param          map[string]any
+						} `json:"req_0"`
+					}
+					if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+						t.Error(err)
+						return
+					}
+					if request.Req.Module != "music.srfDissInfo.aiDissInfo" || request.Req.Method != "uniform_get_Dissinfo" {
+						t.Errorf("unexpected fallback RPC: %s/%s", request.Req.Module, request.Req.Method)
+					}
+					if account.session.MusicKey == "" {
+						if r.Header.Get("Cookie") != "" || request.Comm["authst"] != nil {
+							t.Error("anonymous fallback inherited credentials")
+						}
+					}
+					dissInfoCalls++
+					param := request.Req.Param
+					if len(param) != 8 || param["disstid"] != float64(456) || param["userinfo"] != float64(1) ||
+						param["tag"] != float64(1) || param["orderlist"] != float64(1) || param["song_begin"] != float64(0) ||
+						param["song_num"] != float64(1000) || param["onlysonglist"] != float64(0) || param["enc_host_uin"] != "" {
+						t.Errorf("wrong dissinfo parameters: %+v", param)
+					}
+					rpcReply(w, map[string]any{
+						"dirinfo":        map[string]any{"title": "Fallback playlist", "picurl": "https://example.com/cover.jpg"},
+						"total_song_num": 1,
+						"songlist":       []any{map[string]any{"id": 9, "mid": "fallbackSong", "title": "Track"}},
+						"hasmore":        0,
+					})
+				})
+				setSession(account.session)
+				p, err := PlaylistDetail(456)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if dissInfoCalls != 1 || p.Name != "Fallback playlist" || len(p.Tracks) != 1 || p.Tracks[0].MID != "fallbackSong" {
+					t.Fatalf("unexpected fallback playlist: calls=%d playlist=%+v", dissInfoCalls, p)
+				}
+			})
+		}
+	}
+}
+
+// A code-10 public rejection with an auth-rejected dissinfo fallback surfaces login-required.
+func TestPlaylistDetailLoginRequired(t *testing.T) {
+	for _, tc := range []struct {
+		name, public, dissinfo string
+	}{
+		{"outer 80120", `{"code":10}`, `{"code":0,"req_0":{"code":80120,"data":{}}}`},
+		{"inner 80120", `{"code":10}`, `{"code":0,"req_0":{"code":0,"data":{"subcode":80120,"songlist":[]}}}`},
+		{"privacy 80120", `{"code":0,"subcode":4000,"msg":"check privacy error!"}`, `{"code":0,"req_0":{"code":0,"data":{"code":80120,"songlist":[]}}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			withQQServer(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodGet {
+					_, _ = io.WriteString(w, tc.public)
+					return
+				}
+				_, _ = io.WriteString(w, tc.dissinfo)
+			})
+			p, err := PlaylistDetail(789)
+			if err == nil || p != nil || !IsLoginRequired(err) {
+				t.Fatalf("PlaylistDetail() = %+v, %v; want login required", p, err)
+			}
+			var protocol *ProtocolError
+			if !errors.As(err, &protocol) || protocol.Code != 80120 {
+				t.Fatalf("login-required error lost protocol cause: %v", err)
+			}
+		})
+	}
+}
+
+// CGI status fields may be string-encoded integers without breaking status handling.
+func TestCGITolerantStringStatus(t *testing.T) {
+	withQQServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/ok":
+			_, _ = io.WriteString(w, `{"code":"0","subcode":"0","value":42}`)
+		case "/privacy":
+			_, _ = io.WriteString(w, `{"code":"0","subcode":"4000","msg":"check privacy error!"}`)
+		case "/unreadable":
+			_, _ = io.WriteString(w, `{"code":"10"}`)
+		}
+	})
+	var data object
+	if err := cgi("/ok", nil, &data); err != nil || number(data, "value") != 42 {
+		t.Fatalf("tolerant success status: value=%d error=%v", number(data, "value"), err)
+	}
+	for path, want := range map[string]int{"/privacy": 4000, "/unreadable": 10} {
+		err := cgi(path, nil, &data)
+		var protocol *ProtocolError
+		if !errors.As(err, &protocol) || protocol.Code != want {
+			t.Fatalf("cgi(%s) error=%v, want code %d", path, err, want)
+		}
 	}
 }
 

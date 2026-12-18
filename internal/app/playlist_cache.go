@@ -239,7 +239,11 @@ func (a *app) loadPlaylist(id int64, thenPlay bool) {
 			delete(a.loadingPl, id)
 			play := a.takePlayAfterPlaylist(id)
 			if err != nil || pl == nil {
-				a.plErr[id] = "歌单加载失败"
+				if qqmusic.IsLoginRequired(err) {
+					a.plErr[id] = "登录后可查看此歌单"
+				} else {
+					a.plErr[id] = "歌单加载失败"
+				}
 				return
 			}
 			a.markPlaylistSynced(id)

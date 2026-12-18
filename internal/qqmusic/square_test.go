@@ -214,6 +214,108 @@ func TestCategoryEndpointsUseStringCallerAndAIBranch(t *testing.T) {
 	}
 }
 
+// The square feed derives HasMore from FromLimit and returned count rather than trusting upstream's false flag.
+func TestPlaylistSquareFeedHasMoreFromLimit(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		from         int
+		count        int
+		fromLimit    int
+		upstreamMore bool
+		wantHasMore  bool
+	}{
+		{"room before limit despite false flag", 0, 40, 400, false, true},
+		{"reached limit", 360, 40, 400, false, false},
+		{"empty page", 0, 0, 400, true, false},
+		{"no limit uses upstream flag", 0, 1, 0, true, true},
+		{"no limit and false flag", 0, 1, 0, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			withQQServer(t, func(w http.ResponseWriter, r *http.Request) {
+				var req struct {
+					Req struct{ Method string } `json:"req_0"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+					t.Fatal(err)
+				}
+				if req.Req.Method != "GetRecommendWhole" {
+					t.Fatalf("unexpected method %s", req.Req.Method)
+				}
+				entries := make([]any, tc.count)
+				for i := range entries {
+					entries[i] = map[string]any{"Playlist": map[string]any{"basic": map[string]any{"tid": 2000 + i, "title": "Playlist"}}}
+				}
+				rpcReply(w, map[string]any{
+					"FeedRsp": map[string]any{
+						"HasMore":   tc.upstreamMore,
+						"FromLimit": tc.fromLimit,
+						"List":      entries,
+					},
+				})
+			})
+			page, err := PlaylistSquareFeed(tc.from, 40, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if page.HasMore != tc.wantHasMore || page.Limit != tc.fromLimit || len(page.Items) != tc.count {
+				t.Fatalf("page = {items:%d limit:%d hasMore:%v}, want items:%d limit:%d hasMore:%v", len(page.Items), page.Limit, page.HasMore, tc.count, tc.fromLimit, tc.wantHasMore)
+			}
+		})
+	}
+}
+
+// AI category pages return 12 items regardless of the requested size, so HasMore follows that page size.
+func TestCategoryPlaylistsAIHasMore(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		page        int
+		total       int
+		count       int
+		wantHasMore bool
+	}{
+		{"first page has more despite requested size", 0, 151, 12, true},
+		{"middle page", 6, 151, 12, true},
+		{"last partial page", 12, 151, 7, false},
+		{"single item total", 0, 1, 1, false},
+		{"unknown total full page", 0, 0, 12, true},
+		{"unknown total partial page", 0, 0, 5, false},
+		{"empty page", 13, 151, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			withQQServer(t, func(w http.ResponseWriter, r *http.Request) {
+				var req struct {
+					Req struct {
+						Module string         `json:"module"`
+						Method string         `json:"method"`
+						Param  map[string]any `json:"param"`
+					} `json:"req_0"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+					t.Fatal(err)
+				}
+				if req.Req.Module != "music.playlist.AiPlCategory" || req.Req.Method != "get_ai_category_content" {
+					t.Fatalf("unexpected RPC %s/%s", req.Req.Module, req.Req.Method)
+				}
+				if req.Req.Param["page"] != float64(tc.page) || req.Req.Param["size"] != float64(60) {
+					t.Fatalf("wrong AI page request: %+v", req.Req.Param)
+				}
+				var entries []any
+				for i := range tc.count {
+					entries = append(entries, map[string]any{"basic": map[string]any{"tid": 8800 + i, "title": "AI 歌单"}})
+				}
+				rpcReply(w, map[string]any{"content": map[string]any{"total_cnt": tc.total, "v_item": entries}})
+			})
+			page, err := CategoryPlaylists(9527, 9527, tc.page, "", 60, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if page.HasMore != tc.wantHasMore || len(page.Items) != tc.count || page.Total != tc.total {
+				t.Fatalf("page = {items:%d total:%d hasMore:%v}, want items:%d total:%d hasMore:%v", len(page.Items), page.Total, page.HasMore, tc.count, tc.total, tc.wantHasMore)
+			}
+		})
+	}
+}
+
 func TestLivePlaylistSquare(t *testing.T) {
 	if os.Getenv("LIVE") == "" {
 		t.Skip("set LIVE to contact QQ Music")

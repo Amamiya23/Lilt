@@ -215,13 +215,18 @@ func PlaylistSquareFeed(from, size int, includeHead bool) (SquareFeedPage, error
 			page.Items = append(page.Items, pl)
 		}
 	}
-	var hasMore bool
-	_ = json.Unmarshal(feed["HasMore"], &hasMore)
-	if !hasMore {
-		hasMore = number(feed, "HasMore") == 1
+	var upstreamMore bool
+	_ = json.Unmarshal(feed["HasMore"], &upstreamMore)
+	if !upstreamMore {
+		upstreamMore = number(feed, "HasMore") == 1
 	}
 	page.Limit = int(number(feed, "FromLimit"))
-	page.HasMore = hasMore && len(page.Items) > 0
+	if page.Limit > 0 {
+		// QQ reports HasMore=false even while FromLimit still has room for more items.
+		page.HasMore = len(page.Items) > 0 && from+len(page.Items) < page.Limit
+	} else {
+		page.HasMore = upstreamMore && len(page.Items) > 0
+	}
 	return page, nil
 }
 
@@ -311,7 +316,15 @@ func CategoryPlaylists(categoryID, titleID int64, page int, lastID string, size 
 	total := int(number(content, "total_cnt"))
 	var hasMore bool
 	if ai {
-		hasMore = len(out) > 0 && (total == 0 && len(out) >= size || total > 0 && (page+1)*size < total)
+		// AI category pages return 12 items regardless of the requested size.
+		const aiCategoryPageSize = 12
+		if len(out) > 0 {
+			if total > 0 {
+				hasMore = page*aiCategoryPageSize+len(out) < total
+			} else {
+				hasMore = len(out) >= aiCategoryPageSize
+			}
+		}
 	} else {
 		hasMore = len(out) > 0 && nextLastID != "" && nextLastID != lastID
 		if total > 0 && len(out) >= total && lastID == "" {
