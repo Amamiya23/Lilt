@@ -97,52 +97,6 @@ func TestTransientResourcesSurviveUnchangedFrame(t *testing.T) {
 	runtime.KeepAlive(kept)
 }
 
-// Idle trimming releases off-screen restorable images and unused canvases while preserving shown textures and restoring identically on return.
-func TestIdleTrimFreesOffscreenResourcesAndRestores(t *testing.T) {
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
-	r := transientRenderer(t)
-	defer r.Release()
-	_, cover, _, kept := transientResources()
-	otherPix := make([]byte, 8*8*4)
-	for i := 0; i < len(otherPix); i += 4 {
-		otherPix[i], otherPix[i+1], otherPix[i+2], otherPix[i+3] = 40, 120, 210, 255
-	}
-	other := scene.NewImageRGBA(8, 8, otherPix)
-	both := transientResourceScene(cover, other, kept)
-	if err := r.draw(both); err != nil {
-		t.Fatal(err)
-	}
-	want, stride, err := r.read()
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Draw only cover; other and kept are now off-screen.
-	if err := r.draw(transientResourceScene(cover)); err != nil {
-		t.Fatal(err)
-	}
-	r.TrimIdleImages()
-	if r.images[cover.ID()] == nil {
-		t.Fatal("idle trim evicted an image still drawn in the current frame")
-	}
-	if r.images[other.ID()] != nil || r.canvases[kept.ID()] != nil {
-		t.Fatal("idle trim left off-screen restorable image or canvas textures allocated")
-	}
-	if err := r.draw(both); err != nil {
-		t.Fatal(err)
-	}
-	got, gotStride, err := r.read()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if gotStride != stride || !bytes.Equal(got, want) {
-		t.Fatal("restoring idle-trimmed image or canvas changed its pixels")
-	}
-	runtime.KeepAlive(cover)
-	runtime.KeepAlive(other)
-	runtime.KeepAlive(kept)
-}
-
 // Occluding a window frees canvases and diff state while keeping current-frame images so restoring redraws identically.
 func TestOccludedFreesCanvasesAndRestores(t *testing.T) {
 	runtime.LockOSThread()

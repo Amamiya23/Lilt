@@ -439,15 +439,19 @@ func (b *Builder) idleMaskFor(area image.Rectangle, preferred int, keepSize bool
 // allocating both again on every frame of its animation. A card growing
 // out of a cover to fill the window allocated 190 MB in 40 frames
 // (egoist/mygo-music#55). A side that outgrows it doubles, up to the
-// frame's size. Fixed-coordinate clips keep that size while closing, up to
-// the idle budget; transformed or image/gradient masks still shrink when
-// much smaller, so a turning card does not keep rasterizing a large mask.
+// frame's size, and a clip that shrinks to less than a quarter of it
+// takes its own size, as one a pixel across does where had is wider: a
+// gradient's strip (linearClipTexture) covers nothing past that pixel,
+// and the shader samples the mask's whole width. Fixed-coordinate clips
+// keep that size while closing, up to the idle budget; transformed or
+// image/gradient masks still shrink when much smaller, so a turning card
+// does not keep rasterizing a large mask.
 func maskArea(area image.Rectangle, had *scene.Image, frame Scissor, keepSize bool) image.Rectangle {
 	if had == nil || had.W <= 0 || had.H <= 0 {
 		return area
 	}
 	w, h := area.Dx(), area.Dy()
-	if !keepSize && 4*w*h < had.W*had.H {
+	if !keepSize && 4*w*h < had.W*had.H || w == 1 && had.W > 1 || h == 1 && had.H > 1 {
 		return area
 	}
 	grow := func(n, was, most int) int {

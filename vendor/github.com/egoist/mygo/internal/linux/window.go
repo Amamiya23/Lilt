@@ -1,4 +1,4 @@
-//go:build linux && !android && (amd64 || arm64)
+//go:build linux && !android && (amd64 || arm64 || loong64)
 
 package linux
 
@@ -80,6 +80,10 @@ type window struct {
 	// WebKit zooms by over the page's own zoom, and corners the radii,
 	// in its allocation's DIPs, its drawing is cut to (webview.go).
 	pageScale float64
+	// scaleZoom is the zoom a scale change nudged a web view's page by
+	// (cbSurfaceScale), to be restored once the page has repainted at
+	// the new scale; 0 when no nudge is in flight.
+	scaleZoom float64
 	corners   [4]float64
 	// controls are the title buttons over the page of a window with a
 	// hidden title bar (titlebar.go), in an overlay with the web view.
@@ -316,8 +320,9 @@ func (b *Backend) NewWindow(o *platform.WindowOptions, h platform.WindowHandler)
 	if o.Panel {
 		w.initPanel()
 	}
-	// Older saved panel states may carry gtk4-layer-shell's full screen bit.
-	if o.FullScreen && !(w.layer && o.Panel) {
+	// A layer surface is never full screen, though a state saved by an
+	// earlier version may say so (stateChanged).
+	if o.FullScreen && !w.layer {
 		gtkWindowFullscreen(w.win)
 	} else if o.Maximized {
 		gtkWindowMaximize(w.win)
@@ -415,7 +420,9 @@ func (w *window) applyGeometry() {
 		gtkWidgetSetSizeRequest(w.win, minW, minH)
 	}
 	w.applyX11Hints(true)
-	if w.realized() && (w.maxW > 0 || w.maxH > 0 || w.aspect > 0) {
+	if w.realized() && (w.minW > 0 || w.minH > 0 || w.maxW > 0 || w.maxH > 0 || w.aspect > 0) {
+		// GTK 4.22 keeps a shown window's size when its size request
+		// grows: computeSize grows it.
 		gtkWidgetQueueResize(w.win)
 	}
 }
@@ -735,11 +742,32 @@ func (w *window) ContentBounds() platform.Rect {
 func (w *window) SetMinimumSize(s platform.Size) {
 	w.minW, w.minH = int32(s.Width), int32(s.Height)
 	w.applyGeometry()
+	w.keepLimits()
 }
 
 func (w *window) SetMaximumSize(s platform.Size) {
 	w.maxW, w.maxH = int32(s.Width), int32(s.Height)
 	w.applyGeometry()
+	w.keepLimits()
+}
+
+// keepLimits asks for a size within the window's limits when the window
+// shows outside them, keeping its top-left corner, as on macOS and
+// Windows: GTK 4 loses the size it grows a window to for its size request
+// when that comes before the window's first layout, which setBounds asks
+// for again (laidOut). A window maximized, tiled or in full screen keeps
+// its size.
+func (w *window) keepLimits() {
+	if w.popover || w.layer || !gtkWidgetGetMapped(w.win) || w.state&(stateMaximized|stateFullscreen|stateTiled) != 0 {
+		return
+	}
+	// Bounds are those asked for while the window does not have them yet.
+	b, f := w.Bounds(), w.frameExtents()
+	width, height := int32(b.Width)-f.left-f.right, int32(b.Height)-f.top-f.bottom
+	if cw, ch := w.constrain(width, height); cw == width && ch == height {
+		return
+	}
+	w.setBounds(b, w.requested != nil && w.requestInside)
 }
 
 func (w *window) SetAspectRatio(ratio float64) {
@@ -791,14 +819,15 @@ func unboundSizes() {
 	addHook(signal, 0, hook, 0, 0)
 }
 
-// computeSize bounds the size GTK computed for the window by its maximum
-// size and aspect ratio, which GTK 4 does not know. GdkToplevelSize, which
+// computeSize bounds the size GTK computed for the window by its minimum
+// size, which GTK 4.22 keeps a shown window from growing to, and its
+// maximum size and aspect ratio, which GTK 4 does not know. GdkToplevelSize, which
 // GDK hands its compute-size signal, has no getter of the size: its
 // fields are bounds_width, bounds_height, width, height, min_width,
 // min_height, then the shadow (is_valid, left, right, top, bottom).
 func (w *window) computeSize(size ptr) {
 	minW, minH, maxW, maxH := w.limits()
-	if maxW <= 0 && maxH <= 0 && w.aspect <= 0 {
+	if minW <= 0 && minH <= 0 && maxW <= 0 && maxH <= 0 && w.aspect <= 0 {
 		return
 	}
 	if w.state&(stateMaximized|stateFullscreen|stateTiled) != 0 {
@@ -1325,8 +1354,8 @@ func (w *window) SetIgnoreMouseEvents(v bool) {
 	changed := w.ignoreMouse != v
 	w.ignoreMouse = v
 	w.applyInputShape()
-	// GTK can defer a layer surface's new input region until the next
-	// frame. An idle surface may otherwise never commit the change.
+	// GTK can defer the new input region until the next frame. An idle
+	// layer surface may otherwise never commit the change.
 	if changed && w.layer && !w.closed {
 		gtkWidgetQueueDraw(w.win)
 	}
@@ -1815,7 +1844,7 @@ func (w *window) readDraggedFiles(drop ptr) {
 var (
 	cbCloseRequest, cbDestroy, cbActive, cbSurfaceLayout, cbToplevelState ptr
 	cbComputeSize, cbDecorationLayout, cbCloseLater, cbWebEvent           ptr
-	cbWindowRealize, cbWindowMap, cbSurfaceScale                          ptr
+	cbWindowRealize, cbWindowMap, cbSurfaceScale, cbScaleZoom             ptr
 )
 
 func field[T any](p ptr, offset uintptr) T { return *at[T](p, offset) }
@@ -1852,7 +1881,7 @@ func initWindowCallbacks() {
 			connect(s, "notify::state", cbToplevelState, data)
 			connectAfter(s, "compute-size", cbComputeSize, data)
 		}
-		if s := w.gdkSurface(); s != 0 && w.surface != nil {
+		if s := w.gdkSurface(); s != 0 && (w.surface != nil || w.web != 0) {
 			connect(s, "notify::scale", cbSurfaceScale, data)
 		}
 		if w.untitled {
@@ -1871,9 +1900,29 @@ func initWindowCallbacks() {
 		}
 	})
 	cbSurfaceScale = purego.NewCallback(func(surface, pspec, data ptr) {
-		if w := b().window(data); w != nil && w.surface != nil {
-			w.surface.scaleChanged()
+		w := b().window(data)
+		if w == nil || w.closed {
+			return
 		}
+		if w.surface != nil {
+			w.surface.scaleChanged()
+			for _, v := range w.webViews {
+				v.nudgeZoom()
+			}
+			return
+		}
+		w.nudgeZoom()
+	})
+	// cbScaleZoom restores the zoom nudgeZoom changed once the page has
+	// painted at it, unless the zoom moved on in the meantime.
+	cbScaleZoom = purego.NewCallback(func(data ptr) int32 {
+		if w := b().window(data); w != nil && !w.closed && w.web != 0 && w.scaleZoom != 0 {
+			if webkitWebViewGetZoomLevel(w.web) == w.scaleZoom*1.001 {
+				webkitWebViewSetZoomLevel(w.web, w.scaleZoom)
+			}
+			w.scaleZoom = 0
+		}
+		return 0 // G_SOURCE_REMOVE
 	})
 	cbWindowMap = purego.NewCallback(func(widget, data ptr) {
 		w := b().window(data)
@@ -2118,9 +2167,10 @@ func (w *window) xMoved() {
 
 // stateChanged takes the window's new GdkToplevelState.
 func (w *window) stateChanged(state uint32) {
-	// gtk4-layer-shell simulates a full screen xdg_toplevel for GTK.
-	// The panel's actual bounds are normal bounds that StateKey must save.
-	if w.layer && w.opts.Panel {
+	// gtk4-layer-shell (1.1 and later) tells GTK that every layer surface
+	// is full screen. Panels and overlays never are: their bounds are
+	// their normal bounds, which StateKey saves.
+	if w.layer {
 		state &^= stateFullscreen
 	}
 	changed := state ^ w.state

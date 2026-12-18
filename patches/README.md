@@ -1,6 +1,6 @@
 # 本地依赖补丁
 
-仓库中的 `vendor/` 已包含 [MyGo v1.0.0-beta.13](https://github.com/egoist/mygo/releases/tag/v1.0.0-beta.13) 的 7 份补丁和 FLAC v1.0.14 的 1 份补丁。正常构建无需重复应用。
+仓库中的 `vendor/` 已包含 [MyGo v1.0.0-beta.14](https://github.com/egoist/mygo/releases/tag/v1.0.0-beta.14) 的 5 份补丁和 FLAC v1.0.14 的 1 份补丁。正常构建无需重复应用。
 
 ## 校验与重建
 
@@ -19,13 +19,11 @@ go run ./scripts/vendor-patches apply   # 重建整个 vendor，应用补丁并�
 
 | 补丁 | 用途 |
 | --- | --- |
-| `mygo-v1.0.0-beta.13-radix-color-swatches.patch` | ColorPicker / ColorWell 内置色块使用 Radix Colors 第 9 阶与黑色端点，保留自选色及透明度。 |
-| `mygo-v1.0.0-beta.13-linux-layer-drag.patch` | 以 GTK 4 提供的显示器逻辑坐标约束面板拖动，并在显示器几何变化后通知应用。 |
-| `mygo-v1.0.0-beta.13-linux-layer-state.patch` | 忽略 Wayland 面板的模拟全屏状态以恢复位置和宽度，鼠标穿透状态改变时请求一帧以提交输入区域。 |
-| `mygo-v1.0.0-beta.13-window-state-settle.patch` | 允许桌面歌词在移动或调宽停稳后保存窗口状态。 |
-| `mygo-v1.0.0-beta.13-windows-window.patch` | 按 `THBN_CLICKED` 识别任务栏缩略图按钮点击，兼容非零 `lParam`（[Lilt #12](https://github.com/Amamiya23/Lilt/issues/12)）。 |
-| `mygo-v1.0.0-beta.13-desktop-audio.patch` | 保留原采样率、可选预热、尾音排空及重开、ALSA 回退、暂停旧曲隔离、终止性 Shutdown 和 WSOLA 输出率步进。 |
-| `mygo-v1.0.0-beta.13-render-resource-lifetime.patch` | 跨开关复用闲置遮罩，为固定坐标裁剪保留可复用尺寸，让 D3D11、GL、Metal 和 Vulkan 清理退场的临时纹理及离屏层，并在 Windows D3D11 闲置或遮挡时回收离屏纹理、画布、临时模糊目标、闲置 CPU 遮罩并调用 `IDXGIDevice3::Trim`。 |
+| `mygo-v1.0.0-beta.14-radix-color-swatches.patch` | ColorPicker / ColorWell 内置色块使用 Radix Colors 第 9 阶与黑色端点，保留自选色及透明度。 |
+| `mygo-v1.0.0-beta.14-linux-layer-drag.patch` | 以 GTK 4 提供的显示器逻辑坐标约束面板拖动，并在显示器几何变化后通知应用。 |
+| `mygo-v1.0.0-beta.14-window-state-settle.patch` | 允许桌面歌词在移动或调宽停稳后保存窗口状态。 |
+| `mygo-v1.0.0-beta.14-desktop-audio.patch` | 保留原采样率、可选预热、尾音排空及重开、ALSA 回退、暂停旧曲隔离、终止性 Shutdown 和 WSOLA 输出率步进。 |
+| `mygo-v1.0.0-beta.14-render-resource-lifetime.patch` | 跨开关复用闲置遮罩，为固定坐标裁剪保留可复用尺寸，让 D3D11、GL、Metal 和 Vulkan 清理退场的临时纹理及离屏层，并在 Windows D3D11 闲置或遮挡时回收离屏纹理、画布、临时模糊目标、闲置 CPU 遮罩并调用 `IDXGIDevice3::Trim`；闲置清理保留最新帧图片纹理以避免恢复窗口时同步重解码。 |
 
 `windows-state-compat` 已迁回 [应用层窗口状态迁移](../internal/app/window_state.go)，在 MyGo 读取窗口状态前处理旧版 `windowsBounds`，优先保留有效的上游像素尺寸。
 MyGo 1.0 原生窗口的保留场景使用 `Kept` 路径，实测 `glyph-color-damage` 的逐操作比较分支零命中，已移除该补丁。旧版脏区面积的测量结果不适用于当前路径。
@@ -41,6 +39,13 @@ v0.9.2 已包含上游 Tester 同名内联链接目标修复（#1488）和解析
 
 `flac-v1.0.14-reuse-samples.patch` 允许连续播放复用每声道的整数样本缓冲。
 普通解码入口和 seek 探测仍使用独立的样本。
+
+## v1.0.0-beta.14 升级
+
+- 上游已合并 [Wayland 面板状态与穿透提交](https://github.com/egoist/mygo/pull/3754) 和 [任务栏缩略图非零 `lParam` 点击](https://github.com/egoist/mygo/pull/3748)，移除对应两份本地补丁；上游也提供 `windows.icon` 自定义 `.ico` 支持。
+- 上游新增 Direct3D 11 `TrimIdle` 与共享设备 `IDXGIDevice3::Trim`（[#3655](https://github.com/egoist/mygo/pull/3655)）。本地补丁沿用上游清理流程，同时保留最新帧图片纹理，避免恢复窗口时同步重解码封面导致 Go 堆峰值；遮罩复用、瞬态资源回收、遮挡释放和离屏图片预算继续保留。
+- 桌面音频补丁移植到上游 Kaiser-sinc 重采样（[#3863](https://github.com/egoist/mygo/pull/3863)、[#3923](https://github.com/egoist/mygo/pull/3923)）和解码器资源关闭路径（[#3621](https://github.com/egoist/mygo/pull/3621)），保留原采样率协商、预热、尾音排空、ALSA 回退、旧曲隔离、`Shutdown` 与速度步进。`Secrets.Set` 新增可选参数，应用的会话密钥接口同步适配。
+- Windows amd64 完成构建、全量测试、`mygo vet`、本地补丁回归和内存基线对照；Linux amd64 与 macOS arm64 做交叉编译。
 
 ## v1.0.0-beta.13 升级
 
@@ -170,7 +175,7 @@ Linux 歌词锁定直接调用 MyGo v0.8.3 的 `Window.SetIgnoreMouseEvents`，
 - 新建或扩容遮罩造成预算压力时，优先复用本帧未使用的闲置缓冲；本帧已被批次引用的遮罩不会覆盖。预算内的小型静态分支仍保留缓存。
 - 固定坐标、无图片或渐变遮罩的裁剪保留纹理尺寸供收起及下次展开复用；viewport 缩小时夹紧，精确形状缓存命中也检查 viewport。变换、透视及图片/渐变遮罩保留上游的四分之一收缩规则。
 - 生成的遮罩标记为 `Image.Transient`。D3D11、GL、Metal 和 Vulkan 四个 GPU 后端在完成构建、绘制或提交后释放退场的瞬态纹理和离屏资源。跳过重建的无变化帧保留当前资源，再次出现时可由 CPU 像素或 Canvas 场景恢复。
-- Windows D3D11 补充闲置与遮挡回收：`TrimIdleImages` 释放已回收或不在当前帧的可恢复图片纹理、未使用的画布、临时模糊/背景抓屏目标与闲置 CPU 遮罩并调用 `IDXGIDevice3::Trim`；`SetOccluded(true)` 在最小化或隐藏至托盘时额外释放画布、字形 atlas GPU 副本与 diff 状态（保留当前帧图片以避免恢复时同步重解码）；常规 `sweep` 将离屏可恢复图片纹理限制在 32 MiB 以内。
+- Windows D3D11 补充闲置与遮挡回收：上游 `TrimIdle` 释放图片、画布、临时模糊/背景抓屏目标、构建器与扩散状态并调用 `IDXGIDevice3::Trim`，本地变体保留最新帧图片纹理，避免恢复窗口时同步重解码封面；`SetOccluded(true)` 在最小化或隐藏至托盘时额外释放画布、字形 atlas GPU 副本与 diff 状态（同样保留当前帧图片）；常规 `sweep` 将离屏可恢复图片纹理限制在 32 MiB 以内。
 - 保留每 Builder 32 MiB 活跃期闲置 CPU 遮罩预算和普通图片原缓存策略，不新增 GPU 等待、不强制 GC、不修改动画或封面清晰度。瞬态遮罩间歇性退场后重现需要重新上传纹理。
 
 以下命令分别检查共享遮罩逻辑和 Windows D3D11 资源回收。

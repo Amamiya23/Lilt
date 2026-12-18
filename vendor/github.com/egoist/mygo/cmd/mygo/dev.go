@@ -479,11 +479,9 @@ func (s *devSession) run(ctx context.Context, c *Config) error {
 				s.setApp(r.p)
 				s.sum = r.sum
 				if prev != nil {
-					stopping.Add(1)
-					go func() {
-						defer stopping.Done()
+					stopping.Go(func() {
 						prev.stop()
-					}()
+					})
 				}
 				if !launched {
 					launched = true
@@ -608,6 +606,11 @@ func devConfig(c *Config) *Config {
 	}
 	if icon := c.devIcon(); icon != "" {
 		d.Icon = icon
+	}
+	if c.Windows.Icon != "" {
+		if icon := devIconPath(c.Windows.Icon); fileExists(c.path(icon)) {
+			d.Windows.Icon = icon
+		}
 	}
 	if c.MacOS.Icon != "" {
 		if icon := devIconPath(c.MacOS.Icon); fileExists(c.path(icon)) {
@@ -832,8 +835,7 @@ func placeBuild(stage, dir string, res []resource) error {
 // build, by name.
 func placeDevBuild(stage, dir string, res []resource, stop func()) error {
 	err := placeBuild(stage, dir, res)
-	var inUse *resourceInUseError
-	if !errors.As(err, &inUse) {
+	if _, ok := errors.AsType[*resourceInUseError](err); !ok {
 		return err
 	}
 	stop()

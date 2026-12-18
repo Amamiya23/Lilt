@@ -8,6 +8,7 @@
 package text
 
 import (
+	"math"
 	"runtime"
 	"slices"
 	"strconv"
@@ -399,7 +400,7 @@ func features(list string) []feature {
 		return nil
 	}
 	var out []feature
-	for _, item := range strings.Split(list, ",") {
+	for item := range strings.SplitSeq(list, ",") {
 		tag, value, set := strings.Cut(strings.TrimSpace(item), "=")
 		tag = strings.TrimSpace(tag)
 		f := feature{value: 1}
@@ -422,7 +423,7 @@ func features(list string) []feature {
 // familyList splits a comma-separated list of families, without quotes.
 func familyList(family string) []string {
 	var out []string
-	for _, f := range strings.Split(family, ",") {
+	for f := range strings.SplitSeq(family, ",") {
 		if f = strings.Trim(strings.TrimSpace(f), `"'`); f != "" {
 			out = append(out, f)
 		}
@@ -471,3 +472,9 @@ func utf8Text(runes []rune) (text []byte, index []int) {
 	index = append(index, len(runes))
 	return text, index
 }
+
+// nearest returns the whole pixel nearest to a baseline y, halves and what
+// is a thousandth short of them down the screen, so that text moved by
+// whole pixels, which are not exact in DIPs at a scale as 1.5, stays on the
+// same pixel of what moves.
+func nearest(y float32) float32 { return float32(math.Floor(float64(y) + 0.5 + 1e-3)) }

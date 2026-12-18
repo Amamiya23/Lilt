@@ -1,8 +1,8 @@
 diff --git a/window.go b/window.go
-index 15f0d86..9cbf300 100644
+index f9a588b..e049151 100644
 --- a/window.go
 +++ b/window.go
-@@ -258,6 +258,7 @@ type WindowOptions struct {
+@@ -266,6 +266,7 @@ type WindowOptions struct {
  	// same key, for example at the next launch, gets them back as long as
  	// it would show on a connected display: they override X, Y, Position,
  	// Width, Height, UseContentSize, Maximized and FullScreen.
@@ -10,7 +10,7 @@ index 15f0d86..9cbf300 100644
  	// App.ClearWindowStates forgets them.
  	StateKey string
  
-@@ -447,8 +448,9 @@ type Window struct {
+@@ -455,8 +456,9 @@ type Window struct {
  	documentEdited  bool
  	// stateKey is WindowOptions.StateKey; stateTimer captures the state
  	// once it settled. Main thread only.

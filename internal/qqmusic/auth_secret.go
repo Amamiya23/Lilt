@@ -24,7 +24,7 @@ const (
 
 type sessionSecrets interface {
 	Get(string) ([]byte, error)
-	Set(string, []byte) error
+	Set(string, []byte, ...mygo.SecretOptions) error
 	Delete(string) error
 }
 

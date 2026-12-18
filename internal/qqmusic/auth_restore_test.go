@@ -280,7 +280,7 @@ func (s *testSessionSecrets) Get(string) ([]byte, error) {
 	return bytes.Clone(s.entry), nil
 }
 
-func (s *testSessionSecrets) Set(_ string, b []byte) error {
+func (s *testSessionSecrets) Set(_ string, b []byte, _ ...mygo.SecretOptions) error {
 	if s.writeErr != nil {
 		return s.writeErr
 	}

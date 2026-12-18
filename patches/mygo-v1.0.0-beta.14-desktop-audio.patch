@@ -89,7 +89,7 @@ index 0000000..3233d84
 +	}
 +}
 diff --git a/audio/audio.go b/audio/audio.go
-index dcc2ab8..d0103b2 100644
+index d169eb6..111bd10 100644
 --- a/audio/audio.go
 +++ b/audio/audio.go
 @@ -33,12 +33,16 @@ import (
@@ -115,7 +115,7 @@ index dcc2ab8..d0103b2 100644
  
  // mu guards the voices playing and the state of every player.
  var mu sync.Mutex
-@@ -211,7 +215,7 @@ func (s *Sound) Duration() time.Duration {
+@@ -212,7 +216,7 @@ func (s *Sound) Duration() time.Duration {
  
  // NewPlayer returns a paused player of the sound.
  func (s *Sound) NewPlayer() *Player {
@@ -124,7 +124,7 @@ index dcc2ab8..d0103b2 100644
  	return newPlayer(src, s.rate, s.channels, int64(len(s.samples)/s.channels))
  }
  
-@@ -246,9 +250,9 @@ type closingDecoder struct {
+@@ -279,9 +283,9 @@ func (d closingDecoder) Close() error {
  // ahead. d is used by one goroutine at a time. Closing the player closes d
  // if d is an io.Closer.
  func NewPlayer(d Decoder) *Player {
@@ -136,7 +136,7 @@ index dcc2ab8..d0103b2 100644
  	// A player dropped while paused would leave its decoder waiting; one
  	// dropped while playing plays to its end, as a sound's do.
  	runtime.AddCleanup(p, func(v *voice) {
-@@ -293,7 +297,7 @@ func (p *Player) Play() {
+@@ -326,7 +330,7 @@ func (p *Player) Play() {
  	mu.Lock()
  	defer mu.Unlock()
  	v := p.v
@@ -145,7 +145,7 @@ index dcc2ab8..d0103b2 100644
  		return
  	}
  	if v.ended() {
-@@ -311,6 +315,32 @@ func (p *Player) Play() {
+@@ -344,6 +348,32 @@ func (p *Player) Play() {
  		voices = append(voices, v)
  		wakeOutput()
  	}
@@ -178,7 +178,7 @@ index dcc2ab8..d0103b2 100644
  }
  
  // Pause pauses the player where it is.
-@@ -340,7 +370,7 @@ func (p *Player) Stop() {
+@@ -373,7 +403,7 @@ func (p *Player) Stop() {
  func (p *Player) Playing() bool {
  	mu.Lock()
  	defer mu.Unlock()
@@ -187,7 +187,7 @@ index dcc2ab8..d0103b2 100644
  }
  
  // endListener is a function OnEnd registered.
-@@ -352,7 +382,8 @@ type endListener struct {
+@@ -385,7 +415,8 @@ type endListener struct {
  // OnEnd calls fn on a goroutine of its own each time the player plays to
  // its end, including when a stream decoder reports an error. A looping
  // player never ends. Check Err in fn to distinguish an error from a clean
@@ -197,7 +197,7 @@ index dcc2ab8..d0103b2 100644
  func (p *Player) OnEnd(fn func()) (off func()) {
  	mu.Lock()
  	defer mu.Unlock()
-@@ -399,7 +430,7 @@ func (p *Player) Seek(t time.Duration) {
+@@ -432,7 +463,7 @@ func (p *Player) Seek(t time.Duration) {
  	if ramp {
  		v.seekTailL, v.seekTailR = tailL, tailR
  		v.lastL, v.lastR = tailL, tailR
@@ -206,7 +206,7 @@ index dcc2ab8..d0103b2 100644
  	}
  }
  
-@@ -413,6 +444,8 @@ func (p *Player) Position() time.Duration {
+@@ -446,6 +477,8 @@ func (p *Player) Position() time.Duration {
  }
  
  // Duration returns how long the player's audio is, or 0 if unknown.
@@ -215,7 +215,7 @@ index dcc2ab8..d0103b2 100644
  func (p *Player) Duration() time.Duration {
  	if p.v.length < 0 {
  		return 0
-@@ -507,8 +540,8 @@ func (p *Player) PreservesPitch() bool {
+@@ -540,8 +573,8 @@ func (p *Player) PreservesPitch() bool {
  // the system's output at the rate the player plays at, and opens it again
  // when the rate changes, which drops what it held. An app that plays
  // music and effects marks the music primary, so that the output takes the
@@ -226,7 +226,7 @@ index dcc2ab8..d0103b2 100644
  func (p *Player) SetPrimary(on bool) *Player {
  	mu.Lock()
  	defer mu.Unlock()
-@@ -521,6 +554,9 @@ func (p *Player) SetPrimary(on bool) *Player {
+@@ -554,6 +587,9 @@ func (p *Player) SetPrimary(on bool) *Player {
  	} else {
  		p.v.primary = false
  	}
@@ -284,7 +284,7 @@ index 0000000..91cd15f
 +	}
 +}
 diff --git a/audio/mixer.go b/audio/mixer.go
-index 56a34c3..f9743e1 100644
+index 82dbd3f..bca9079 100644
 --- a/audio/mixer.go
 +++ b/audio/mixer.go
 @@ -11,7 +11,7 @@ var voices []*voice
@@ -349,7 +349,7 @@ index 56a34c3..f9743e1 100644
  	// The app marked this voice primary: the output plays at its rate.
  	primary   bool
  	primaryAt int64 // which mark came last: the one that counts
-@@ -160,7 +171,10 @@ type voice struct {
+@@ -161,7 +172,10 @@ type voice struct {
  
  	// Where the voice was in its source as the output mixed its frames,
  	// oldest first, for Position to say where it is heard.
@@ -361,16 +361,16 @@ index 56a34c3..f9743e1 100644
  }
  
  // A mark is the voice at output frame out: at frame pos of its source,
-@@ -174,6 +188,8 @@ type mark struct {
+@@ -175,6 +189,8 @@ type mark struct {
  // reset starts the voice over at frame f of its source, which the caller
  // has moved there.
  func (v *voice) reset(f int64) {
 +	v.finishing = false
 +	v.mixedRate = 0
  	// Silence before f.
- 	clear(v.ring)
- 	v.idx, v.phase, v.head = f, 0, f
-@@ -358,6 +374,9 @@ func (v *voice) gains(master float64) [4]float32 {
+ 	clear(v.ringL)
+ 	if v.ringR != nil {
+@@ -368,6 +384,9 @@ func (v *voice) gains(master float64) [4]float32 {
  		x := (v.pan + 1) / 2 * math.Pi / 2
  		return [4]float32{float32(g * math.Sqrt2 * math.Cos(x)), 0, 0, float32(g * math.Sqrt2 * math.Sin(x))}
  	}
@@ -380,7 +380,7 @@ index 56a34c3..f9743e1 100644
  	// Web Audio's StereoPannerNode for stereo input.
  	if v.pan <= 0 {
  		x := (v.pan + 1) * math.Pi / 2
-@@ -368,7 +387,7 @@ func (v *voice) gains(master float64) [4]float32 {
+@@ -378,7 +397,7 @@ func (v *voice) gains(master float64) [4]float32 {
  }
  
  // retarget ramps the gains to t from now.
@@ -389,7 +389,7 @@ index 56a34c3..f9743e1 100644
  	switch {
  	case v.snap:
  		v.snap, v.fadeIn = false, false
-@@ -381,10 +400,11 @@ func (v *voice) retarget(t [4]float32) {
+@@ -391,10 +410,11 @@ func (v *voice) retarget(t [4]float32) {
  		return
  	}
  	v.target = t
@@ -403,7 +403,7 @@ index 56a34c3..f9743e1 100644
  }
  
  // advanceGain moves the voice's gain by one sample toward its target.
-@@ -404,16 +424,38 @@ func (v *voice) advanceGain() {
+@@ -414,16 +434,38 @@ func (v *voice) advanceGain() {
  // its frame at, and reports whether it is still active: false once at its
  // end, or faded out.
  func (v *voice) mix(out []float32, master float64, at, heard int64, rate int) bool {
@@ -440,10 +440,10 @@ index 56a34c3..f9743e1 100644
 -	v.retarget(v.gains(master))
 +	v.retarget(v.gains(master), rate)
 +	rampFrames := float32(max(rate/200, 1))
- 	step := v.rate / float64(rate) * v.speed
+ 	effSpeed := v.speed
  	if v.st != nil && v.st.on {
  		// Stretched to the speed already.
-@@ -451,7 +493,7 @@ func (v *voice) play(out []float32, master float64, rate int) (int, bool) {
+@@ -508,7 +550,7 @@ func (v *voice) play(out []float32, master float64, rate int) (int, bool) {
  						if v.seekRampLeft == 0 {
  							v.lastL, v.lastR = 0, 0
  							v.fadeIn = true
@@ -452,18 +452,7 @@ index 56a34c3..f9743e1 100644
  						}
  						return len(out) / 2, true
  					}
-@@ -536,6 +578,10 @@ func (v *voice) play(out []float32, master float64, rate int) (int, bool) {
- // sample interpolates between frames idx and idx+1 with a Catmull-Rom
- // spline through the frames either side.
- func (v *voice) sample() (l, r float32) {
-+	if v.phase == 0 {
-+		o := v.idx & (ringFrames - 1)
-+		return v.ring[o][0], v.ring[o][1]
-+	}
- 	t := float32(v.phase)
- 	o := (v.idx - 1) & (ringFrames - 1)
- 	h := v.ring[o : o+4]
-@@ -550,16 +596,28 @@ func (v *voice) sample() (l, r float32) {
+@@ -629,16 +671,28 @@ func (v *voice) play(out []float32, master float64, rate int) (int, bool) {
  func mix(out []float32) bool {
  	mu.Lock()
  	defer mu.Unlock()
@@ -1044,7 +1033,7 @@ index 0000000..30297e9
 +	return NewSound(rate, 2, samples).NewPlayer().SetPreRoll(true)
 +}
 diff --git a/audio/output_linux.go b/audio/output_linux.go
-index 4a5b667..6ab5369 100644
+index 11eba1e..cc1876a 100644
 --- a/audio/output_linux.go
 +++ b/audio/output_linux.go
 @@ -29,6 +29,7 @@ var (
@@ -2874,7 +2863,7 @@ index 0000000..6bd2abf
 +	}
 +}
 diff --git a/audio/source.go b/audio/source.go
-index d7d0a25..49adcf7 100644
+index defc2fb..f779ee4 100644
 --- a/audio/source.go
 +++ b/audio/source.go
 @@ -8,12 +8,15 @@ import (

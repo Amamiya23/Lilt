@@ -255,6 +255,7 @@ object HostImpl : HostCalls {
                 }
             }
             Intent.ACTION_SEND -> {
+                openSharedText(intent)
                 val uri = if (Build.VERSION.SDK_INT >= 33) {
                     intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
                 } else {
@@ -265,6 +266,7 @@ object HostImpl : HostCalls {
                 if (uris.isNotEmpty()) openFilesFromUris(uris)
             }
             Intent.ACTION_SEND_MULTIPLE -> {
+                openSharedText(intent)
                 val uris = if (Build.VERSION.SDK_INT >= 33) {
                     intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
                 } else {
@@ -275,6 +277,21 @@ object HostImpl : HostCalls {
                 if (files.isNotEmpty()) openFilesFromUris(files)
             }
         }
+    }
+
+    // A caption can accompany files. Send it once, independently of the
+    // copies, even if none of the provider's files can be read.
+    private fun openSharedText(intent: Intent) {
+        // EXTRA_TEXT can be a CharSequence or a list for SEND_MULTIPLE.
+        @Suppress("DEPRECATION")
+        val share = SharedText(intent.extras?.get(Intent.EXTRA_TEXT), intent.data?.toString())
+        intent.clipData?.let { clip ->
+            for (i in 0 until clip.itemCount) {
+                val item = clip.getItemAt(i)
+                share.add(item.text, item.uri?.toString())
+            }
+        }
+        share.send { text, link -> Go.send(Event.openShare(text, link)) }
     }
 
     private fun clipDataUris(intent: Intent): List<Uri> {
@@ -787,7 +804,7 @@ object HostImpl : HostCalls {
         return r
     }
 
-    override fun secretGet(c: SecretGetCall): SecretGetReply = Secrets.get(app, c)
+    override fun secretGet(c: SecretGetCall): SecretGetReply = Secrets.get(app, activity, c)
     override fun secretSet(c: SecretSetCall): SecretSetReply = Secrets.set(app, c)
     override fun secretDelete(c: SecretDeleteCall): SecretDeleteReply = Secrets.delete(app, c)
 
@@ -1144,6 +1161,10 @@ object HostImpl : HostCalls {
         }
         v.performHapticFeedback(k)
     }
+
+    // Launchers draw a badge from the app's notifications, and Android has no
+    // call that sets a count: the badge leaves with the notifications.
+    override fun setAppBadge(c: SetAppBadgeCall) {}
 
     // Native UI.
 

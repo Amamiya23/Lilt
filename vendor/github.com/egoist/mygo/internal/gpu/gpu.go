@@ -180,8 +180,9 @@ const (
 	// ClassFill is the other fills (gradients, stripes, borders, dashes), not
 	// transformed.
 	ClassFill
-	// ClassShadow is shadows, ClassGlyph mask glyphs, ClassSubpixel
-	// subpixel glyphs and ClassImage images and color glyphs, not transformed.
+	// ClassShadow is shadows, ClassGlyph solid mask glyphs, ClassSubpixel
+	// solid subpixel glyphs and ClassImage images and color glyphs, not
+	// transformed.
 	ClassShadow
 	ClassGlyph
 	ClassSubpixel
@@ -214,12 +215,18 @@ func classOf(in *Instance) (Class, bool) {
 	case 1:
 		return ClassShadow, continuous || neg(in.Radii) || neg(in.Inner)
 	case 2:
+		if in.Params[2] > 0.5 {
+			return ClassGeneral, false
+		}
 		return ClassGlyph, continuous
 	case 3:
 		return ClassImage, continuous
 	case 4:
 		return ClassImage, continuous || neg(in.Radii)
 	case 5:
+		if in.Params[2] > 0.5 {
+			return ClassGeneral, false
+		}
 		return ClassSubpixel, continuous
 	}
 	return ClassGeneral, false
@@ -644,18 +651,19 @@ func (b *Builder) Build(s *scene.Scene, image func(*scene.Image) uintptr) *scene
 			prepared, plainOK := false, false
 			for gi := op.Start; gi < op.End; gi++ {
 				g := &s.Glyphs[gi]
-				a, kind, contrast := s.MaskAtlas, float32(2), s.Text.Contrast
+				text := s.Text.Of(g)
+				a, kind, contrast := s.MaskAtlas, float32(2), text.Contrast
 				switch {
 				case g.Colored:
 					a, kind = s.ColorAtlas, 3
 				case g.Subpixel:
-					a, kind, contrast = s.ColorAtlas, 5, s.Text.SubpixelContrast
+					a, kind, contrast = s.ColorAtlas, 5, text.SubpixelContrast
 				}
 				if a == nil {
 					continue
 				}
 				boost := float32(0)
-				if g.Thin {
+				if g.Thin && !g.Shape {
 					boost = scene.ThinBoost
 				}
 				aw, ah := float32(a.W), float32(a.H)
@@ -764,7 +772,7 @@ func (b *Builder) Build(s *scene.Scene, image func(*scene.Image) uintptr) *scene
 func (b *Builder) glyphInstance(in *Instance, s *scene.Scene, op *scene.Op, g *scene.Glyph, kind, contrast, boost, aw, ah float32, grad bool, c1, c2 [4]float32) {
 	*in = Instance{
 		Rect:   [4]float32{float32(math.Round(float64(g.X))), float32(math.Round(float64(g.Y))), float32(g.UW), float32(g.VH)},
-		Radii:  s.Text.GammaRatios,
+		Radii:  s.Text.Of(g).GammaRatios,
 		Inner:  [4]float32{contrast, boost},
 		UV:     [4]float32{float32(g.U) / aw, float32(g.V) / ah, float32(g.U+g.UW) / aw, float32(g.V+g.VH) / ah},
 		Color:  straight(g.Color),
@@ -1361,14 +1369,15 @@ func (b *Builder) addMaskedEffect(s *scene.Scene, op *scene.Op, fx *scene.Effect
 		if g.Colored || g.Subpixel {
 			continue
 		}
+		text := s.Text.Of(g)
 		boost := float32(0)
-		if g.Thin {
+		if g.Thin && !g.Shape {
 			boost = scene.ThinBoost
 		}
 		in := Instance{
 			Rect:   [4]float32{float32(math.Round(float64(g.X))), float32(math.Round(float64(g.Y))), float32(g.UW), float32(g.VH)},
-			Radii:  s.Text.GammaRatios,
-			Inner:  [4]float32{s.Text.Contrast, boost},
+			Radii:  text.GammaRatios,
+			Inner:  [4]float32{text.Contrast, boost},
 			UV:     [4]float32{float32(g.U) / aw, float32(g.V) / ah, float32(g.U+g.UW) / aw, float32(g.V+g.VH) / ah},
 			Grad:   [4]float32{fx.Origin[0], fx.Origin[1], 1, 0},
 			Params: [4]float32{6, 1, 0, opacity(op.Opacity)},

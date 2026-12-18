@@ -111,7 +111,7 @@ const (
 	ctx1ClearView              = 132 // ID3D11DeviceContext1
 	dxgiDevGetAdapter          = 7
 	dxgiDevSetMaxLatency       = 12 // IDXGIDevice1::SetMaximumFrameLatency
-	dxgiDev3Trim               = 17 // IDXGIDevice3::Trim
+	dxgiDevTrim                = 17 // IDXGIDevice3::Trim
 	dxgiGetParent              = 6
 	factoryMakeWindowAssoc     = 8
 	factoryCreateSwapChainHwnd = 15
@@ -425,7 +425,9 @@ type Renderer struct {
 	drawnFrame  uint64 // the last frame whose scene was built
 	swept       uint64 // the frame of the last sweep
 	occluded    bool
-	trimmed     bool
+	// idle tells that TrimIdle gave back what frames took, since the
+	// last frame drawn (sharedDevice.idle).
+	idle bool
 	// canvases are the textures canvases are drawn into, and drawing the
 	// render target drawn into now: the back buffer's, or a canvas's.
 	canvases map[uint64]*canvasTexture
@@ -473,6 +475,9 @@ type Renderer struct {
 	diff      scene.Differ
 	pipelines gpu.Pipelines
 	held      bool
+	// shownOnce tells that a frame was presented, the first of which
+	// waited until the GPU had drawn it (awaitFirst).
+	shownOnce bool
 	part      gpu.Part
 	params    presentParameters
 	redrew    redrawn
@@ -1143,6 +1148,10 @@ func (r *Renderer) draw(s *scene.Scene) error {
 // reports whether it drew: a frame that changed nothing draws nothing.
 func (r *Renderer) drawFrame(s *scene.Scene) (bool, error) {
 	defer r.releaseShared()
+	if r.idle {
+		r.idle = false
+		r.dev.busy()
+	}
 	r.frame++
 	r.used = 0
 	if err := r.resize(s.Width, s.Height); err != nil {
@@ -1180,7 +1189,6 @@ func (r *Renderer) drawFrame(s *scene.Scene) (bool, error) {
 		return false, err
 	}
 	r.drawnFrame = r.frame
-	r.trimmed = false
 	var part *gpu.Part
 	r.redrew = redrewWhole
 	if r.ctx1 != 0 {
@@ -2015,6 +2023,51 @@ func (r *Renderer) refreshed() {
 // success, when the window shows nowhere.
 const dxgiStatusOccluded = 0x087A0001
 
+// The first frame a renderer presents waits until the GPU has drawn it,
+// awaitFirstMost at most: it is what the window shows as it does, as it
+// becomes visible or DWM uncloaks it once the frame was presented
+// (FirstFrame). DWM shows a frame of the swap chain once the GPU has drawn
+// it, and the window's own pixels, its background, until then: a first
+// frame heavy for the GPU, or a GPU busy with others' work, showed the
+// window blank for as long, the background flashing in before the
+// content (#3746). The frames after it show over the last one.
+const (
+	queryEvent       = 0 // D3D11_QUERY_EVENT
+	getDataNoFlush   = 1 // D3D11_ASYNC_GETDATA_DONOTFLUSH
+	sFalse           = 1 // S_FALSE, which GetData returns until the GPU is there
+	awaitFirstMost   = 250 * time.Millisecond
+	awaitFirstPollAt = time.Millisecond
+)
+
+// awaitFirst waits until the GPU has drawn what r submitted so far,
+// awaitFirstMost at most, and reports whether it has; tests replace it.
+var awaitFirst = (*Renderer).awaitDrawn
+
+func (r *Renderer) awaitDrawn() bool {
+	if r.device == 0 || r.ctx == 0 {
+		return false
+	}
+	desc := [2]uint32{queryEvent, 0}
+	var q uintptr
+	if failed(call(r.device, devCreateQuery, uintptr(unsafe.Pointer(&desc)), uintptr(unsafe.Pointer(&q)))) {
+		return false
+	}
+	defer free(&q)
+	ctxCall(r.ctx, ctxEnd, q)
+	ctxCall(r.ctx, ctxFlush)
+	for deadline := time.Now().Add(awaitFirstMost); time.Now().Before(deadline); {
+		switch hr := ctxCall(r.ctx, ctxGetData, q, 0, 0, getDataNoFlush); {
+		case hr == 0:
+			return true
+		case hr != sFalse:
+			// The device is gone, which the next frame finds.
+			return false
+		}
+		time.Sleep(awaitFirstPollAt)
+	}
+	return false
+}
+
 // present shows the back buffer, after sync vertical blanks, once the
 // screen has room for it: what the frame drew, when it drew in part, and
 // DXGI the rest of the last frame.
@@ -2049,6 +2102,10 @@ func (r *Renderer) show(sync uintptr) error {
 	// window made hidden, may not be what the window shows once it does:
 	// the next frame draws whole.
 	r.held = r.ctx1 != 0 && uint32(hr) != dxgiStatusOccluded
+	if !r.shownOnce {
+		r.shownOnce = true
+		awaitFirst(r)
+	}
 	if r.gaveUp && !r.resizing && r.refused == 0 {
 		// DXGI took a frame at once, the swap chain settled: frames
 		// present uncapped again (uncapped.go).
@@ -2141,78 +2198,76 @@ const sweepEvery = 120
 // between periodic sweeps during active browsing.
 const maxIdleImageBytes = 32 << 20
 
-// freeScratch releases temporary backdrop and blur render targets so they do
-// not stay allocated at peak size while idle or occluded.
-func (r *Renderer) freeScratch() bool {
-	removed := false
-	for i := range r.blurred {
-		t := &r.blurred[i]
-		if t.tex != 0 || t.srv != 0 || t.rtv != 0 {
-			removed = true
-		}
-		free(&t.rtv)
-		free(&t.srv)
-		free(&t.tex)
-	}
-	if len(r.blurred) > 0 {
-		r.blurred = nil
-	}
-	for _, t := range []*texture{&r.grab, &r.backdrop[0], &r.backdrop[1], &r.blurTmp[0], &r.blurTmp[1]} {
-		if t.tex != 0 || t.srv != 0 || t.rtv != 0 {
-			removed = true
-		}
-		free(&t.rtv)
-		free(&t.srv)
-		free(&t.tex)
-		*t = texture{}
-	}
-	return removed
-}
-
-// trimDXGI asks the DXGI driver to discard internal temporary working set
-// once a window goes idle or is occluded.
-func (r *Renderer) trimDXGI() {
-	if r.device == 0 {
+// TrimIdle gives back what drawing frames took, once the window drew
+// nothing for a while (ui's idle pass, as Metal's and Vulkan's renderers
+// trim themselves): the textures of images, canvases, glyph atlases and
+// blurs, the instance buffer, and what the frame builder and the damage
+// tracking keep, as large as the largest frame drawn. The next frame makes
+// what it draws with again, and draws whole. Once every window on the
+// device is idle, the driver frees what it keeps for drawing too
+// (IDXGIDevice3::Trim). It runs on the main thread, like Render and
+// Release.
+func (r *Renderer) TrimIdle() {
+	if r.dev == nil || r.idle {
 		return
 	}
-	var dxgiDev3 uintptr
-	if !failed(call(r.device, 0, uintptr(unsafe.Pointer(&iidIDXGIDevice3)), uintptr(unsafe.Pointer(&dxgiDev3)))) && dxgiDev3 != 0 {
-		call(dxgiDev3, dxgiDev3Trim)
-		free(&dxgiDev3)
-	}
-}
-
-// TrimIdleImages releases textures of collected or off-screen restorable
-// images, unused canvases, scratch blur targets, and idle CPU clip masks once
-// the window stops drawing. It runs on the UI thread, like Render and Release.
-func (r *Renderer) TrimIdleImages() {
-	removed := false
 	for id, t := range r.images {
-		if t.collected() || (r.drawnFrame != 0 && t.lastFrame != r.drawnFrame && t.restorable()) {
-			freeTexture(t)
-			delete(r.images, id)
-			removed = true
+		if r.drawnFrame != 0 && t.lastFrame == r.drawnFrame {
+			// Keep textures of images drawn in the latest frame: restoring
+			// them would synchronously decode their artwork again.
+			continue
 		}
+		freeTexture(t)
+		delete(r.images, id)
 	}
 	for id, t := range r.canvases {
-		if c := t.canvas.Value(); c == nil || (r.drawnFrame != 0 && t.lastFrame != r.drawnFrame) {
-			freeCanvas(t)
-			delete(r.canvases, id)
-			removed = true
-		}
+		freeCanvas(t)
+		delete(r.canvases, id)
 	}
-	if r.freeScratch() {
-		removed = true
+	for i := range r.blurred {
+		freeTarget(&r.blurred[i].texture)
 	}
-	r.b.DropIdleMasks(0)
-	if removed || !r.trimmed {
-		// Direct3D can defer destruction until more work is submitted.
-		// An idle window may not submit another frame.
-		if r.ctx != 0 {
-			ctxCall(r.ctx, ctxFlush)
-		}
-		r.trimDXGI()
-		r.trimmed = true
+	r.blurred, r.used = nil, 0
+	for _, t := range []*texture{&r.mask, &r.color, &r.grab, &r.backdrop[0], &r.backdrop[1], &r.blurTmp[0], &r.blurTmp[1]} {
+		freeTarget(t)
+	}
+	free(&r.instBuf)
+	r.instCap = 0
+	r.b.Release()
+	r.b.Classes = true // Release empties the builder
+	r.diff.Release()
+	r.held = false
+	r.idle = true
+	if r.dev.idled() {
+		// Direct3D frees objects once the context lets go of them, which
+		// an idle window would not have it do: ClearState unbinds them,
+		// which each frame binds again, and Flush submits their release.
+		ctxCall(r.ctx, ctxClearState)
+		ctxCall(r.ctx, ctxFlush)
+		r.dev.trim()
+		return
+	}
+	ctxCall(r.ctx, ctxFlush)
+}
+
+// freeTarget frees a texture and its views, and forgets its size, so that
+// the next frame makes it again.
+func freeTarget(t *texture) {
+	free(&t.rtv)
+	free(&t.srv)
+	free(&t.tex)
+	*t = texture{}
+}
+
+// freeScratch releases temporary backdrop and blur render targets so they do
+// not stay allocated at peak size while occluded.
+func (r *Renderer) freeScratch() {
+	for i := range r.blurred {
+		freeTarget(&r.blurred[i].texture)
+	}
+	r.blurred, r.used = nil, 0
+	for _, t := range []*texture{&r.grab, &r.backdrop[0], &r.backdrop[1], &r.blurTmp[0], &r.blurTmp[1]} {
+		freeTarget(t)
 	}
 }
 
@@ -2238,11 +2293,8 @@ func (r *Renderer) SetOccluded(on bool) {
 		freeCanvas(t)
 		delete(r.canvases, id)
 	}
-	for _, t := range []*texture{&r.mask, &r.color} {
-		free(&t.srv)
-		free(&t.tex)
-		*t = texture{}
-	}
+	freeTarget(&r.mask)
+	freeTarget(&r.color)
 	r.freeScratch()
 	r.b.DropIdleMasks(0)
 	r.diff.Release()
@@ -2250,8 +2302,9 @@ func (r *Renderer) SetOccluded(on bool) {
 	if r.ctx != 0 {
 		ctxCall(r.ctx, ctxFlush)
 	}
-	r.trimDXGI()
-	r.trimmed = true
+	if r.dev != nil {
+		r.dev.trim()
+	}
 }
 
 // collected reports whether t is the texture of an RGBA image collected

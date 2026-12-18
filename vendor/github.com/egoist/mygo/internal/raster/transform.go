@@ -79,6 +79,9 @@ type transformedCover struct {
 	s      *shape
 	m, inv scene.Affine
 	inner  scene.Rect
+	// axisReach is nonzero when edge samples of a square-corner box
+	// can be split into independent horizontal and vertical tests.
+	axisReach float32
 }
 
 func newTransformedCover(s *shape, m, inv scene.Affine) transformedCover {
@@ -89,6 +92,9 @@ func newTransformedCover(s *shape, m, inv scene.Affine) transformedCover {
 	rx, ry := inv.VectorAt(0, 0, 0.5, 0.5)
 	sx, sy := inv.VectorAt(0, 0, 0.5, -0.5)
 	reach := max(abs(rx)+abs(ry), abs(sx)+abs(sy)) * 2
+	if axisRectSamples(s, inv, reach) {
+		c.axisReach = reach
+	}
 	var corner float32
 	for i, rad := range s.radii {
 		if s.continuous {
@@ -111,6 +117,9 @@ func newTransformedCover(s *shape, m, inv scene.Affine) transformedCover {
 func (c *transformedCover) at(x, y, lx, ly float32) float32 {
 	if c.covers(lx, ly) {
 		return 1
+	}
+	if c.axisReach != 0 {
+		return c.axisRectCoverage(x, y, lx, ly)
 	}
 	return transformedCoverage(c.s, c.m, c.inv, x, y)
 }
@@ -167,7 +176,7 @@ func (l *linearImage) blend(p []byte, op *scene.Op, lx, ly, sx, sy float32) bool
 	j := i + 4*l.w
 	p01, p11 := l.pix[j:j+8:j+8], l.pix[j+4:j+8:j+8]
 	var c [4]float32
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		top := float32(p00[i])*(1-tx) + float32(p10[i])*tx
 		bot := float32(p01[i])*(1-tx) + float32(p11[i])*tx
 		c[i] = (top*(1-ty) + bot*ty) / 255
@@ -509,15 +518,16 @@ func (r *renderer) transformedGlyphs(op *scene.Op) {
 					blend(p, a, cov)
 					continue
 				}
-				contrast, boost := r.s.Text.Contrast, float32(0)
-				if g.Thin {
+				text := r.s.Text.Of(&g)
+				contrast, boost := text.Contrast, float32(0)
+				if g.Thin && !g.Shape {
 					boost = scene.ThinBoost
 				}
 				if g.Subpixel {
 					a[0] = (a[0] + a[1] + a[2]) / 3
-					contrast = r.s.Text.SubpixelContrast
+					contrast = text.SubpixelContrast
 				}
-				coverage := scene.TextCoverage(a[0], unpremul(tint), contrast, boost, r.s.Text.GammaRatios)
+				coverage := scene.TextCoverage(a[0], unpremul(tint), contrast, boost, text.GammaRatios)
 				blend(p, tint, cov*coverage)
 			}
 		}

@@ -1,4 +1,4 @@
-//go:build linux && !android && (amd64 || arm64)
+//go:build linux && !android && (amd64 || arm64 || loong64)
 
 package linux
 
@@ -112,6 +112,7 @@ var (
 	cbSurfaceFocusIn, cbSurfaceFocusOut, cbSurfaceRealize                     ptr
 	cbSurfaceUnrealize, cbSurfaceTick, cbDrawHidden, cbPlaceLater, cbIMCommit ptr
 	cbIMPreedit, cbIMPreeditEnd, cbDMABUFRelease, cbDMABUFReleased            ptr
+	cbFrameRelease                                                            ptr
 	surfaceCursors                                                            = map[platform.Cursor]ptr{}
 )
 
@@ -248,6 +249,8 @@ type surface struct {
 	// placeLater tells that the web views move once GTK painted, as a
 	// frame drawn in the snapshot placed them (PlaceWebViews).
 	placeLater bool
+	// frames holds the buffers of the frames drawn in memory GTK shows.
+	frames *framePool
 	// failed tells that a DMA-BUF could not be shown, which is logged once.
 	failed bool
 
@@ -352,6 +355,9 @@ func (s *surface) destroy() {
 	if s.texture != 0 {
 		gObjectUnref(s.texture)
 		s.texture = 0
+	}
+	if s.frames != nil {
+		s.frames.close()
 	}
 }
 
@@ -587,7 +593,14 @@ func (s *surface) PresentDamage(pix []byte, stride, width, height int, damage []
 	if len(pix) < stride*height || width <= 0 || height <= 0 || s.w.closed {
 		return
 	}
-	bytes := gBytesNew(unsafe.Pointer(&pix[0]), uintptr(stride*height))
+	if s.frames == nil {
+		s.frames = &framePool{
+			alloc: func(n int) unsafe.Pointer { return gMalloc(uintptr(n)) },
+			free:  func(p unsafe.Pointer) { gFree(ptr(p)) },
+		}
+	}
+	buf := s.frames.present(pix, stride, width, height, damage)
+	bytes := gBytesNewWithFreeFunc(buf.mem, uintptr(stride*height), cbFrameRelease, buf.key)
 	defer gBytesUnref(bytes)
 	format := s.memoryFormat()
 	if gdkMemoryBuilderNew == nil {
@@ -717,10 +730,12 @@ func gErrorMessage(gerr ptr) string {
 var mallocTrim, _ = purego.Dlsym(purego.RTLD_DEFAULT, "malloc_trim")
 
 // Idle gives the system back the memory that C code freed while drawing
-// frames, which glibc keeps for later: each frame drawn in memory is a
-// copy as large as the window, and glibc raises its threshold for giving
-// large blocks back as they are freed.
+// frames, which glibc keeps for later, and the spare buffers of frames
+// drawn in memory (framePool), keeping the one GTK shows.
 func (s *surface) Idle() {
+	if s.frames != nil {
+		s.frames.trim()
+	}
 	if mallocTrim != 0 {
 		purego.SyscallN(mallocTrim, 0)
 	}
@@ -957,12 +972,14 @@ func (s *surface) buttonEvent(typ int32, event ptr) bool {
 		s.setLastPointer(event)
 	}
 	x, y := s.point(event)
+	pointer, pressure := eventDevice(event)
+	time, tiltX, tiltY, twist := pointerAxes(event, pointer)
 	clicks := 0
 	if kind == platform.PointerDown {
 		clicks = s.clicks.Press(button, x, y, gdkEventGetTime(event), doubleClick())
 	}
-	pointer, pressure := eventDevice(event)
-	s.send(platform.SurfaceEvent{Kind: kind, X: x, Y: y, Button: button, Clicks: clicks, Mods: mods, Pointer: pointer, Pressure: pressure})
+	s.send(platform.SurfaceEvent{Kind: kind, X: x, Y: y, Button: button, Clicks: clicks, Mods: mods, Pointer: pointer, Pressure: pressure,
+		Time: time, TiltX: tiltX, TiltY: tiltY, Twist: twist})
 	if kind == platform.PointerUp && button == 0 && s.dragRequest == nil {
 		s.setLastPointer(0)
 	}
@@ -980,7 +997,9 @@ func (s *surface) motionEvent(event ptr) {
 	}
 	x, y := s.point(event)
 	pointer, pressure := eventDevice(event)
-	s.send(platform.SurfaceEvent{Kind: platform.PointerMove, X: x, Y: y, Mods: gdkMods(state), Pointer: pointer, Pressure: pressure})
+	time, tiltX, tiltY, twist := pointerAxes(event, pointer)
+	s.send(platform.SurfaceEvent{Kind: platform.PointerMove, X: x, Y: y, Mods: gdkMods(state), Pointer: pointer, Pressure: pressure,
+		Time: time, TiltX: tiltX, TiltY: tiltY, Twist: twist})
 }
 
 // grabBroken handles the pointer's grab of a press, implicit or not, gone
@@ -1025,7 +1044,7 @@ func (s *surface) touchEvent(typ int32, event ptr) {
 	s.touched = true
 	seq, t := gdkEventGetEventSequence(event), gdkEventGetTime(event)
 	x, y := s.point(event)
-	mods, pressure := gdkMods(gdkEventGetModifierState(event)), eventPressure(event)
+	mods, pressure, time := gdkMods(gdkEventGetModifierState(event)), eventPressure(event), float64(t)
 	first := typ == gdkTouchBegin && gdkTouchEventGetEmulating(event)
 	// Each finger, for the views that follow each, besides what the
 	// gesture makes of them. GDK tells no size of their contact: Width
@@ -1038,7 +1057,7 @@ func (s *surface) touchEvent(typ int32, event ptr) {
 	}
 	if kind, id, ok := s.points.event(typ, seq); ok {
 		finger.Kind, finger.ID, finger.X, finger.Y = kind, id, x, y
-		finger.Mods, finger.Pressure = mods, pressure
+		finger.Mods, finger.Pressure, finger.Time = mods, pressure, time
 		s.send(finger)
 	}
 	var evs []platform.SurfaceEvent
@@ -1057,7 +1076,7 @@ func (s *surface) touchEvent(typ int32, event ptr) {
 	}
 	for _, ev := range evs {
 		ev.Mods = mods
-		ev.Pointer, ev.Pressure = platform.PointerTouch, pressure
+		ev.Pointer, ev.Pressure, ev.Time = platform.PointerTouch, pressure, time
 		if ev.Kind == platform.PointerDown {
 			if !gtkWidgetHasFocus(s.area) {
 				gtkWidgetGrabFocus(s.area)
@@ -1076,6 +1095,11 @@ func (s *surface) touchEvent(typ int32, event ptr) {
 
 // GDK's sources of devices, and its tools' types.
 const (
+	gdkAxisPressure = 5
+	gdkAxisXTilt    = 6
+	gdkAxisYTilt    = 7
+	gdkAxisRotation = 10
+
 	gdkSourcePen         = 1
 	gdkSourceTouchscreen = 3
 	gdkSourceTouchpad    = 4
@@ -1109,11 +1133,44 @@ func eventDevice(event ptr) (platform.PointerKind, float64) {
 	return k, eventPressure(event)
 }
 
+// pointerAxes returns the time of an event in milliseconds and, of a
+// pen's, its angles as Pointer Events have them, of axes GDK scales: its
+// tilt from -1 to 1, its rotation from 0 to 1.
+func pointerAxes(event ptr, pointer platform.PointerKind) (time float64, tiltX, tiltY, twist int) {
+	time = float64(gdkEventGetTime(event))
+	if pointer != platform.PointerPen {
+		return
+	}
+	var value float64
+	if gdkEventGetAxis(event, gdkAxisXTilt, &value) {
+		tiltX = axisTiltDegrees(value)
+	}
+	if gdkEventGetAxis(event, gdkAxisYTilt, &value) {
+		tiltY = axisTiltDegrees(value)
+	}
+	if gdkEventGetAxis(event, gdkAxisRotation, &value) {
+		twist = axisRotationDegrees(value)
+	}
+	return
+}
+
+func axisTiltDegrees(value float64) int {
+	return max(-90, min(90, int(math.Round(value*90))))
+}
+
+func axisRotationDegrees(value float64) int {
+	rotation := int(math.Round(value*360)) % 360
+	if rotation < 0 {
+		rotation += 360
+	}
+	return rotation
+}
+
 // eventPressure returns the pressure of an event's axes, which GDK
 // scales from 0 to 1 (GDK_AXIS_PRESSURE), or 0 for none.
 func eventPressure(event ptr) float64 {
 	var v float64
-	if !gdkEventGetAxis(event, 5, &v) {
+	if !gdkEventGetAxis(event, gdkAxisPressure, &v) {
 		return 0
 	}
 	return v
@@ -1527,6 +1584,8 @@ func initSurfaceCallbacks() {
 			releaseLater(func() { fn(0, 0) })
 		}
 	})
+	// GTK let go of the buffer of a frame drawn in memory, on any thread.
+	cbFrameRelease = purego.NewCallback(func(data ptr) { releaseFrame(data) })
 	cbDMABUFReleased = purego.NewCallback(func(data ptr) int32 {
 		releasedMu.Lock()
 		fns := released

@@ -1,5 +1,5 @@
 diff --git a/internal/linux/layer.go b/internal/linux/layer.go
-index 31c60e8..be83273 100644
+index f530389..ce0d022 100644
 --- a/internal/linux/layer.go
 +++ b/internal/linux/layer.go
 @@ -194,6 +194,9 @@ func (w *window) layerPressed() {
@@ -45,11 +45,11 @@ index 31c60e8..be83273 100644
  func (w *window) layerBounds() platform.Rect {
 diff --git a/internal/linux/layer_geometry_test.go b/internal/linux/layer_geometry_test.go
 new file mode 100644
-index 0000000..826c7f9
+index 0000000..60b29a1
 --- /dev/null
 +++ b/internal/linux/layer_geometry_test.go
 @@ -0,0 +1,19 @@
-+//go:build linux && !android && (amd64 || arm64)
++//go:build linux && !android && (amd64 || arm64 || loong64)
 +
 +package linux
 +
@@ -69,7 +69,7 @@ index 0000000..826c7f9
 +	}
 +}
 diff --git a/internal/linux/system.go b/internal/linux/system.go
-index 4806a3b..3f7cf70 100644
+index a7ce7df..560396d 100644
 --- a/internal/linux/system.go
 +++ b/internal/linux/system.go
 @@ -21,6 +21,7 @@ import (
@@ -80,10 +80,10 @@ index 4806a3b..3f7cf70 100644
  	cbNotification    ptr
  	cbPowerSignal     ptr
  	cbNetworkChanged  ptr
-@@ -28,8 +29,10 @@ var (
- 
- func initSystemCallbacks() {
- 	cbThemeChanged = purego.NewCallback(func(a, b, data ptr) { theBackend.h.ThemeChanged() })
+@@ -33,8 +34,10 @@ func initSystemCallbacks() {
+ 		}
+ 		theBackend.h.ThemeChanged()
+ 	})
 +	cbMonitorGeometry = purego.NewCallback(func(monitor, pspec, data ptr) { theBackend.h.DisplaysChanged() })
  	// items-changed of the display's list of monitors.
  	cbMonitorsChanged = purego.NewCallback(func(list ptr, position, removed, added uint32, data ptr) {
@@ -91,8 +91,8 @@ index 4806a3b..3f7cf70 100644
  		theBackend.h.DisplaysChanged()
  	})
  	cbPortalSignal = purego.NewCallback(portalSignal)
-@@ -62,7 +65,9 @@ func initSystemCallbacks() {
- 	connect(settings, "notify::gtk-enable-animations", cbThemeChanged, 0) // Theme.Preferences
+@@ -70,7 +73,9 @@ func initSystemCallbacks() {
+ 	connect(settings, "notify::gtk-overlay-scrolling", cbThemeChanged, 0) // Theme.Preferences
  	watchPortalSettings()
  	if d := gdkDisplayGetDefault(); d != 0 {
 -		connect(gdkDisplayGetMonitors(d), "items-changed", cbMonitorsChanged, 0)
@@ -102,7 +102,7 @@ index 4806a3b..3f7cf70 100644
  		// The pointing devices (Theme.Preferences).
  		if seat := gdkDisplayGetDefaultSeat(d); seat != 0 {
  			connect(seat, "device-added", cbThemeChanged, 0)
-@@ -71,6 +76,16 @@ func initSystemCallbacks() {
+@@ -79,6 +84,16 @@ func initSystemCallbacks() {
  	}
  }
  
