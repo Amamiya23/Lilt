@@ -13,7 +13,18 @@ import (
 const (
 	stageBarHeight = 96
 	wallBarHeight  = 92
+
+	desktopToastTimeout = 2500 * time.Millisecond
+	mobileToastTimeout  = 2000 * time.Millisecond
 )
+
+func (a *app) showToast(c *ui.Context, message string) {
+	timeout := desktopToastTimeout
+	if a.mobile {
+		timeout = mobileToastTimeout
+	}
+	c.AddToast(ui.Toast{ID: message, Title: message, Timeout: timeout})
+}
 
 var toastFade = ui.Animation{Duration: 200 * time.Millisecond}
 
@@ -68,13 +79,13 @@ func toastStyleFor(t *ui.Theme, npOpen bool) toastStyle {
 func (a *app) toastViewport() {
 	c := ui.Current()
 	open := a.npOpenTarget
-	placeToastViewport(open, func() (float32, float32) {
+	placeToastViewport(open, a.mobile, func() (float32, float32) {
 		a.viewRevision()
 		return a.toastInsets(open(), c.Theme().Space(6))
 	})
 }
 
-func placeToastViewport(npOpen func() bool, insets func() (float32, float32)) {
+func placeToastViewport(npOpen func() bool, swipeDismiss bool, insets func() (float32, float32)) {
 	c := ui.Current()
 	look := ui.NewMemo(func() toastStyle { return toastStyleFor(c.Theme(), npOpen()) })
 	ui.ToastViewportBase(func(viewport ui.Element) {
@@ -96,7 +107,11 @@ func placeToastViewport(npOpen func() bool, insets func() (float32, float32)) {
 			s.Shadow(func() s.BoxShadow { return s.BoxShadow{Y: 8, Blur: 24, Spread: -4, Color: look.Get().shadow} }),
 			s.Enter(s.Y(6), s.Opacity(0)), s.Exit(s.Opacity(0)),
 			ui.Animate(&ui.Transition{Animation: toastFade, Position: true, Size: true, Colors: true, Shadow: true, Pose: true, Opacity: true}),
-		).MaterialFunc(func() ui.Material { return glass.Blur{Radius: look.Get().blur} }).Children(func() {
+		).MaterialFunc(func() ui.Material { return glass.Blur{Radius: look.Get().blur} })
+		if swipeDismiss {
+			attachToastLeftSwipe(ts)
+		}
+		ts.Root.Children(func() {
 			if ts.Description == "" {
 				ui.Text(ts.Title).Style(s.FontSize(13), s.FontWeight(500))
 			} else {
@@ -112,6 +127,65 @@ func placeToastViewport(npOpen func() bool, insets func() (float32, float32)) {
 				).Children(func() { ui.Text(ts.Action) })
 			}
 		})
+	})
+}
+
+func attachToastLeftSwipe(ts ui.ToastParts) {
+	c := ui.Current()
+	offset := ui.NewAnimated(0, playerSpring)
+	var start ui.Point
+	var lastMove time.Time
+	var dragged, dismissed bool
+	settle := func() {
+		offset.Stop()
+		if c.Preferences().ReduceMotion {
+			offset.Jump(0)
+		} else {
+			offset.Set(0)
+		}
+	}
+	ts.Root.Style(
+		ui.LivePose(func() s.Transform { return s.Transform{X: offset.Get()} }),
+		ui.LiveOpacity(func() float32 { return 1 - 0.65*clamp01(-offset.Get()/140) }),
+	).DragAxis(s.Horizontal).OnPointer(func(ev ui.PointerEvent) {
+		if dismissed {
+			return
+		}
+		dx, dy := ev.Window.X-start.X, ev.Window.Y-start.Y
+		switch ev.Kind {
+		case ui.PointerPress:
+			start, dragged = ev.Window, false
+			offset.Jump(0)
+		case ui.PointerMove:
+			if !dragged && (abs32(dx) < 6 || abs32(dx) <= abs32(dy)) {
+				return
+			}
+			dragged = true
+			if dx < 0 {
+				offset.Jump(dx)
+			} else {
+				offset.Jump(ui.Rubberband(dx, 0, 18, 48))
+			}
+			lastMove = c.Now()
+		case ui.PointerRelease:
+			if !dragged {
+				return
+			}
+			v := float32(0)
+			if c.Now().Sub(lastMove) < 80*time.Millisecond {
+				v = offset.Velocity()
+			}
+			if dx < -48 || (dx < -16 && v < -320) {
+				dismissed = true
+				ts.Dismiss()
+				return
+			}
+			settle()
+		case ui.PointerCancel:
+			if dragged {
+				settle()
+			}
+		}
 	})
 }
 

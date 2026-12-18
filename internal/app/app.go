@@ -118,18 +118,21 @@ type app struct {
 	toast           string   // a message to show once
 	picked          pickedUp // the song a login picked up, waiting to play
 
-	daily         []qqmusic.Track
-	dailySpin     spinState          // the record on the daily card
-	dailyBars     barState           // the bars on its play button
-	dailyBackdrop dailyBackdropCache // cached shader backdrop for the home daily card
-	featured      []qqmusic.Playlist
-	charts        []qqmusic.Playlist
-	homeErr       string
-	homeLoading   bool
-	homeGen       int
-	homeCache     homeCacheState
-	homeWriter    homeCacheWriter
-	square        squareState
+	daily                []qqmusic.Track
+	dailySpin            spinState          // the record on the daily card
+	dailyBars            barState           // the bars on its play button
+	radioBars            barState           // the bars on the mobile radio hero card
+	dailyBackdrop        dailyBackdropCache // cached shader backdrop for the home daily card
+	featured             []qqmusic.Playlist
+	charts               []qqmusic.Playlist
+	homeErr              string
+	homeLoading          bool
+	homeGen              int
+	homeCache            homeCacheState
+	homeWriter           homeCacheWriter
+	mobileRefreshing     bool
+	mobileRefreshPending bool
+	square               squareState
 
 	playlists       map[int64]*qqmusic.Playlist
 	playlistLRU     []int64

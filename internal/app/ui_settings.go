@@ -81,11 +81,11 @@ func (a *app) settingsView() {
 	})
 	ui.Watch(a.viewRevision, func(_, _ uint64) {
 		if a.update.settingsToast != "" {
-			c.Toast(a.update.settingsToast)
+			a.showToast(c, a.update.settingsToast)
 			a.update.settingsToast = ""
 		}
 	})
-	placeToastViewport(func() bool { return false }, func() (float32, float32) { return 0, c.Theme().Space(6) })
+	placeToastViewport(func() bool { return false }, false, func() (float32, float32) { return 0, c.Theme().Space(6) })
 	a.cacheMigrationOverlay(false)
 }
 

@@ -65,6 +65,7 @@ var (
 		`<rect x="3" y="8" width="18" height="12" rx="3"/>`,
 		`<path d="M6 8 16 3M6.5 13h3M6.5 16H8"/><circle cx="15.5" cy="14" r="2.5"/>`,
 	)
+	iconCalendar                 = strokeIcon(`<rect x="3.5" y="5" width="17" height="15.5" rx="3.2"/><path d="M3.5 10h17M8 3.2v3.4M16 3.2v3.4"/>`)
 	iconCharts, iconChartsActive = iconPair(
 		`<path d="M3 18v-6q0-1.5 1.5-1.5H9V5.5Q9 4 10.5 4h3Q15 4 15 5.5V13h4.5q1.5 0 1.5 1.5V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>`,
 		`<path d="M9 10.5V20m6-7v7"/>`,

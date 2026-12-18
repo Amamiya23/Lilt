@@ -45,8 +45,15 @@ func TestMobilePlaybackNavigation(t *testing.T) {
 	if err := tt.Click("暂停"); err != nil || a.pl.Playing() {
 		t.Fatalf("pause: %v", err)
 	}
-	if err := tt.Click("下一首"); err != nil || a.pl.Current().ID != 2 {
-		t.Fatalf("next: %v", err)
+	r, _ := tt.Find("正在播放")
+	pt := r.Center()
+	tt.FingerDown(pt)
+	pt.X -= 80
+	tt.FingerMove(pt)
+	tt.FingerUp(pt)
+	tt.Advance(time.Second)
+	if a.pl.Current().ID != 2 {
+		t.Fatalf("next: track %d", a.pl.Current().ID)
 	}
 }
 
@@ -144,6 +151,73 @@ func TestMobileDockClearance(t *testing.T) {
 		if !found || !ok || end.Y+end.H > dock.Y-8 {
 			t.Fatalf("last playlist %v, dock %v", end, dock)
 		}
+	}
+}
+
+// The single-row dock centers the two-tab nav when idle and places the compact player beside it when a track is cued.
+func TestMobileDockSingleRow(t *testing.T) {
+	a := mobileBrowseFixture(pageHome)
+	tt := ui.NewTester(a.view, 390, 844)
+	defer tt.Close()
+	tt.Advance(time.Second)
+	home, okHome := tt.Find("首页")
+	library, okLibrary := tt.Find("我的")
+	if !okHome || !okLibrary || home.Y+home.H/2 != library.Y+library.H/2 {
+		t.Fatalf("idle nav tabs not on one row: home %v (%v), library %v (%v)", home, okHome, library, okLibrary)
+	}
+	if center := (home.X + library.X + library.W) / 2; abs32(center-195) > 1 {
+		t.Fatalf("idle nav center %.1f, want 195", center)
+	}
+	if _, ok := tt.Find("正在播放"); ok {
+		t.Fatal("idle dock showed the mini player")
+	}
+
+	a.pl.Cue(a.daily)
+	a.refreshView()
+	tt.Frame()
+	tt.Advance(time.Second)
+	home, okHome = tt.Find("首页")
+	mini, okMini := tt.Find("正在播放")
+	if !okHome || !okMini {
+		t.Fatalf("cued dock missing nav or mini player: nav %v, mini %v", okHome, okMini)
+	}
+	if home.Y+home.H/2 != mini.Y+mini.H/2 {
+		t.Fatalf("nav and mini player not on the same row: nav %v, mini %v", home, mini)
+	}
+	library, _ = tt.Find("我的")
+	if library.X+library.W > mini.X {
+		t.Fatalf("mini player overlaps the nav pill: nav %v, mini %v", library, mini)
+	}
+	if _, ok := tt.Find("下一首"); ok {
+		t.Fatal("mini player still exposed a separate next button")
+	}
+}
+
+// The home header search button pushes a search sub-page whose back button returns to home,
+// including after submitting a search query (regression: searchFor called switchRoot and cleared history).
+func TestMobileHomeSearchNavigation(t *testing.T) {
+	a := mobileBrowseFixture(pageHome)
+	a.searches[route{page: pageSearch, query: "MyGO", kind: qqmusic.SearchSongs}] = &searchData{page: paged{loaded: true}}
+	a.searches[route{page: pageSearch, query: "MyGO", kind: searchMine}] = &searchData{page: paged{loaded: true}}
+	tt := ui.NewTester(a.view, 390, 844)
+	defer tt.Close()
+	tt.Advance(time.Second)
+	if err := tt.Click("搜索"); err != nil {
+		t.Fatalf("open search: %v", err)
+	}
+	if a.route.page != pageSearch || a.route.query != "" || len(a.history) != 1 || a.history[0].page != pageHome {
+		t.Fatalf("search did not open as a home sub-page: route %v, history %v", a.route, a.history)
+	}
+	a.search("MyGO")
+	tt.Advance(time.Second)
+	if a.route.page != pageSearch || a.route.query != "MyGO" || len(a.history) != 1 || a.history[0].page != pageHome {
+		t.Fatalf("submitting search lost home history: route %v, history %v", a.route, a.history)
+	}
+	if err := tt.Click("返回"); err != nil {
+		t.Fatalf("search back: %v", err)
+	}
+	if a.route.page != pageHome || len(a.history) != 0 {
+		t.Fatalf("search back returned to %v (history %v)", a.route, a.history)
 	}
 }
 
@@ -464,6 +538,52 @@ func TestMobileSettingsClearCache(t *testing.T) {
 		t.Fatal("cache clear did not finish")
 	}
 	checkDisabled()
+}
+
+// Mobile toasts auto-dismiss after the shorter mobile timeout and can be swiped left to dismiss.
+func TestMobileToastDismissAndDuration(t *testing.T) {
+	a := mobileBrowseFixture(pageHome)
+	tt := ui.NewTester(a.view, 390, 844)
+	defer tt.Close()
+	tt.Advance(time.Second)
+
+	// Auto-dismiss after mobileToastTimeout (~2s) instead of the 4s default.
+	a.toast = "已添加到播放列表"
+	a.refreshView()
+	tt.Advance(250 * time.Millisecond)
+	if _, ok := tt.Find("已添加到播放列表"); !ok {
+		t.Fatal("toast did not appear")
+	}
+	tt.Advance(mobileToastTimeout + 300*time.Millisecond)
+	if _, ok := tt.Find("已添加到播放列表"); ok {
+		t.Fatal("mobile toast lingered past mobileToastTimeout")
+	}
+
+	// Left-swipe dismisses immediately; a tiny drag snaps back without dismissing.
+	a.toast = "已设为下一首播放"
+	a.refreshView()
+	tt.Advance(250 * time.Millisecond)
+	r, ok := tt.Find("已设为下一首播放")
+	if !ok {
+		t.Fatal("second toast did not appear")
+	}
+	pt := r.Center()
+	tt.FingerDown(pt)
+	tt.FingerMove(ui.Point{X: pt.X - 15, Y: pt.Y})
+	tt.FingerUp(ui.Point{X: pt.X - 15, Y: pt.Y})
+	tt.Advance(300 * time.Millisecond)
+	if _, ok := tt.Find("已设为下一首播放"); !ok {
+		t.Fatal("tiny drag dismissed toast")
+	}
+	r, _ = tt.Find("已设为下一首播放")
+	pt = r.Center()
+	tt.FingerDown(pt)
+	tt.FingerMove(ui.Point{X: pt.X - 80, Y: pt.Y})
+	tt.FingerUp(ui.Point{X: pt.X - 80, Y: pt.Y})
+	tt.Advance(300 * time.Millisecond)
+	if _, ok := tt.Find("已设为下一首播放"); ok {
+		t.Fatal("left swipe did not dismiss mobile toast")
+	}
 }
 
 // Render compact pages using the catalog fixtures for visual review.

@@ -70,7 +70,7 @@ func mobileBrowseFixture(page pageKind) *app {
 		seedMobileCover(a, url, recTints[i%len(recTints)])
 		a.recPlaylists = append(a.recPlaylists, qqmusic.Playlist{ID: int64(100 + i), Name: title, CoverURL: url})
 	}
-	chartTints := []s.Color{s.RGB(214, 108, 92), s.RGB(206, 92, 124), s.RGB(96, 132, 206), s.RGB(92, 168, 128), s.RGB(188, 142, 84), s.RGB(140, 116, 194)}
+	chartTints := []s.Color{s.RGB(18, 20, 22), s.RGB(24, 22, 24), s.RGB(96, 132, 206), s.RGB(92, 168, 128), s.RGB(188, 142, 84), s.RGB(140, 116, 194)}
 	for i, title := range []string{"飙升榜", "热歌榜", "新歌榜", "流行指数榜", "摇滚榜", "日本榜"} {
 		url := fmt.Sprintf("chart-%d", i)
 		seedMobileCover(a, url, chartTints[i%len(chartTints)])

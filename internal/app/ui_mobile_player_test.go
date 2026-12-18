@@ -43,13 +43,14 @@ func TestMobilePageMotion(t *testing.T) {
 			t.Fatalf("refresh moved page to %v", x)
 		}
 	}
-	step(func() { a.switchRoot(route{page: pageSearch}) }, 1)
 	step(func() { a.switchRoot(route{page: pageLibrary}) }, 1)
 	step(func() { a.switchRoot(route{page: pageHome}) }, -1)
 	step(func() { a.open(route{page: pageCharts}) }, 1)
 	step(a.back, -1)
+	step(func() { a.open(route{page: pageSearch}) }, 1)
+	step(a.back, -1)
 	tt.SetReduceMotion(true)
-	a.switchRoot(route{page: pageSearch})
+	a.switchRoot(route{page: pageLibrary})
 	tt.Frame()
 	if x := shell.Bounds().X; x != 0 {
 		t.Fatalf("reduced motion moved page to %v", x)
@@ -166,7 +167,7 @@ func TestMobileLyricsLayout(t *testing.T) {
 	}
 }
 
-// Monolingual mobile lyrics get larger type and more row padding than bilingual rows, while desktop keeps its spacing.
+// Monolingual mobile lyrics get larger type and more row padding than bilingual rows, with tightened line spacing while desktop keeps its column gap.
 func TestMobilePlayerLyricsDensity(t *testing.T) {
 	mono, bilingual := mobileLyricsStyle(false), mobileLyricsStyle(true)
 	if mono.size <= bilingual.size {
@@ -179,11 +180,11 @@ func TestMobilePlayerLyricsDensity(t *testing.T) {
 	if monoRow.padding <= bilingualRow.padding {
 		t.Fatalf("monolingual padding %.2f is not larger than bilingual %.2f", monoRow.padding, bilingualRow.padding)
 	}
-	if bilingualRow.gap != 3 {
-		t.Fatalf("bilingual couplet gap %.2f, want 3", bilingualRow.gap)
+	if bilingualRow.gap != 2 {
+		t.Fatalf("bilingual couplet gap %.2f, want 2", bilingualRow.gap)
 	}
-	if got := lyricColumnGap(true); got != 6 {
-		t.Fatalf("mobile column gap %.2f, want 6", got)
+	if got := lyricColumnGap(true); got != 3 {
+		t.Fatalf("mobile column gap %.2f, want 3", got)
 	}
 	if got := lyricColumnGap(false); got != 4 {
 		t.Fatalf("desktop column gap %.2f, want 4", got)
@@ -199,8 +200,8 @@ func TestMobilePlayerLyricsDensity(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing lyric row %q", lines[5].Text)
 	}
-	if pitch := after.Y - before.Y; pitch < 54 {
-		t.Fatalf("monolingual row pitch %.2f is still cramped", pitch)
+	if pitch := after.Y - before.Y; pitch < 42 || pitch > 50 {
+		t.Fatalf("monolingual row pitch %.2f outside the tightened range 42–50", pitch)
 	}
 }
 
@@ -983,6 +984,63 @@ func TestMobilePlayerReducedMotionSwitch(t *testing.T) {
 		t.Fatalf("reduced-motion cover did not snap: %v -> %v", coverNow, findCoverRect(t, tt, "查看歌词"))
 	}
 	checkQueueIdle(t, tt)
+}
+
+// Tapping the mobile player radio chip leaves the radio on the current song and refreshes the view.
+func TestMobilePlayerRadioChip(t *testing.T) {
+	for _, c := range []struct {
+		name, label string
+	}{
+		{fmRadio(qqmusic.FMDefault), "退出电台"},
+		{heartRadio, "退出心动模式"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			a := mobileArtPlayerApp(3)
+			a.pl.AttachRadio(c.name, func(func([]qqmusic.Track)) {})
+			mode := ui.NewSignal(0)
+			tt := mobilePlayerTester(a, mode)
+			defer tt.Close()
+			if _, ok := tt.Find(c.label); !ok {
+				t.Fatalf("missing radio chip %q", c.label)
+			}
+			before := a.viewRevision()
+			current := a.pl.Current()
+			if err := tt.Click(c.label); err != nil {
+				t.Fatal(err)
+			}
+			if a.pl.Radio() != "" || a.viewRevision() == before {
+				t.Fatalf("radio %q, revision %d -> %d", a.pl.Radio(), before, a.viewRevision())
+			}
+			if a.pl.Current() != current {
+				t.Fatal("leaving radio changed the current song")
+			}
+			tt.Frame()
+			if _, ok := tt.Find(c.label); ok {
+				t.Fatal("radio chip stayed after leaving radio")
+			}
+		})
+	}
+}
+
+// NM_FRAMES renders the mobile player's radio chip for FM and heart radio.
+func TestMobilePlayerRadioFrames(t *testing.T) {
+	if os.Getenv("NM_FRAMES") == "" {
+		t.Skip()
+	}
+	for _, c := range []struct {
+		name, file string
+	}{
+		{fmRadio(qqmusic.FMDefault), "mobile-player-radio-fm.png"},
+		{heartRadio, "mobile-player-radio-heart.png"},
+	} {
+		a := mobileArtPlayerApp(4)
+		a.pl.Hold(42 * time.Second)
+		a.pl.AttachRadio(c.name, func(func([]qqmusic.Track)) {})
+		mode := ui.NewSignal(0)
+		tt := mobilePlayerTester(a, mode)
+		saveSettingsFrame(t, c.file, tt)
+		tt.Close()
+	}
 }
 
 // Render mid-transition and settled frames for visual review when NM_FRAMES is set.

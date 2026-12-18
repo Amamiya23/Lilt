@@ -1,6 +1,7 @@
 package app
 
 import (
+	"reflect"
 	"testing"
 	"time"
 
@@ -9,130 +10,153 @@ import (
 	"lilt/internal/qqmusic"
 )
 
-// The home shelf pages in place with a peeking next column, without arrows or stealing vertical scrolling.
+// Decorative emoji and symbols are stripped from shelf headings before they are shown.
+// Shelf titles strip emoji and replace nickname-based marketing copy while keeping contextual reasons.
+func TestCleanShelfTitle(t *testing.T) {
+	for _, tc := range []struct {
+		in, nick, want string
+	}{
+		{"💎 值得红心的宝藏歌曲", "Amamiya", "值得红心的宝藏歌曲"},
+		{"✨晚安歌单🌙", "Amamiya", "晚安歌单"},
+		{"❤️ 收藏", "Amamiya", "收藏"},
+		{"  纯文字推荐  ", "Amamiya", "纯文字推荐"},
+		{"「Amamiya」，这是你的幸运好歌", "Amamiya", "猜你喜欢"},
+		{"「Amamiya」，这是你的宝藏好歌💎", "Amamiya", "猜你喜欢"},
+		{"这是你的专属好歌", "", "猜你喜欢"},
+		{"听《春日影》的也会听", "Amamiya", "听《春日影》的也会听"},
+		{"听陈奕迅的也会听", "Amamiya", "听陈奕迅的也会听"},
+	} {
+		if got := cleanShelfTitle(tc.in, tc.nick); got != tc.want {
+			t.Fatalf("cleanShelfTitle(%q, %q) = %q, want %q", tc.in, tc.nick, got, tc.want)
+		}
+	}
+}
+
+// The home song shelf is a horizontal card strip above recommendations, and tapping a card plays that song.
 func TestMobileHomeShelf(t *testing.T) {
 	a := catalogApp()
 	a.mobile = true
-	a.profile = &qqmusic.Profile{UserID: 1}
+	a.profile = &qqmusic.Profile{UserID: 1, Nickname: "Amamiya"}
 	tracks := a.artists[7].profile.Songs[:5]
 	a.songShelves = &songShelfData{shelves: []qqmusic.SongShelf{{Title: "宝藏", Tracks: tracks}}}
 	for i, name := range []string{"A", "B", "C", "D", "E", "F", "G"} {
 		a.recPlaylists = append(a.recPlaylists, qqmusic.Playlist{ID: int64(100 + i), Name: name})
 	}
-	tt := ui.NewTester(a.view, 390, 520)
-	check := func(first int) {
-		t.Helper()
-		tt.Advance(time.Second)
-		for i, tr := range tracks {
-			r, ok := tt.Find(tr.Name)
-			onPage := i >= first && i < first+3
-			if onPage {
-				if !ok {
-					t.Fatalf("first %d, %s missing", first, tr.Name)
-				}
-				if r.X < 0 || r.X > 120 {
-					t.Fatalf("first %d, %s at x %.0f, want the current column", first, tr.Name, r.X)
-				}
-			} else if ok && r.X > 0 && r.X < 300 {
-				t.Fatalf("first %d, %s at x %.0f overlaps the current column", first, tr.Name, r.X)
-			}
-		}
-		if a.route.page != pageHome || a.pl.Current() != nil || a.songSheet.Peek() != nil {
-			t.Fatal("paging navigated or activated a song")
+	tt := ui.NewTester(a.view, 390, 844)
+	defer tt.Close()
+	tt.Advance(time.Second)
+
+	header, okHeader := tt.Find("宝藏")
+	recommend, okRecommend := tt.Find("推荐歌单")
+	if !okHeader || !okRecommend {
+		t.Fatalf("missing headings: shelf %v, recommendations %v", okHeader, okRecommend)
+	}
+	if header.Y >= recommend.Y {
+		t.Fatalf("shelf heading at y %.0f is not above 推荐歌单 at y %.0f", header.Y, recommend.Y)
+	}
+	first, okFirst := tt.Find(tracks[0].Name)
+	second, okSecond := tt.Find(tracks[1].Name)
+	if !okFirst || !okSecond {
+		t.Fatalf("missing song cards: first %v, second %v", okFirst, okSecond)
+	}
+	if first.Y != second.Y || second.X <= first.X {
+		t.Fatalf("songs are not one horizontal row: first %v, second %v", first, second)
+	}
+	if first.X > 100 || second.X >= 390 || first.Y >= recommend.Y {
+		t.Fatalf("card strip layout: first %v, second %v, recommend %v", first, second, recommend)
+	}
+	if _, ok := tt.Find("歌曲操作"); ok {
+		t.Fatal("card strip should not include row menu buttons")
+	}
+	if err := tt.Click(tracks[1].Name); err != nil {
+		t.Fatal(err)
+	}
+	if cur := a.pl.Current(); cur == nil || cur.ID != tracks[1].ID {
+		t.Fatalf("playing %+v, want song %s", cur, tracks[1].Name)
+	}
+	if !reflect.DeepEqual(a.pl.Queue(), tracks) {
+		t.Fatal("playing a card did not queue the whole shelf in order")
+	}
+	playing := a.pl.Playing()
+	if err := tt.Click(tracks[1].Name); err != nil {
+		t.Fatal(err)
+	}
+	if a.pl.Playing() == playing {
+		t.Fatal("tapping the current song card did not toggle playback")
+	}
+}
+
+// Pulling down at the top of mobile Home refreshes song shelves and the home catalog even when the cache is fresh.
+func TestMobileHomePullToRefresh(t *testing.T) {
+	a := mobileBrowseFixture(pageHome)
+	now := time.Now()
+	a.homeCache = homeCacheState{hydrated: true, uid: 1, featuredAt: now, chartsAt: now, dailyAt: now, playlistsAt: now, shelvesAt: now}
+
+	oldFeatured, oldCharts, oldDaily, oldRecommended, oldShelves := homeFeatured, homeCharts, homeDaily, homeRecommended, readSongShelves
+	t.Cleanup(func() {
+		homeFeatured, homeCharts, homeDaily, homeRecommended, readSongShelves = oldFeatured, oldCharts, oldDaily, oldRecommended, oldShelves
+	})
+	requested := make(chan string, 8)
+	homeFeatured = func(int) ([]qqmusic.Playlist, error) {
+		requested <- "featured"
+		return []qqmusic.Playlist{{ID: 501, Name: "刷新精选"}}, nil
+	}
+	homeCharts = func() ([]qqmusic.Playlist, error) {
+		requested <- "charts"
+		return []qqmusic.Playlist{{ID: 502, Name: "刷新榜单"}}, nil
+	}
+	homeDaily = func() ([]qqmusic.Track, time.Time, error) {
+		requested <- "daily"
+		return nil, time.Time{}, nil
+	}
+	homeRecommended = func() ([]qqmusic.Playlist, error) {
+		requested <- "recommended"
+		return []qqmusic.Playlist{{ID: 503, Name: "刷新推荐歌单"}}, nil
+	}
+	readSongShelves = func() ([]qqmusic.SongShelf, error) {
+		requested <- "shelves"
+		return []qqmusic.SongShelf{{Title: "刷新歌曲推荐", Tracks: []qqmusic.Track{{ID: 504, Name: "刷新歌曲"}}}}, nil
+	}
+	posts := make(chan func(), 16)
+	a.postFn = func(fn func()) { posts <- fn }
+
+	tt := ui.NewTester(a.view, 390, 844)
+	defer tt.Close()
+	tt.Advance(time.Second)
+	a.refreshMobileHome()
+	a.refreshView()
+	tt.Frame()
+	if !a.mobileRefreshing {
+		t.Fatal("mobile home refresh did not start")
+	}
+	seen := map[string]bool{}
+	for range 4 {
+		seen[wait(t, requested, "mobile home refresh request")] = true
+	}
+	for _, name := range []string{"featured", "charts", "recommended", "shelves"} {
+		if !seen[name] {
+			t.Fatalf("pull-to-refresh missed %q: %v", name, seen)
 		}
 	}
-	check(0)
-	for _, label := range []string{"上一组歌曲：宝藏", "下一组歌曲：宝藏"} {
-		if _, ok := tt.Find(label); ok {
-			t.Fatalf("shelf still shows arrow %q", label)
-		}
+	if seen["daily"] {
+		t.Fatal("pull-to-refresh refetched daily songs")
 	}
-	if peek, ok := tt.Find(tracks[3].Name); !ok || peek.X <= 300 || peek.X >= 390 {
-		t.Fatalf("next column does not peek: %v, found %v", peek, ok)
+	if a.recPlaylists[0].Name != "春日来信" || a.songShelves.shelves[0].Title != "值得红心的宝藏歌曲" {
+		t.Fatal("refresh cleared visible content while loading")
 	}
-	drag := func(dx, dy float32) {
-		t.Helper()
-		r, _ := tt.Find(tracks[2].Name)
-		p := r.Center()
-		tt.FingerDown(p)
-		for range 4 {
-			p.X += dx / 4
-			p.Y += dy / 4
-			tt.FingerMove(p)
-		}
-		tt.FingerUp(p)
+	for range 4 {
+		wait(t, posts, "mobile home refresh answer")()
 	}
-	drag(-104, 2)
-	check(2)
+	tt.Frame()
+	if a.mobileRefreshing || a.recPlaylists[0].Name != "刷新推荐歌单" || a.charts[0].Name != "刷新榜单" ||
+		a.featured[0].Name != "刷新精选" || a.songShelves.shelves[0].Title != "刷新歌曲推荐" {
+		t.Fatalf("refresh did not settle with fresh content: refreshing=%v rec=%q charts=%q featured=%q shelves=%q",
+			a.mobileRefreshing, a.recPlaylists[0].Name, a.charts[0].Name, a.featured[0].Name, a.songShelves.shelves[0].Title)
+	}
 	before := tt.Stats().Frames
 	tt.Advance(500 * time.Millisecond)
 	if tt.Stats().Frames != before {
-		t.Fatal("idle shelf kept painting")
-	}
-	if r, ok := tt.Find("歌曲操作"); !ok {
-		t.Fatal("missing song menu")
-	} else {
-		tt.ClickAt(r.Center())
-	}
-	if a.songSheet.Peek() != &tracks[2] {
-		t.Fatal("menu should target the first track of the new page")
-	}
-	tt.Advance(time.Second)
-	tt.Key(0, ui.KeyEscape)
-	check(2)
-	tt.SetReduceMotion(true)
-	drag(104, 0)
-	tt.Frame()
-	if r, ok := tt.Find(tracks[0].Name); !ok || r.X > 120 {
-		t.Fatalf("reduced motion did not settle at once: %v, %v", r, ok)
-	}
-	check(0)
-	r, _ := tt.Find(tracks[2].Name)
-	drag(2, -100)
-	tt.Advance(time.Second)
-	after, _ := tt.Find(tracks[2].Name)
-	if after.Y >= r.Y {
-		t.Fatal("shelf blocked home scrolling")
-	}
-	check(0)
-
-	release := make(chan struct{})
-	done := make(chan struct{}, 1)
-	oldRead, oldPost := readSongShelves, a.postFn
-	readSongShelves = func() ([]qqmusic.SongShelf, error) {
-		<-release
-		return a.songShelves.shelves, nil
-	}
-	a.postFn = func(fn func()) {
-		fn()
-		select {
-		case done <- struct{}{}:
-		default:
-		}
-	}
-	defer func() {
-		select {
-		case <-release:
-		default:
-			close(release)
-		}
-		readSongShelves, a.postFn = oldRead, oldPost
-	}()
-	if err := tt.Click("更换歌曲推荐"); err != nil {
-		t.Fatal(err)
-	}
-	if !a.songShelves.loading {
-		t.Fatal("refresh button did not start a new shelf request")
-	}
-	tt.Advance(time.Millisecond)
-	tt.Frame()
-	if _, ok := tt.Find("更新中…"); !ok {
-		t.Fatal("refresh button did not show progress")
-	}
-	close(release)
-	wait(t, done, "recommendation refresh")
-	if a.songShelves.loading {
-		t.Fatal("refresh did not finish")
+		t.Fatal("idle home kept painting after refresh")
 	}
 }
 
@@ -208,6 +232,76 @@ func TestMobileHomeDailyHero(t *testing.T) {
 	}
 	if a.route.page != pageDaily {
 		t.Fatalf("daily card opened %v", a.route)
+	}
+}
+
+// The mobile Radio card starts FM, resumes paused FM, and opens Now Playing while FM plays.
+func TestMobileHomeRadioCard(t *testing.T) {
+	a := catalogApp()
+	a.mobile = true
+	a.profile = &qqmusic.Profile{UserID: 1, Nickname: "Amamiya"}
+	a.daily = a.artists[7].profile.Songs
+	tracks := a.artists[7].profile.Songs[:3]
+	posts := make(chan func(), 1)
+	a.postFn = func(fn func()) { posts <- fn }
+	oldFM := personalFM
+	personalFM = func(string) ([]qqmusic.Track, error) { return tracks, nil }
+	defer func() { personalFM = oldFM }()
+	tt := ui.NewTester(a.view, 390, 844)
+	defer tt.Close()
+
+	daily, okDaily := tt.Find("每日推荐")
+	radio, okRadio := tt.Find("电台")
+	if !okDaily || !okRadio || radio.X <= daily.X || radio.X >= 390 || radio.H != mobileHeroHeight || daily.H != mobileHeroHeight {
+		t.Fatalf("hero strip layout: daily %v %v, radio %v %v", daily, okDaily, radio, okRadio)
+	}
+	if !tt.HasText("根据你的口味随心听") {
+		t.Fatal("idle radio card missing subtitle")
+	}
+	clickRadio := func() {
+		t.Helper()
+		r, ok := tt.Find("电台")
+		if !ok {
+			t.Fatal("missing radio card")
+		}
+		tt.ClickAt(ui.Point{X: r.X + 44, Y: r.Y + r.H/2})
+	}
+
+	clickRadio()
+	if a.radioStarting != fmRadio(qqmusic.FMDefault) {
+		t.Fatalf("radio card did not start FM: %q", a.radioStarting)
+	}
+	if !tt.HasText("正在调频…") {
+		t.Fatal("radio card did not show tuning state")
+	}
+	wait(t, posts, "FM feed")()
+	tt.Frame()
+	if a.pl.Radio() != fmRadio(qqmusic.FMDefault) || a.pl.Current() == nil {
+		t.Fatalf("FM did not start: radio %q, current %v", a.pl.Radio(), a.pl.Current())
+	}
+	tr := a.pl.Current()
+	if want := tr.Name + " · " + tr.ArtistNames(); !tt.HasText(want) {
+		t.Fatalf("playing radio card missing %q", want)
+	}
+
+	if a.pl.Playing() {
+		a.pl.TogglePlay()
+	}
+	a.refreshView()
+	tt.Frame()
+	if a.pl.Playing() {
+		t.Fatal("FM did not pause")
+	}
+	clickRadio()
+	if !a.pl.Playing() {
+		t.Fatal("clicking paused radio card did not resume FM")
+	}
+	if a.nowPlaying {
+		t.Fatal("resuming FM opened Now Playing")
+	}
+	clickRadio()
+	if !a.nowPlaying {
+		t.Fatal("clicking playing radio card did not open Now Playing")
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/egoist/mygo/plugins/glass"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/shader"
@@ -375,10 +376,54 @@ func (a *app) mobilePlayer(mode *ui.Signal[int], reveal *ui.Animated) {
 				}
 			})
 			grip.Children(func() { ui.Box().Style(s.Width(46), s.Height(5), s.Radius(3), s.Background(white.Alpha(.5))) })
+			ui.DynamicOn(func() string { a.viewRevision(); return a.pl.Radio() }, func(radio string) {
+				if radio != "" {
+					a.mobileRadioChip(radio)
+				}
+			})
 			a.mobileStage(motion, mode)
 			a.mobileTransport(motion, mode, spacing)
 		})
 	})
+}
+
+// mobileRadioChip names the radio playing above the track, and leaves it on tap.
+func (a *app) mobileRadioChip(name string) {
+	icon, label, exit := iconRadio, "电台", "退出电台"
+	if name == heartRadio {
+		icon, label, exit = iconHeartFill, "心动模式", "退出心动模式"
+	}
+	pressed := ui.NewSignal(false)
+	chip := ui.ButtonBase().Key("radio-chip").Label(exit).Tooltip(exit).Style(
+		s.Height(26), s.Padding(0, 9, 0, 10), s.Gap(6), s.Radius(999),
+		s.Align(s.Center), s.Justify(s.Center), s.AlignSelf(s.Center), s.Margin(0, 0, 6, 0),
+		s.TextColor(white), s.Pressed(s.Scale(0.95)),
+		s.Shadow(s.BoxShadow{Y: 2, Blur: 10, Spread: -3, Color: radixInk.Alpha(0.12)}),
+		ui.Animate(&ui.Transition{Animation: ui.Snappy, Colors: true, Pose: true}),
+	).Material(glass.Blur{Radius: 22})
+	chip.OnPress(pressed.Set)
+	chip.Draw(func(p *ui.Painter, r ui.Rect) {
+		radius := r.H / 2
+		top, bot := white.Alpha(0.15), white.Alpha(0.08)
+		rim := white.Alpha(0.14)
+		if pressed.Peek() {
+			top, bot = white.Alpha(0.22), white.Alpha(0.14)
+			rim = white.Alpha(0.22)
+		}
+		p.FillGradient(r, ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
+			{Color: top, At: 0},
+			{Color: bot, At: 1},
+		}}, radius)
+		p.Border(r, rim, 0.5, radius)
+	})
+	ui.Effect(func() { pressed.Get(); chip.Repaint() })
+	chip.Children(func() {
+		ui.Icon(icon).Style(s.Width(12), s.Height(12), s.TextColor(white.Alpha(0.84)))
+		ui.Text(label).Style(s.FontSize(11.5), s.FontWeight(550), s.LetterSpacing(0.25), s.SingleLine(true), s.TextColor(white.Alpha(0.92)))
+		ui.Box().Style(s.Width(1), s.Height(10), s.Background(white.Alpha(0.16)))
+		ui.Icon(iconX).Style(s.Width(10), s.Height(10), s.TextColor(white.Alpha(0.60)))
+	})
+	chip.OnClick(a.action(a.exitRadio))
 }
 
 // Track in window coordinates because the pressed element moves with the finger.
@@ -719,7 +764,7 @@ func (a *app) mobileTransport(m *mobileTrackMotion, mode *ui.Signal[int], spacin
 	c := ui.Current()
 	ui.Watch(func() string { a.viewRevision(); return pl.Err() }, func(err, _ string) {
 		if err != "" {
-			c.Toast(err)
+			a.showToast(c, err)
 		}
 	})
 	safe := c.SafeArea()

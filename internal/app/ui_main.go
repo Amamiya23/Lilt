@@ -118,7 +118,7 @@ func (a *app) mainView() {
 	})
 	ui.Watch(a.viewRevision, func(_, _ uint64) {
 		if a.toast != "" {
-			c.Toast(a.toast)
+			a.showToast(c, a.toast)
 			a.toast = ""
 		}
 		a.syncWindows()
@@ -554,7 +554,7 @@ const pageGap = 12
 // bottom: pages pad their content by it, and scroll under the bars.
 func (a *app) insets() (top, bottom float32) {
 	if a.mobile {
-		return 0, a.mobileBottomInset()
+		return 0, a.mobileBottomInset() + ui.Current().SafeArea().Get().Bottom
 	}
 	if a.route.page == pageSearch {
 		return 0, playerBarHeight

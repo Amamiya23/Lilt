@@ -112,17 +112,30 @@ func (a *app) homeSkeleton(s shimmer) {
 }
 
 func (a *app) mobileDailySkeleton(s shimmer) {
+	width := mobileHeroWidth(ui.Current().Size().Peek().Width)
 	ui.Row().Key("daily-skeleton").Style(
-		mobileDailyLayout(), style.Width(style.Fill), style.NoShrink(true),
-		style.Background(radixSage(a.pal.dark, 3)),
-		style.BorderWidth(1), style.BorderColor(radixSage(a.pal.dark, 6)),
+		style.Width(style.Fill), style.Height(mobileHeroHeight), style.NoShrink(true),
+		style.Gap(mobileHeroGap), style.Margin(0, -19, 0, -19), style.Padding(0, 19),
+		style.Overflow(style.Clip),
 	).Children(func() {
-		s.bone(11).Style(style.Width(76), style.Height(76), style.Margin(0, 12, 0, 0))
-		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(8), style.Align(style.Start), style.Justify(style.Center)).Children(func() {
-			s.bone(7).Style(style.Width(style.Percent(58)), style.Height(19))
-			s.bone(6).Style(style.Width(style.Percent(78)), style.Height(12))
-		})
-		s.bone(19).Style(style.Width(38), style.Height(38))
+		for i := range 2 {
+			ui.Column().Key(i).Style(
+				style.Width(width), style.Height(mobileHeroHeight), style.NoShrink(true),
+				style.Direction(style.Vertical), style.Justify(style.SpaceBetween),
+				style.Padding(15, 16), style.Radius(mobileHeroRadius),
+				style.Background(radixSage(a.pal.dark, 3)),
+				style.BorderWidth(1), style.BorderColor(radixSage(a.pal.dark, 6)),
+			).Children(func() {
+				ui.Row().Style(style.Align(style.Center), style.Justify(style.SpaceBetween), style.Height(34)).Children(func() {
+					s.bone(6).Style(style.Width(68), style.Height(14))
+					s.bone(17).Style(style.Width(34), style.Height(34))
+				})
+				ui.Column().Style(style.Gap(7), style.Align(style.Start)).Children(func() {
+					s.bone(7).Style(style.Width(style.Percent(48)), style.Height(18))
+					s.bone(6).Style(style.Width(style.Percent(78)), style.Height(12))
+				})
+			})
+		}
 	})
 }
 
@@ -166,7 +179,8 @@ func (a *app) playlistCardsSkeleton(s shimmer, n int, min float32, freq bool) {
 // the header, which may hold blocks of its own.
 func (a *app) trackSkeleton(s shimmer, covers bool, header func()) {
 	top, bottom := a.insets()
-	ui.Column().Key("skeleton").Style(style.Grow(1), style.Padding(top+pageGap, pagePad-12, bottom+32, pagePad-12)).Children(func() {
+	inset := a.listInset()
+	ui.Column().Key("skeleton").Style(style.Grow(1), style.Padding(top+pageGap, inset, bottom+32, inset)).Children(func() {
 		a.trackSkeletonRows(s, covers, header)
 	})
 }
@@ -175,8 +189,23 @@ func (a *app) trackSkeletonRows(s shimmer, covers bool, header func()) {
 	c := ui.Current()
 	view := c.Size().Peek()
 	w, h := view.Width, view.Height
-	wide := w-sidebarWidth > 820
 	header()
+	if a.mobile {
+		for i := range max(8, int(h/57)) {
+			ui.Row().Key(i).Style(style.Height(57), style.NoShrink(true), style.Align(style.Center), style.Padding(0, 0, 0, 8)).Children(func() {
+				ui.Row().Style(style.Height(style.Fill), style.Grow(1), style.Basis(0), style.MinWidth(0), style.Align(style.Center), style.Gap(12)).Children(func() {
+					s.bone(8).Style(style.Width(42), style.Height(42))
+					ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(3)).Children(func() {
+						s.text(15, 1.3).Style(style.Width(style.Percent(boneWidth(i) * 0.85)))
+						s.text(12, 1.3).Style(style.Width(style.Percent(boneWidth(i+5) * 0.55)))
+					})
+				})
+				ui.Box().Style(style.Width(44), style.Height(48))
+			})
+		}
+		return
+	}
+	wide := w-sidebarWidth > 820
 	for i := range max(8, int(h/54)) {
 		ui.Row().Key(i).Style(style.Height(54), style.NoShrink(true), style.Padding(0, 12, 0, 12), style.Gap(14), style.Align(style.Center)).Children(func() {
 			ui.Box().Style(style.Width(26), style.Align(style.Center), style.Justify(style.Center)).Children(func() { s.text(13, 1.3).Style(style.Width(12)) })
@@ -198,8 +227,29 @@ func (a *app) trackSkeletonRows(s shimmer, covers bool, header func()) {
 	}
 }
 
+// phoneCollectionSkeleton matches phoneCollection's geometry on mobile so the
+// header and first track row do not jump when tracks finish loading.
+func (a *app) phoneCollectionSkeleton(s shimmer) {
+	ui.Row().Style(style.Align(style.Center), style.Gap(18), style.Padding(0, 6)).Children(func() {
+		s.bone(12).Style(style.Width(100), style.Height(100))
+		ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(7)).Children(func() {
+			s.text(12, 1.3).Style(style.Width(32))
+			s.text(21, 1.25).Style(style.Width(style.Percent(72)))
+			s.text(13, 1.3).Style(style.Width(44))
+		})
+	})
+	ui.Row().Style(style.Gap(12), style.Padding(20, 6)).Children(func() {
+		s.bone(21).Style(style.Width(112), style.Height(42))
+		s.bone(21).Style(style.Width(112), style.Height(42))
+	})
+}
+
 // playlistHeaderSkeleton is playlistHeader while the playlist loads.
 func (a *app) playlistHeaderSkeleton(s shimmer) {
+	if a.mobile {
+		a.phoneCollectionSkeleton(s)
+		return
+	}
 	ui.Row().Style(style.Gap(28), style.Align(style.End), style.Padding(0, 0, 26, 0)).Children(func() {
 		s.bone(14).Style(style.Width(212), style.Height(212))
 		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(8)).Children(func() {

@@ -919,7 +919,7 @@ func TestMobileDockIdleFrames(t *testing.T) {
 		for _, tab := range []struct {
 			label string
 			page  pageKind
-		}{{"搜索", pageSearch}, {"我的", pageLibrary}, {"首页", pageHome}} {
+		}{{"我的", pageLibrary}, {"首页", pageHome}} {
 			if err := tt.Click(tab.label); err != nil || a.route.page != tab.page {
 				t.Fatalf("%s: page %v, err %v", tab.label, a.route.page, err)
 			}

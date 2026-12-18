@@ -52,8 +52,8 @@ func TestMobileHomeDailyLoadingKeepsLayout(t *testing.T) {
 		if !ok {
 			t.Fatal("real daily card did not replace the skeleton")
 		}
-		if card.H != 116 {
-			t.Fatalf("daily card height is %.1f, want 116", card.H)
+		if card.H != mobileHeroHeight {
+			t.Fatalf("daily card height is %.1f, want %d", card.H, mobileHeroHeight)
 		}
 	})
 
@@ -116,8 +116,8 @@ func TestMobileHomeDailyPlaceholderOnlyWhilePending(t *testing.T) {
 		if !ok {
 			t.Fatal("section after the daily slot disappeared for a guest")
 		}
-		if pending.Y-guest.Y != 116 {
-			t.Fatalf("guest transition removed %.1f DIPs, want 116", pending.Y-guest.Y)
+		if pending.Y-guest.Y != mobileHeroHeight {
+			t.Fatalf("guest transition removed %.1f DIPs, want %d", pending.Y-guest.Y, mobileHeroHeight)
 		}
 		if _, ok := tt.Find("每日推荐"); ok {
 			t.Fatal("guest saw a daily card")
@@ -146,8 +146,8 @@ func TestMobileHomeDailyPlaceholderOnlyWhilePending(t *testing.T) {
 		if !ok {
 			t.Fatal("section after the daily slot disappeared after loading")
 		}
-		if pending.Y-ended.Y != 116 {
-			t.Fatalf("empty or failed load removed %.1f DIPs, want 116", pending.Y-ended.Y)
+		if pending.Y-ended.Y != mobileHeroHeight {
+			t.Fatalf("empty or failed load removed %.1f DIPs, want %d", pending.Y-ended.Y, mobileHeroHeight)
 		}
 		if _, ok := tt.Find("每日推荐"); ok {
 			t.Fatal("empty or failed load showed a daily card")

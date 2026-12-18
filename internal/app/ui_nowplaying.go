@@ -957,14 +957,14 @@ type lyricRowMetrics struct {
 
 func mobileLyricRowMetrics(hasTranslation bool) lyricRowMetrics {
 	if hasTranslation {
-		return lyricRowMetrics{padding: 7, gap: 3}
+		return lyricRowMetrics{padding: 5, gap: 2}
 	}
-	return lyricRowMetrics{padding: 10, gap: 2}
+	return lyricRowMetrics{padding: 6, gap: 2}
 }
 
 func lyricColumnGap(mobile bool) float32 {
 	if mobile {
-		return 6
+		return 3
 	}
 	return 4
 }
@@ -1314,40 +1314,56 @@ func lyricsFollowButton(up func() bool, frameSize ui.Reader[ui.Size]) ui.Element
 		Children(func() {
 			hover, pressed := ui.NewSignal(false), ui.NewSignal(false)
 			hot := func() bool { return hover.Get() || b.FocusVisible() }
-			b = ui.ButtonBase().Style(mygostyle.Height(34), mygostyle.Padding(0, 14), mygostyle.Gap(6), mygostyle.Radius(999),
-				mygostyle.Align(mygostyle.Center), mygostyle.BorderWidth(0.75),
+			b = ui.ButtonBase().Style(mygostyle.Height(32), mygostyle.Padding(0, 14, 0, 12), mygostyle.Gap(5), mygostyle.Radius(999),
+				mygostyle.Align(mygostyle.Center),
 				mygostyle.TextColor(func() mygostyle.Color {
 					if pressed.Get() || hot() {
 						return white
 					}
 					return white.Alpha(0.92)
 				}),
-				mygostyle.BorderColor(func() mygostyle.Color {
-					if pressed.Get() || hot() {
-						return white.Alpha(0.34)
-					}
-					return white.Alpha(0.22)
-				}),
 				mygostyle.Pressed(mygostyle.Scale(0.96)),
-				mygostyle.Shadow(mygostyle.BoxShadow{Y: 4, Blur: 16, Spread: -4, Color: radixInk.Alpha(0.22)}),
+				mygostyle.Shadow(mygostyle.BoxShadow{Y: 6, Blur: 18, Spread: -4, Color: radixInk.Alpha(0.18)}),
 				ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 140 * time.Millisecond}, Colors: true, Pose: true})).FocusRing(false).
-				Label(label).Tooltip(label).Material(glass.Blur{Radius: 24})
+				Label(label).Tooltip(label).Material(glass.Blur{Radius: 28})
 			b.OnHover(hover.Set).OnPress(pressed.Set)
-			fill := ui.AnimateColorTo(func() mygostyle.Color {
+			topSheen := ui.AnimateColorTo(func() mygostyle.Color {
 				if pressed.Get() {
-					return white.Alpha(0.28)
+					return white.Alpha(0.26)
 				}
 				if hot() {
 					return white.Alpha(0.22)
 				}
-				return white.Alpha(0.14)
+				return white.Alpha(0.18)
 			}, ui.Animation{Duration: 140 * time.Millisecond})
-			ui.Effect(func() { fill.Get(); b.Repaint() })
-			b.Draw(func(p *ui.Painter, r ui.Rect) { p.Fill(r, fill.Peek(), r.H/2) })
+			botSheen := ui.AnimateColorTo(func() mygostyle.Color {
+				if pressed.Get() {
+					return white.Alpha(0.18)
+				}
+				if hot() {
+					return white.Alpha(0.14)
+				}
+				return white.Alpha(0.10)
+			}, ui.Animation{Duration: 140 * time.Millisecond})
+			rimColor := ui.AnimateColorTo(func() mygostyle.Color {
+				if pressed.Get() || hot() {
+					return white.Alpha(0.26)
+				}
+				return white.Alpha(0.16)
+			}, ui.Animation{Duration: 140 * time.Millisecond})
+			ui.Effect(func() { topSheen.Get(); botSheen.Get(); rimColor.Get(); b.Repaint() })
+			b.Draw(func(p *ui.Painter, r ui.Rect) {
+				radius := r.H / 2
+				p.FillGradient(r, ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
+					{Color: topSheen.Peek(), At: 0},
+					{Color: botSheen.Peek(), At: 1},
+				}}, radius)
+				p.Border(r, rimColor.Peek(), 0.5, radius)
+			})
 			b.Children(func() {
 				turn := ui.AnimateTo(func() float32 { return b2f(up()) * 180 }, ui.Snappy)
-				ui.Icon(iconArrowDown).Style(mygostyle.Width(14), mygostyle.Height(14), mygostyle.Rotate(turn.Get))
-				ui.Text("回到当前").Style(mygostyle.FontSize(13), mygostyle.FontWeight(500), mygostyle.SingleLine(true))
+				ui.Icon(iconArrowDown).Style(mygostyle.Width(13), mygostyle.Height(13), mygostyle.TextColor(white.Alpha(0.86)), mygostyle.Rotate(turn.Get))
+				ui.Text("回到当前").Style(mygostyle.FontSize(12.5), mygostyle.FontWeight(550), mygostyle.LetterSpacing(0.2), mygostyle.SingleLine(true))
 			})
 		})
 	return b

@@ -419,6 +419,11 @@ func (a *app) artistHeader(d *artistData) {
 var artistTabTitles = [...]string{"歌曲", "歌曲", "专辑", "动态"}
 
 func (a *app) artistHeaderSkeleton(s shimmer) {
+	if a.mobile {
+		a.phoneCollectionSkeleton(s)
+		s.bone(6).Style(style.Width(174), style.Height(28))
+		return
+	}
 	ui.Row().Style(style.Gap(28), style.Align(style.End), style.Padding(0, 0, 8, 0)).Children(func() {
 		s.bone(artistPhotoSize/2).Style(style.Width(artistPhotoSize), style.Height(artistPhotoSize))
 		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(8)).Children(func() {
