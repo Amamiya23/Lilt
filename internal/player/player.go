@@ -43,6 +43,9 @@ type Player struct {
 	Normalize func() string
 	// PlaybackFade reports whether playback operations should fade.
 	PlaybackFade func() bool
+	// Media receives what the system's media controls show. Nil uses
+	// MyGo's cross-platform integration.
+	Media Media
 	// Cache keeps the songs played, if set.
 	Cache *Cache
 	// Offline returns a downloaded file for a track, preferred over the
@@ -204,14 +207,14 @@ func (p *Player) sync() {
 		defer p.Changed()
 	}
 	if p.track == nil {
-		mygo.NowPlaying.Clear()
+		p.media().Clear()
 		return
 	}
 	state := mygo.PlaybackPaused
 	if p.playing {
 		state = mygo.PlaybackPlaying
 	}
-	mygo.NowPlaying.SetPlayback(state, p.Position())
+	p.media().SetPlayback(state, p.Position())
 }
 
 // announce shows the system the track, and its cover once loaded.
@@ -220,7 +223,7 @@ func (p *Player) announce(t *qqmusic.Track, artwork []byte) {
 	if p.playing {
 		state = mygo.PlaybackPlaying
 	}
-	mygo.NowPlaying.Set(mygo.NowPlayingInfo{
+	p.media().Show(MediaInfo{
 		Title:    t.Name,
 		Artist:   t.ArtistNames(),
 		Album:    t.Album.Name,

@@ -339,6 +339,9 @@ func (a *app) toggleLike(tr *qqmusic.Track) {
 	gen := a.likeGen[id] + 1
 	a.likeGen[id] = gen
 	a.setLiked(id, like)
+	if a.media != nil {
+		a.media.refresh()
+	}
 	go func() {
 		err := likeSong(id, like)
 		a.post(func() {
@@ -348,6 +351,9 @@ func (a *app) toggleLike(tr *qqmusic.Track) {
 			if err != nil {
 				a.setLiked(id, !like)
 				a.toast = "操作失败，请稍后再试"
+				if a.media != nil {
+					a.media.refresh()
+				}
 				return
 			}
 			if a.pl != nil && a.pl.Cache != nil {

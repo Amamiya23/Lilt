@@ -52,6 +52,7 @@ github.com/ebitengine/purego/objc
 github.com/egoist/mygo
 github.com/egoist/mygo/audio
 github.com/egoist/mygo/cmd/mygo
+github.com/egoist/mygo/ffi
 github.com/egoist/mygo/i18n
 github.com/egoist/mygo/internal/accelerator
 github.com/egoist/mygo/internal/appbackend
@@ -125,6 +126,7 @@ github.com/egoist/mygo/internal/windows
 github.com/egoist/mygo/locales/ja
 github.com/egoist/mygo/locales/zh-Hans
 github.com/egoist/mygo/locales/zh-Hant
+github.com/egoist/mygo/native
 github.com/egoist/mygo/netproxy
 github.com/egoist/mygo/plugins/glass
 github.com/egoist/mygo/style

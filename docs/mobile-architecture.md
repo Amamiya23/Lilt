@@ -10,6 +10,7 @@ Lilt 最初是桌面客户端，Android 版作为同一应用在移动平台上�
 - `internal/qqmusic/`：接口、登录、鉴权与模型
 - `internal/lyrics/`：歌词解析与 QRC 解密
 - `internal/network/`：代理等网络适配
+- `internal/mobilemedia/`：Android MediaSession、媒体通知与前台播放服务的 Kotlin 原生模块
 - `cmd/` 与 `scripts/`：探针/工具与构建脚本（Android 安装脚本为 `scripts/android-install.ps1`）
 
 `internal/app/` 是单包，共享状态与桌面/移动端视图放在一起，按文件名区分职责：
@@ -18,6 +19,7 @@ Lilt 最初是桌面客户端，Android 版作为同一应用在移动平台上�
 |------|------|
 | `app.go` | `app` 状态、公共方法、`Run()` 公共启动流程与 `newApp` / `initPlayer` |
 | `app_mobile.go` | 移动端启动前设置与窗口/前后台生命周期（`prepareMobile`、`startMobile`） |
+| `mobile_media.go` | Android 媒体会话桥接：播放器状态同步与通知/媒体按键控制分发 |
 | `app_desktop.go` | 桌面端启动前设置与窗口/托盘/桌面歌词等初始化（`prepareDesktop`、`startDesktop`） |
 | `ui_main.go` | 视图入口，按 `a.mobile` 分发到 `mobileView()` 或 `mainView()` |
 | `ui_mobile.go` | 移动端主壳、页面切换、底部 Dock、迷你播放条、搜索栏、通用移动端辅助 |
@@ -60,6 +62,7 @@ Lilt 最初是桌面客户端，Android 版作为同一应用在移动平台上�
 - 返回键：用 `ui.KeyBack` 处理页面返回、全屏播放关闭和弹窗关闭（共享弹窗通过 `mobileDialogBack` 绑定）。
 - 触摸：列表/播放器的手势处理保留在 `ui_mobile*.go`；移动端不显示桌面端的定位当前歌曲按钮、悬停效果等指针交互。
 - 启动流程：移动端跳过单实例锁、旧数据迁移、更新检查、托盘和桌面歌词初始化；通过 `mygo.Power.OnSuspend` / `OnResume` 保存会话与恢复界面。
+- 系统媒体控制：Android 播放时通过 `internal/mobilemedia` 发布 MediaSession、媒体通知和前台播放服务，通知栏/快捷设置的播放、暂停、切歌和拖动进度直接驱动现有播放器。
 
 ## 新增移动端功能检查清单
 

@@ -94,6 +94,7 @@ type app struct {
 	tray              *mygo.Tray // the icon in the menu bar or notification area, while it shows
 	art               *artCache
 	pl                *player.Player
+	media             *mobileMedia
 	pal               palette
 
 	refreshWindowChrome func()
@@ -565,6 +566,9 @@ func (a *app) playerChanged() {
 		a.taskbarLyrics.syncCoverWindow()
 	}
 	a.keepSession()
+	if a.media != nil {
+		a.media.refresh()
+	}
 	a.redraw()
 }
 
@@ -621,6 +625,9 @@ func (a *app) initPlayer() {
 	a.art.disk = a.pl.Cache
 	a.initLocalLibrary()
 	a.pl.Changed = a.playerChanged
+	if a.mobile {
+		a.initMobileMedia()
+	}
 	a.volume = a.settings.Volume
 	a.pl.SetVolume(a.volume)
 }
