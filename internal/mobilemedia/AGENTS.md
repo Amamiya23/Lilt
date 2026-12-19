@@ -14,7 +14,10 @@ before changing it.
 - `swift/` is a Swift package, which macOS and iOS use when its
   `Package.swift` names them, for Apple's frameworks: a factory `makeT()`
   per entry point and classes conforming to the generated protocols. Add
-  Swift packages and frameworks in `swift/Package.swift`.
+  Swift packages and frameworks in `swift/Package.swift`. `mobilemedia`'s
+  `Package.swift` names only iOS (`.iOS(.v17)`), so desktop builds keep
+  using the Go fallback; from `internal/mobilemedia/swift`, its tests run
+  with `xcodebuild -scheme Mobilemedia -destination 'platform=iOS Simulator,name=iPhone 17' test`.
 - `kotlin/` is an Android library, which Android uses: a function
   `makeT()` per entry point and classes implementing the generated
   interfaces. Add dependencies in `kotlin/build.gradle.kts`.

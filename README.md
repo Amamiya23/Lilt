@@ -45,6 +45,8 @@ go tool mygo build -skip-installer -platform windows/amd64   # Windows 仅生成
 go tool mygo build -platform darwin/arm64,linux/amd64        # 指定目标平台（支持 windows/darwin/linux 的 amd64/arm64）
 go tool mygo build -platform android/arm64 -o build/mobile-arm64  # Android 手机，生成 APK 和 AAB
 go tool mygo build -platform android/amd64 -o build/mobile-x64    # x86_64 模拟器
+go tool mygo build -platform ios/simulator -o build/ios-sim       # iOS 模拟器 .app
+go tool mygo build -platform ios -o build/ios                     # iOS 真机 .ipa（需配置签名）
 go test ./internal/...                                       # 运行测试
 go tool mygo vet .                                           # 静态检查
 ```

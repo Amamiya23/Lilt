@@ -21,13 +21,13 @@ type mobileMedia struct {
 }
 
 func (a *app) initMobileMedia() {
-	if runtime.GOOS != "android" {
+	if runtime.GOOS != "android" && runtime.GOOS != "ios" {
 		return
 	}
 	session, err := mobilemedia.NewSession()
 	if err != nil {
 		if !errors.Is(err, errors.ErrUnsupported) {
-			log.Printf("android media session: %v", err)
+			log.Printf("%s media session: %v", runtime.GOOS, err)
 		}
 		return
 	}
