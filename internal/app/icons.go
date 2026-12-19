@@ -33,10 +33,13 @@ const (
 	settingsGearPath = `M10 3Q12 2.5 14 3L15 5Q15.8 5.4 16.6 6L19 6Q20.4 7.4 21 9.4L19.6 11.3V12.7L21 14.6Q20.4 16.6 19 18H16.6Q15.8 18.6 15 19L14 21Q12 21.5 10 21L9 19Q8.2 18.6 7.4 18H5Q3.6 16.6 3 14.6L4.4 12.7V11.3L3 9.4Q3.6 7.4 5 6H7.4Q8.2 5.4 9 5Z`
 
 	desktopLyricsGlyph = `<path d="M7 10h10M9 14h6"/>`
-	heartPath          = `<path d="M12 7C9 2.5 3.5 4 3.5 9.2c0 4 3.7 7.6 7.6 10.9q.9.8 1.8 0c3.9-3.3 7.6-6.9 7.6-10.9C20.5 4 15 2.5 12 7Z"/>`
+	heartPath          = `<path d="M19.2 12.4l-6.7 6.6c-.3.3-.7.3-1 0l-6.7-6.6a4.85 4.85 0 1 1 7.2-6.45 4.85 4.85 0 1 1 7.2 6.45Z"/>`
 	shufflePath        = `<path d="M3 17.5h1.8c1.5 0 2.9-.7 3.8-2l5.2-7c.9-1.3 2.3-2 3.8-2H21"/><path d="M3 6.5h2c1.5 0 2.8.7 3.7 1.9l.6.8"/><path d="M21 17.5h-3.4c-1.5 0-2.9-.7-3.8-2l-.6-.8"/><path d="m18.2 3.8 3 2.7-3 2.7"/><path d="m18.2 14.8 3 2.7-3 2.7"/>`
 	barRepeatPath      = `<path d="M3.5 11.5v-.8A4.2 4.2 0 0 1 7.7 6.5H20"/><path d="m17.4 3.8 2.9 2.7-2.9 2.7"/><path d="M20.5 12.5v.8a4.2 4.2 0 0 1-4.2 4.2H4"/><path d="m6.6 20.2-2.9-2.7 2.9-2.7"/>`
 	repeatPath         = `<path d="M3 11V10a4 4 0 0 1 4-4h14m-3-3 3 3-3 3M21 13v1a4 4 0 0 1-4 4H3m3 3-3-3 3-3"/>`
+	broadcastPath      = `<path d="M18.2 18.2a8.8 8.8 0 1 0-12.4 0"/><path d="M15.3 15.8a4.9 4.9 0 1 0-6.6 0"/><circle cx="12" cy="12" r="1.25" fill="currentColor" stroke="none"/>`
+	queueBackPath      = `<path d="M7 7V6a3 3 0 0 1 3-3h8a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3h-1"/>`
+	queuePlayPath      = `<path d="M8.5 11.4v5c0 .48.54.77.94.5l3.7-2.5a.58.58 0 0 0 0-.98l-3.7-2.5c-.4-.27-.94.02-.94.48Z" fill="currentColor" stroke="none"/>`
 
 	speakerConePath = `<path d="M10.8 5.2a1 1 0 0 0-1.65-.75L6 7.5a1.6 1.6 0 0 1-1.05.4H3.8A1.3 1.3 0 0 0 2.5 9.2v5.6a1.3 1.3 0 0 0 1.3 1.3h1.15c.39 0 .76.14 1.05.4l3.15 3.05a1 1 0 0 0 1.65-.75Z"/>`
 )
@@ -61,10 +64,8 @@ var (
 		`<circle cx="12" cy="7.6" r="4.1"/><path d="M4.3 18.8c0-3.1 3.5-5 7.7-5s7.7 1.9 7.7 5q0 1.6-1.8 1.6H6.1q-1.8 0-1.8-1.6Z"/>`,
 		``,
 	)
-	iconRadio, iconRadioActive = iconPair(
-		`<rect x="3" y="8" width="18" height="12" rx="3"/>`,
-		`<path d="M6 8 16 3M6.5 13h3M6.5 16H8"/><circle cx="15.5" cy="14" r="2.5"/>`,
-	)
+	iconRadio                    = strokeIcon(`<g stroke-width="2">` + broadcastPath + `</g>`)
+	iconRadioActive              = activeIcon(`<circle cx="12" cy="12" r="8.8" fill="currentColor" fill-opacity="0.12" stroke="none"/>` + broadcastPath)
 	iconCalendar                 = strokeIcon(`<rect x="3.5" y="5" width="17" height="15.5" rx="3.2"/><path d="M3.5 10h17M8 3.2v3.4M16 3.2v3.4"/>`)
 	iconCharts, iconChartsActive = iconPair(
 		`<path d="M3 18v-6q0-1.5 1.5-1.5H9V5.5Q9 4 10.5 4h3Q15 4 15 5.5V13h4.5q1.5 0 1.5 1.5V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>`,
@@ -90,7 +91,7 @@ var (
 	// Stacked track cards and lyric quotes.
 	iconQueue, iconQueueActive = iconPair(
 		`<rect x="3" y="7" width="14" height="14" rx="3"/>`,
-		`<path d="M7 7V6a3 3 0 0 1 3-3h8a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3h-1"/><path d="M8.5 11.4v5c0 .48.54.77.94.5l3.7-2.5a.58.58 0 0 0 0-.98l-3.7-2.5c-.4-.27-.94.02-.94.48Z" fill="currentColor" stroke="none"/>`,
+		queueBackPath+queuePlayPath,
 	)
 	iconLyrics, iconLyricsActive = iconPair(
 		`<path d="M6.8 4h10.4A3.8 3.8 0 0 1 21 7.8v6.4a3.8 3.8 0 0 1-3.8 3.8h-5.8L7 21v-3h-.2A3.8 3.8 0 0 1 3 14.2V7.8A3.8 3.8 0 0 1 6.8 4Z"/>`,
@@ -109,7 +110,7 @@ var (
 	iconMute       = strokeIcon(speakerConePath + `<path d="m15.8 9.6 4.8 4.8M20.6 9.6l-4.8 4.8"/>`)
 
 	// Favorites, reactions, and social actions.
-	iconHeart     = strokeIcon(heartPath)
+	iconHeart     = strokeIcon(`<g stroke-width="2.05">` + heartPath + `</g>`)
 	iconHeartFill = fillIcon(heartPath)
 	iconThumb     = strokeIcon(`<rect x="3" y="10.4" width="3.8" height="10.1" rx="1.4"/><path d="M9.6 10.4 12.2 3.8a2.3 2.3 0 0 1 4.1 1.6l-.8 4.4h3.5a2.1 2.1 0 0 1 2.05 2.55l-1.5 6.3a2.4 2.4 0 0 1-2.34 1.85H9.6a1.4 1.4 0 0 1-1.4-1.4v-7.3a1.4 1.4 0 0 1 1.4-1.4Z"/>`)
 	iconThumbFill = activeIcon(`<rect x="3" y="10.4" width="3.8" height="10.1" rx="1.4" fill="currentColor" fill-opacity="0.24"/><path d="M9.6 10.4 12.2 3.8a2.3 2.3 0 0 1 4.1 1.6l-.8 4.4h3.5a2.1 2.1 0 0 1 2.05 2.55l-1.5 6.3a2.4 2.4 0 0 1-2.34 1.85H9.6a1.4 1.4 0 0 1-1.4-1.4v-7.3a1.4 1.4 0 0 1 1.4-1.4Z" fill="currentColor" fill-opacity="0.2"/>`)
@@ -125,7 +126,7 @@ var (
 	iconUser        = strokeIcon(`<circle cx="12" cy="8.2" r="3.8"/><path d="M5.2 20c.5-3.4 3.2-5.4 6.8-5.4s6.3 2 6.8 5.4"/>`)
 	iconLocate      = strokeIcon(`<circle cx="12" cy="12" r="6.2"/><circle cx="12" cy="12" r="2" fill="currentColor" stroke="none"/><path d="M12 3v2.4M12 18.6V21M3 12h2.4M18.6 12H21"/>`)
 	iconTrash       = strokeIcon(`<path d="M4.2 6.5h15.6"/><path d="M9.2 6.5V5a1.6 1.6 0 0 1 1.6-1.6h2.4A1.6 1.6 0 0 1 14.8 5v1.5"/><path d="M6.2 6.5h11.6l-.8 11.8a2.3 2.3 0 0 1-2.3 2.1H9.3a2.3 2.3 0 0 1-2.3-2.1Z"/><path d="M10.2 11v5M13.8 11v5" stroke-opacity="0.72"/>`)
-	iconReload      = strokeIcon(`<path d="M19.8 6.8v4.8H15"/><path d="M19.5 11.6a7.8 7.8 0 1 0-2.1 5.6"/>`)
+	iconReload      = strokeIcon(`<g stroke-width="2.05"><path d="M19.7 11.1a8 8 0 0 0-15.4-2.1"/><path d="M4.3 4.7v4.8h4.8"/><path d="M4.3 12.9a8 8 0 0 0 15.4 2.1"/><path d="M19.7 19.3v-4.8h-4.8"/></g>`)
 	iconSignOut     = strokeIcon(`<path d="M10 4H6.5A2.5 2.5 0 0 0 4 6.5v11A2.5 2.5 0 0 0 6.5 20H10"/><path d="M16 8.2 19.8 12 16 15.8M19.5 12H9.5"/>`)
 	iconMembership  = strokeIcon(`<path d="M12 3.5c.9 4.8 3.7 7.6 8.5 8.5-4.8.9-7.6 3.7-8.5 8.5-.9-4.8-3.7-7.6-8.5-8.5 4.8-.9 7.6-3.7 8.5-8.5Z"/>`)
 	iconGrid        = strokeIcon(`<rect x="3.5" y="3.5" width="7" height="7" rx="2.2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2.2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2.2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2.2"/>`)
