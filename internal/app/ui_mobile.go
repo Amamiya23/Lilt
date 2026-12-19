@@ -134,7 +134,6 @@ func (a *app) mobileView() {
 						if settings {
 							ui.DynamicOn(func() bool { a.viewRevision(); return a.pal.dark }, func(bool) {
 								a.setPageScroll(nil)
-								a.mobileTitle()
 								a.mobileSettings()
 							})
 							return
@@ -254,7 +253,7 @@ func (a *app) mobileTitle() {
 		})
 		return
 	}
-	title := map[pageKind]string{pageSettings: "设置", pageDaily: "每日推荐", pagePlaylist: "歌单", pageLikedAlbums: "收藏的专辑", pageRecent: "最近播放", pageLocal: "本地与下载", pageArtist: "歌手", pageAlbum: "专辑", pageUser: "个人主页", pagePurchased: "已购音乐", pageSongShelf: "歌曲推荐"}[a.route.page]
+	title := map[pageKind]string{pageDaily: "每日推荐", pagePlaylist: "歌单", pageLikedAlbums: "收藏的专辑", pageRecent: "最近播放", pageLocal: "本地与下载", pageArtist: "歌手", pageAlbum: "专辑", pageUser: "个人主页", pagePurchased: "已购音乐", pageSongShelf: "歌曲推荐"}[a.route.page]
 	if a.route.page == pagePlaylist && a.isLikedPlaylist(a.route.id) {
 		title = "我喜欢"
 	}
@@ -780,19 +779,6 @@ func (a *app) mobileSearchField() {
 	}
 	draft := a.searchDraft
 	ui.Row().Style(s.Dynamic(func() s.Attr { return s.Margin(10+safe.Get().Top, 16, 10, 16) }), s.Height(46), s.Align(s.Center), s.Gap(8)).Children(func() {
-		back := ui.ButtonBase().Label("返回").Style(
-			s.Width(40), s.Height(40), s.NoShrink(true), s.Radius(999), s.Align(s.Center), s.Justify(s.Center),
-			s.Background(func() s.Color { a.viewRevision(); return radixSage(a.pal.dark, 3) }),
-			s.TextColor(a.pal.text), s.Pressed(s.Scale(.94)),
-			ui.Animate(&ui.Transition{Animation: ui.Snappy, Colors: true, Pose: true}),
-		).OnClick(a.action(func() {
-			if len(a.history) > 0 {
-				a.back()
-				return
-			}
-			a.switchRoot(route{page: pageHome})
-		}))
-		back.Children(func() { ui.Icon(iconBack).Style(s.Width(20), s.Height(20)) })
 		field := ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Padding(0, 6, 0, 16), s.Height(46), s.Align(s.Center), s.Gap(10), s.Radius(24), s.Background(func() s.Color { a.viewRevision(); return radixSage(a.pal.dark, 3) }))
 		field.Children(func() {
 			ui.Icon(iconSearch).Style(s.Width(17), s.Height(17))

@@ -111,6 +111,22 @@ func TestMobileSecondaryFrames(t *testing.T) {
 			return a, nil
 		}
 	}
+	settings := func(scrolled bool) func(*testing.T) (*app, func(*ui.Tester)) {
+		return func(t *testing.T) (*app, func(*ui.Tester)) {
+			a := newTestApp()
+			a.settings = defaultSettings()
+			a.mobile = true
+			a.history = append(a.history, route{page: pageLibrary})
+			a.route = route{page: pageSettings}
+			return a, func(tt *ui.Tester) {
+				if scrolled {
+					tt.Scroll(ui.Point{X: 195, Y: 600}, 0, 3000)
+					tt.Advance(time.Second)
+					tt.Frame()
+				}
+			}
+		}
+	}
 	for _, dark := range []bool{false, true} {
 		render("purchased-albums", dark, purchased(purchasedAlbums))
 		render("purchased-songs", dark, purchased(purchasedSongs))
@@ -118,6 +134,8 @@ func TestMobileSecondaryFrames(t *testing.T) {
 		render("local-populated", dark, local(true))
 		render("recent-populated", dark, recent(true))
 		render("recent-empty", dark, recent(false))
+		render("settings", dark, settings(false))
+		render("settings-scrolled", dark, settings(true))
 		render("clear-confirm", dark, func(t *testing.T) (*app, func(*ui.Tester)) {
 			a, before := local(true)(t)
 			return a, func(tt *ui.Tester) {

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"image/color"
 	"os"
 	"strconv"
@@ -428,8 +429,8 @@ func TestMobileDockSingleRow(t *testing.T) {
 	}
 }
 
-// The bottom dock's search tab opens search as a root page whose back button returns home,
-// including after submitting a search query.
+// The bottom dock's search tab opens search as a root page without a back button,
+// and the Home tab returns from search results.
 func TestMobileHomeSearchNavigation(t *testing.T) {
 	a := mobileBrowseFixture(pageHome)
 	a.searches[route{page: pageSearch, query: "MyGO", kind: qqmusic.SearchSongs}] = &searchData{page: paged{loaded: true}}
@@ -443,16 +444,22 @@ func TestMobileHomeSearchNavigation(t *testing.T) {
 	if a.route.page != pageSearch || a.route.query != "" || len(a.history) != 0 || a.root().page != pageSearch {
 		t.Fatalf("search did not open as a root tab: route %v, root %v, history %v", a.route, a.root(), a.history)
 	}
+	if _, ok := tt.Find("返回"); ok {
+		t.Fatal("search root tab showed a back button")
+	}
 	a.search("MyGO")
 	tt.Advance(time.Second)
 	if a.route.page != pageSearch || a.route.query != "MyGO" || len(a.history) != 0 {
 		t.Fatalf("submitting search left the search tab: route %v, history %v", a.route, a.history)
 	}
-	if err := tt.Click("返回"); err != nil {
-		t.Fatalf("search back: %v", err)
+	if _, ok := tt.Find("返回"); ok {
+		t.Fatal("search results showed a back button")
+	}
+	if err := tt.Click("首页"); err != nil {
+		t.Fatalf("return home: %v", err)
 	}
 	if a.route.page != pageHome || len(a.history) != 0 {
-		t.Fatalf("search back returned to %v (history %v)", a.route, a.history)
+		t.Fatalf("home tab returned to %v (history %v)", a.route, a.history)
 	}
 }
 
@@ -896,6 +903,67 @@ func TestMobileSettingsClearCache(t *testing.T) {
 		t.Fatal("cache clear did not finish")
 	}
 	checkDisabled()
+}
+
+// Mobile settings can check for, install, and restart into an update, and open issue feedback.
+func TestMobileSettingsAbout(t *testing.T) {
+	enabled, check, relaunch := updaterEnabled, updaterCheck, updaterRelaunch
+	t.Cleanup(func() { updaterEnabled, updaterCheck, updaterRelaunch = enabled, check, relaunch })
+	updaterEnabled = func() bool { return true }
+	checks := 0
+	updaterCheck = func(context.Context) (*updateRelease, error) {
+		checks++
+		return &updateRelease{
+			Version: "9.9.9",
+			Install: func(context.Context, func(int64, int64)) error { return nil },
+		}, nil
+	}
+	relaunched := 0
+	updaterRelaunch = func() { relaunched++ }
+
+	a := catalogApp()
+	a.mobile = true
+	a.history = append(a.history, route{page: pageLibrary})
+	a.route = route{page: pageSettings}
+	posted := captureUpdatePosts(a)
+	tt := ui.NewTester(a.view, 390, 844)
+	defer tt.Close()
+	tt.Advance(time.Second)
+	tt.Frame()
+	tt.Scroll(ui.Point{X: 195, Y: 600}, 0, 3000)
+	tt.Advance(time.Second)
+	tt.Frame()
+
+	if err := tt.Click("检查更新"); err != nil {
+		t.Fatal(err)
+	}
+	runUpdatePost(t, posted)
+	tt.Advance(time.Second)
+	tt.Frame()
+	if checks != 1 || a.update.state != updateAvailable || a.update.release == nil || a.update.release.Version != "9.9.9" {
+		t.Fatalf("manual check = %d, state = %v, release = %+v", checks, a.update.state, a.update.release)
+	}
+	if err := tt.Click("更新"); err != nil {
+		t.Fatal(err)
+	}
+	runUpdatePost(t, posted)
+	tt.Advance(time.Second)
+	tt.Frame()
+	if a.update.state != updateReady {
+		t.Fatalf("installed update state = %v", a.update.state)
+	}
+	if err := tt.Click("重启"); err != nil {
+		t.Fatal(err)
+	}
+	if relaunched != 1 {
+		t.Fatalf("restart count = %d", relaunched)
+	}
+	if err := tt.Click("打开问题反馈"); err != nil {
+		t.Fatal(err)
+	}
+	if urls := tt.OpenedURLs(); len(urls) != 1 || urls[0] != "https://github.com/Amamiya23/Lilt/issues" {
+		t.Fatalf("opened URLs = %v", urls)
+	}
 }
 
 // Mobile toasts auto-dismiss after the shorter mobile timeout and can be swiped left to dismiss.
