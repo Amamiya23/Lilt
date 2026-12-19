@@ -641,7 +641,7 @@ func (a *app) mobileMini(mode *ui.Signal[int]) {
 	pos := a.playbackPosition()
 	mini := mobileGlass(p.dark, mobileBarHeight/2, s.Padding(0, 7, 0, 8), func() {
 		area := ui.ButtonBase().Label("正在播放").Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Overflow(s.Clip))
-		offset := a.mobileMiniSwipe(area, func() { mode.Set(0); a.setNowPlaying(true) })
+		offset := a.mobileMiniSwipe(area, func() { a.setNowPlaying(true) })
 		area.Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Gap(8), ui.LivePose(func() s.Transform { return s.Transform{X: offset.Get()} }), ui.LiveOpacity(func() float32 { return 1 - .35*clamp01(abs32(offset.Get())/100) })).Children(func() {
 				ui.Dynamic(func() {

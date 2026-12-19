@@ -291,6 +291,51 @@ func TestMobilePlaybackNavigation(t *testing.T) {
 	}
 }
 
+// Reopening the player from the mini player keeps the last stage, lyrics or queue, instead of resetting to the cover.
+func TestMobilePlaybackRemembersStage(t *testing.T) {
+	for _, tc := range []struct {
+		name, open, content string
+	}{
+		{"lyrics", "歌词", "返回封面"},
+		{"queue", "播放列表", "接下来播放"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := queuePopupApp(3)
+			a.mobile = true
+			a.route = route{page: pageHome}
+			tt := ui.NewTester(a.view, 390, 844)
+			defer tt.Close()
+			tt.Advance(time.Second)
+			if err := tt.Click("正在播放"); err != nil {
+				t.Fatalf("open player: %v", err)
+			}
+			tt.Advance(time.Second)
+			if err := tt.Click(tc.open); err != nil {
+				t.Fatalf("show %s: %v", tc.name, err)
+			}
+			tt.Advance(time.Second)
+			if _, ok := tt.Find(tc.content); !ok {
+				t.Fatalf("%s view did not open", tc.name)
+			}
+			tt.Key(0, ui.KeyBack)
+			tt.Advance(time.Second)
+			if a.nowPlaying {
+				t.Fatal("back did not close player")
+			}
+			if err := tt.Click("正在播放"); err != nil {
+				t.Fatalf("reopen player: %v", err)
+			}
+			tt.Advance(time.Second)
+			if _, ok := tt.Find(tc.content); !ok {
+				t.Fatalf("reopened player lost the %s view", tc.name)
+			}
+			if _, ok := tt.Find("查看歌词"); ok {
+				t.Fatal("reopened player showed the cover")
+			}
+		})
+	}
+}
+
 // Horizontal swipes change songs without opening playback, even with reduced motion.
 func TestMobileMiniSwipe(t *testing.T) {
 	for _, reduced := range []bool{false, true} {
