@@ -298,6 +298,11 @@ const (
 	mobileBarHeight = 54
 	mobileBottom    = 12
 	mobileNavWidth  = 166
+	// The idle dock gives the three root destinations enough room to read as
+	// the primary control on a first launch. It contracts to the compact width
+	// when the mini player joins the same glass surface.
+	mobileIdleNavWidth = 252
+	mobileDockGap      = 10
 )
 
 func (a *app) mobileBottomInset() float32 {
@@ -529,37 +534,36 @@ func (a *app) mobileProfileHeaderSize() (size, font float32) {
 }
 
 func (a *app) mobileDock(mode *ui.Signal[int]) {
-	safe := ui.Current().SafeArea()
+	c := ui.Current()
+	safe := c.SafeArea()
+	playing := ui.NewMemo(func() bool { a.viewRevision(); return a.pl.Current() != nil })
+	morph := ui.NewAnimated(b2f(playing.Peek()), playerSpring)
+	ui.Watch(playing.Get, func(on, _ bool) { morph.Set(b2f(on)) })
 	ui.Row().PassThrough(true).Style(
 		s.Position(s.Absolute), s.Left(16), s.Right(16),
 		s.Bottom(func() float32 { return mobileBottom + safe.Get().Bottom }),
 		s.Align(s.Center),
 	).Children(func() {
-		ui.DynamicOn(func() bool { a.viewRevision(); return a.pl.Current() != nil }, func(playing bool) {
-			row := ui.Row().Style(s.Width(s.Fill), s.Height(mobileBarHeight), s.Align(s.Center))
-			if playing {
-				row.Style(s.Justify(s.SpaceBetween), s.Gap(10))
-			} else {
-				row.Style(s.Justify(s.Center))
-			}
+		ui.DynamicOn(func() string { a.viewRevision(); return a.settings.mobileGlassStyle() }, func(style string) {
+			liquid := style == mobileGlassLiquid
+			row := ui.Row().Style(s.Width(s.Fill), s.Height(mobileBarHeight), s.Align(s.Center),
+				s.Justify(s.Center), s.Gap(func() float32 { return mobileDockGap * morph.Get() }))
 			row.Children(func() {
-				a.mobileNav()
-				if playing {
-					a.mobileMini(mode)
-				}
+				a.mobileNav(morph, liquid)
+				ui.Show(playing.Get, func() { a.mobileMini(mode, morph, liquid) })
 			})
 		})
 	})
 }
 
-func mobileGlass(dark bool, radius float32, padding s.Attr, body func()) ui.Element {
+func (a *app) mobileGlass(dark bool, radius float32, padding s.Attr, body func()) ui.Element {
 	fill, rim := radixPaper.Alpha(.48), white.Alpha(.82)
 	shadow := s.BoxShadow{Y: 6, Blur: 18, Spread: -6, Color: radixInk.Alpha(.10)}
 	if dark {
 		fill, rim = radixSage(true, 2).Alpha(.46), white.Alpha(.20)
 		shadow = s.BoxShadow{Y: 8, Blur: 22, Spread: -6, Color: radixInk.Alpha(.34)}
 	}
-	el := ui.Row().Style(s.Height(mobileBarHeight), padding, s.Align(s.Center), s.Radius(radius), s.Shadow(shadow)).Material(glass.Blur{Radius: 18})
+	el := ui.Row().Style(s.Height(mobileBarHeight), padding, s.Align(s.Center), s.Radius(radius), s.Shadow(shadow), s.Overflow(s.Clip)).Material(glass.Blur{Radius: 18})
 	el.Children(func() {
 		ui.Box().IgnoreInput(true).Style(fullPlaybackLayer(), s.Radius(radius), s.Background(fill), s.BorderWidth(1), s.BorderColor(rim))
 		body()
@@ -587,9 +591,10 @@ func mobileTabIndex(root pageKind) int {
 	return 0
 }
 
-func (a *app) mobileNav() {
+func (a *app) mobileNav(morph *ui.Animated, liquid bool) {
 	c, p := ui.Current(), a.pal
 	index := ui.NewMemo(func() int { a.viewRevision(); return mobileTabIndex(a.root().page) })
+	pressed := ui.NewSignal(-1)
 	slide := ui.NewAnimated(float32(index.Peek()), segmentMotion)
 	ui.Watch(index.Get, func(i, _ int) {
 		if c.Preferences().ReduceMotion {
@@ -598,33 +603,78 @@ func (a *app) mobileNav() {
 			slide.Set(float32(i))
 		}
 	})
-	const buttonW = 52
-	nav := mobileGlass(p.dark, mobileBarHeight/2, s.Padding(5), func() {
-		track := ui.Row().Style(s.Width(buttonW*len(mobileTabs)), s.Height(s.Fill), s.Align(s.Stretch))
+	navWidth := func() float32 {
+		idle := min(float32(mobileIdleNavWidth), max(float32(210), c.Size().Get().Width-32))
+		return lerp(idle, mobileNavWidth, morph.Get())
+	}
+	buttonWidth := func() float32 { return max(float32(44), (navWidth()-10)/float32(len(mobileTabs))) }
+	body := func() {
+		track := ui.Row().Style(s.Width(func() s.Length { return s.Px(buttonWidth() * float32(len(mobileTabs))) }), s.Height(s.Fill), s.Align(s.Stretch))
 		track.Children(func() {
-			pill := radixGreen(p.dark, 3).Alpha(.82)
-			if p.dark {
-				pill = radixGreen(true, 4).Alpha(.72)
+			pill := func() s.Color {
+				if liquid {
+					return s.Transparent
+				}
+				if p.dark {
+					return radixGreen(true, 4).Alpha(.72)
+				}
+				return radixGreen(false, 3).Alpha(.82)
 			}
-			ui.Box().PassThrough(true).Style(s.Position(s.Absolute), s.Top(0), s.Bottom(0), s.Left(0), s.Width(buttonW), s.Radius(22), s.Background(pill), ui.LivePose(func() s.Transform {
+			active := ui.Box().PassThrough(true).Style(s.Position(s.Absolute), s.Top(0), s.Bottom(0), s.Left(0), s.Width(func() s.Length { return s.Px(buttonWidth()) }), s.Radius(22), s.Background(pill), s.BorderWidth(0), ui.LivePose(func() s.Transform {
 				return s.Transform{X: slide.Get() * track.Size().Get().Width / float32(len(mobileTabs))}
 			}))
+			if liquid {
+				tint := radixGreen(p.dark, 4)
+				if !p.dark {
+					tint = radixGreen(false, 5)
+				}
+				active.Material(glass.Glass{Tint: tint})
+			}
 			for i, tab := range mobileTabs {
-				active := func() bool { return index.Get() == i }
-				ui.ButtonBase().Label(tab.label).AccessSelected(active).Style(
-					s.Width(buttonW), s.Height(s.Fill), s.Gap(0), s.Justify(s.Center), s.Align(s.Center),
-					s.Pressed(s.Scale(.94)), s.TextColor(func() s.Color {
-						if active() {
+				selected := func() bool { return index.Get() == i }
+				var clearPress func()
+				button := ui.ButtonBase().Label(tab.label).AccessSelected(selected).Style(
+					s.Width(func() s.Length { return s.Px(buttonWidth()) }), s.Height(s.Fill), s.Gap(0), s.Justify(s.Center), s.Align(s.Center),
+					s.Radius(22), s.TextColor(func() s.Color {
+						if selected() {
 							return radixGreen(p.dark, 11)
 						}
 						return p.muted
 					}),
-				).OnClick(func() {
+				)
+				if liquid {
+					button.MaterialFunc(func() ui.Material {
+						if pressed.Peek() != i {
+							return nil
+						}
+						return glass.Glass{Style: glass.Clear, Interactive: true}
+					})
+					button.OnPointer(func(ev ui.PointerEvent) {
+						switch ev.Kind {
+						case ui.PointerPress:
+							if clearPress != nil {
+								clearPress()
+								clearPress = nil
+							}
+							pressed.Set(i)
+						case ui.PointerRelease, ui.PointerCancel:
+							if clearPress != nil {
+								clearPress()
+							}
+							clearPress = c.After(160*time.Millisecond, func() {
+								if pressed.Peek() == i {
+									pressed.Set(-1)
+								}
+							})
+						}
+					})
+				}
+				button.OnClick(func() {
 					mobileTabHaptic()
 					a.switchRoot(route{page: tab.page})
 				}).Children(func() {
 					ui.Icon(func() *ui.SVG {
-						if active() {
+						if selected() {
 							return tab.activeIcon
 						}
 						return tab.icon
@@ -632,14 +682,20 @@ func (a *app) mobileNav() {
 				})
 			}
 		})
-	})
-	nav.Style(s.Width(mobileNavWidth), s.NoShrink(true))
+	}
+	if liquid {
+		nav := ui.Row().Style(s.Height(mobileBarHeight), s.Padding(5), s.Align(s.Center), s.Radius(mobileBarHeight/2), s.Width(func() s.Length { return s.Px(navWidth()) }), s.NoShrink(true), s.BorderWidth(1), s.BorderColor(mobileLiquidBorder(p.dark)))
+		nav.Material(glass.Glass{}).Children(body)
+		return
+	}
+	nav := a.mobileGlass(p.dark, mobileBarHeight/2, s.Padding(5), body)
+	nav.Style(s.Width(func() s.Length { return s.Px(navWidth()) }), s.NoShrink(true))
 }
 
-func (a *app) mobileMini(mode *ui.Signal[int]) {
+func (a *app) mobileMini(mode *ui.Signal[int], morph *ui.Animated, liquid bool) {
 	c, p := ui.Current(), a.pal
 	pos := a.playbackPosition()
-	mini := mobileGlass(p.dark, mobileBarHeight/2, s.Padding(0, 7, 0, 8), func() {
+	body := func() {
 		area := ui.ButtonBase().Label("正在播放").Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Overflow(s.Clip))
 		offset := a.mobileMiniSwipe(area, func() { a.setNowPlaying(true) })
 		area.Children(func() {
@@ -710,11 +766,32 @@ func (a *app) mobileMini(mode *ui.Signal[int]) {
 			pos.Get()
 			play.Repaint()
 		})
-	})
-	mini.Style(s.Gap(4), s.NoShrink(true), s.Width(func() s.Length {
+	}
+	miniStyle := []s.Attr{s.Gap(4), s.NoShrink(true), s.Width(func() s.Length {
 		w := c.Size().Get().Width
-		return s.Px(min(204, max(152, w-16*2-mobileNavWidth-14)))
-	}))
+		target := min(204, max(152, w-16*2-mobileNavWidth-14))
+		return s.Px(target * morph.Get())
+	}), ui.LiveOpacity(func() float32 { return morph.Get() }), ui.LivePose(func() s.Transform {
+		return s.Transform{Scale: lerp(.94, 1, morph.Get())}
+	}), s.Enter(s.Scale(.94), s.Opacity(0)), s.Exit(s.Scale(.94), s.Opacity(0)),
+		ui.Animate(&ui.Transition{Animation: playerSpring, Size: true, Pose: true, Opacity: true})}
+	var mini ui.Element
+	if liquid {
+		surfaceStyle := append([]s.Attr{s.Height(mobileBarHeight), s.Padding(0, 7, 0, 8), s.Align(s.Center), s.Radius(mobileBarHeight / 2), s.BorderWidth(1), s.BorderColor(mobileLiquidBorder(p.dark))}, miniStyle...)
+		mini = ui.Row().Style(surfaceStyle...)
+		mini.Material(glass.Glass{Interactive: true}).Children(body)
+	} else {
+		mini = a.mobileGlass(p.dark, mobileBarHeight/2, s.Padding(0, 7, 0, 8), body)
+		mini.Style(miniStyle...)
+	}
+	mini.IgnoreInput(func() bool { return morph.Get() < .98 })
+}
+
+func mobileLiquidBorder(dark bool) s.Color {
+	if dark {
+		return radixSage(true, 6).Alpha(.82)
+	}
+	return radixSage(false, 7).Alpha(.86)
 }
 
 func (a *app) mobileMiniSwipe(area ui.Element, tap func()) *ui.Animated {

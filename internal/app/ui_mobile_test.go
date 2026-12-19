@@ -2,8 +2,10 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"image/color"
 	"os"
+	"path/filepath"
 	"strconv"
 	"testing"
 	"time"
@@ -448,6 +450,9 @@ func TestMobileDockSingleRow(t *testing.T) {
 	if center := (home.X + library.X + library.W) / 2; abs32(center-195) > 1 {
 		t.Fatalf("idle nav center %.1f, want 195", center)
 	}
+	if width := library.X + library.W - home.X; width < 230 {
+		t.Fatalf("idle nav did not expand: width %.1f", width)
+	}
 	if _, ok := tt.Find("正在播放"); ok {
 		t.Fatal("idle dock showed the mini player")
 	}
@@ -469,8 +474,34 @@ func TestMobileDockSingleRow(t *testing.T) {
 	if library.X+library.W > mini.X {
 		t.Fatalf("mini player overlaps the nav pill: nav %v, mini %v", library, mini)
 	}
+	if width := library.X + library.W - home.X; width > 180 {
+		t.Fatalf("playing nav did not contract: width %.1f", width)
+	}
 	if _, ok := tt.Find("下一首"); ok {
 		t.Fatal("mini player still exposed a separate next button")
+	}
+}
+
+// Cued playback morphs the wide idle dock into the compact dock instead of replacing it in one frame.
+func TestMobileDockMorph(t *testing.T) {
+	a := mobileBrowseFixture(pageHome)
+	tt := ui.NewTester(a.view, 390, 844)
+	defer tt.Close()
+	tt.Advance(time.Second)
+	a.pl.Cue(a.daily)
+	a.refreshView()
+	tt.Frame()
+	tt.Advance(120 * time.Millisecond)
+	tt.Frame()
+	home, okHome := tt.Find("首页")
+	library, okLibrary := tt.Find("我的")
+	_, okMini := tt.Find("正在播放")
+	if !okHome || !okLibrary || !okMini {
+		t.Fatalf("morph frame missing dock elements: home %v, library %v, mini %v", okHome, okLibrary, okMini)
+	}
+	width := library.X + library.W - home.X
+	if width <= 160 || width >= 230 {
+		t.Fatalf("dock did not use an intermediate width during morph: %.1f", width)
 	}
 }
 
@@ -519,16 +550,22 @@ func TestMobileDockHaptics(t *testing.T) {
 	tt := ui.NewTester(a.view, 390, 844)
 	defer tt.Close()
 	tt.Advance(time.Second)
+	if err := tt.Click("首页"); err != nil {
+		t.Fatalf("tap selected home tab: %v", err)
+	}
+	if played != 1 || a.root().page != pageHome {
+		t.Fatalf("selected home tab: haptics %d, root %v", played, a.root())
+	}
 	if err := tt.Click("搜索"); err != nil {
 		t.Fatalf("open search: %v", err)
 	}
-	if played != 1 || a.root().page != pageSearch {
+	if played != 2 || a.root().page != pageSearch {
 		t.Fatalf("search tab: haptics %d, root %v", played, a.root())
 	}
 	if err := tt.Click("我的"); err != nil {
 		t.Fatalf("open library: %v", err)
 	}
-	if played != 2 || a.root().page != pageLibrary {
+	if played != 3 || a.root().page != pageLibrary {
 		t.Fatalf("library tab: haptics %d, root %v", played, a.root())
 	}
 }
@@ -861,6 +898,39 @@ func TestMobileSettingsBackdropSwitch(t *testing.T) {
 	}
 }
 
+// The mobile dock uses liquid glass by default and persists the frosted-glass choice.
+func TestMobileSettingsGlassStyle(t *testing.T) {
+	a := catalogApp()
+	a.mobile = true
+	a.route = route{page: pageSettings}
+	a.settings.path = filepath.Join(t.TempDir(), "settings.json")
+	tt := ui.NewTester(a.view, 390, 800)
+	tt.Advance(time.Second)
+	if a.settings.mobileGlassStyle() != mobileGlassLiquid {
+		t.Fatalf("default mobile glass style = %q, want %q", a.settings.mobileGlassStyle(), mobileGlassLiquid)
+	}
+	if err := tt.Click("选择底部玻璃"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("磨砂玻璃"); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.settings.mobileGlassStyle(); got != mobileGlassFrosted {
+		t.Fatalf("selected mobile glass style = %q, want %q", got, mobileGlassFrosted)
+	}
+	b, err := os.ReadFile(a.settings.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored := defaultSettings()
+	if err := json.Unmarshal(b, &restored); err != nil {
+		t.Fatal(err)
+	}
+	if got := restored.mobileGlassStyle(); got != mobileGlassFrosted {
+		t.Fatalf("restored mobile glass style = %q, want %q", got, mobileGlassFrosted)
+	}
+}
+
 // Back cancels sign-out and only confirmation ends the session in settings.
 func TestMobileSettingsSignOut(t *testing.T) {
 	original := logout
@@ -917,6 +987,8 @@ func TestMobileSettingsClearCache(t *testing.T) {
 	a.postFn = func(fn func()) { done <- fn }
 	tt := ui.NewTester(a.view, 390, 844)
 	tt.Advance(time.Second)
+	a.pageState().scroll.ScrollTo(0, 520)
+	tt.Frame()
 	saveSettingsFrame(t, "mobile-settings.png", tt)
 	checkDisabled := func() {
 		t.Helper()

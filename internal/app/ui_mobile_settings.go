@@ -225,6 +225,7 @@ func (a *app) mobileSettings() {
 					}
 				}
 				a.mobileSelect("外观", []string{"跟随系统", "浅色", "深色"}, at, func(i int) { cfg.Appearance = modes[i]; a.changed() })
+				choice("底部玻璃", cfg.mobileGlassStyle(), mobileGlassStyles, cfg.setMobileGlassStyle)
 			})
 			group("播放与音质", func() {
 				quality := make([]string, len(qualityLevels))

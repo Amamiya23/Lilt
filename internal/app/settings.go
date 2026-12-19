@@ -50,6 +50,9 @@ type settings struct {
 	Quality string `json:"quality"`
 	// Appearance is light, dark, or system to follow the system.
 	Appearance string `json:"appearance"`
+	// MobileGlassStyle selects the mobile bottom dock's liquid or frosted glass.
+	// Empty keeps the current liquid-glass default for older settings files.
+	MobileGlassStyle string `json:"mobileGlassStyle,omitempty"`
 	// SidebarMaterial selects solid or the platform's available translucent materials.
 	SidebarMaterial string `json:"sidebarMaterial,omitempty"`
 	// Smoke makes the progress bars comets trailing smoke as music plays,
@@ -351,6 +354,30 @@ func (s settings) appearanceSource() mygo.ThemeSource {
 	default:
 		return mygo.ThemeSystem
 	}
+}
+
+const (
+	mobileGlassLiquid  = "liquid"
+	mobileGlassFrosted = "frosted"
+)
+
+var mobileGlassStyles = []struct{ id, label string }{
+	{mobileGlassLiquid, "液态玻璃"},
+	{mobileGlassFrosted, "磨砂玻璃"},
+}
+
+func (s settings) mobileGlassStyle() string {
+	if s.MobileGlassStyle == mobileGlassFrosted {
+		return mobileGlassFrosted
+	}
+	return mobileGlassLiquid
+}
+
+func (s *settings) setMobileGlassStyle(style string) {
+	if style != mobileGlassLiquid && style != mobileGlassFrosted {
+		return
+	}
+	s.MobileGlassStyle = style
 }
 
 // Linux can supply a system preference explicitly when GTK and the portal disagree.
