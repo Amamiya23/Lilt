@@ -198,13 +198,7 @@ func (a *app) mobileRecommendStrip(lists []qqmusic.Playlist) {
 			).OnClick(func() { a.open(route{page: pagePlaylist, id: pl.ID}) }).Children(func() {
 				ui.Box().Style(s.Width(132), s.Height(132), s.Radius(12), s.Overflow(s.Clip)).Children(func() {
 					a.coverFill(pl.Cover(), 300, 12)
-					if pl.PlayCount > 0 {
-						ui.Row().Style(s.Position(s.Absolute), s.Top(8), s.Right(8), s.Padding(2, 7), s.Radius(999),
-							s.Gap(3), s.Align(s.Center), s.Background(radixInk.Alpha(0.38)), s.TextColor(radixPaper)).Children(func() {
-							ui.Icon(iconHeadset).Style(s.Width(10), s.Height(10))
-							ui.Text(plays(pl.PlayCount)).Style(s.FontSize(10.5), s.FontWeight(600), s.FontFeatures("tnum"))
-						})
-					}
+					coverPlayCount(pl.PlayCount, 12)
 				})
 				ui.Text(pl.Name).Style(s.FontSize(13), s.FontWeight(450), s.SingleLine(true), s.Ellipsis("…"), s.LineHeight(1.25))
 			})

@@ -174,13 +174,7 @@ func (a *app) playlistCard(pl *qqmusic.Playlist, allowHover ...func() bool) {
 		art := a.liftingCover(hovered)
 		art.Children(func() {
 			a.coverFill(pl.Cover(), 400, 10)
-			if pl.PlayCount > 0 {
-				ui.Row().Style(style.Position(style.Absolute), style.Top(8), style.Right(8), style.Padding(2, 7), style.Radius(999),
-					style.Gap(3), style.Align(style.Center), style.Background(radixInk.Alpha(0.35)), style.TextColor(radixPaper)).Children(func() {
-					ui.Icon(iconHeadset).Style(style.Width(10), style.Height(10))
-					ui.Text(plays(pl.PlayCount)).Style(style.FontSize(10.5), style.FontWeight(600))
-				})
-			}
+			coverPlayCount(pl.PlayCount, 10)
 			a.coverPlayButton(hovered, func() { a.loadPlaylist(pl.ID, true) })
 		})
 		ui.Text(pl.Name).Style(style.FontSize(13), style.FontWeight(500), style.MaxLines(2), style.LineHeight(1.35))
@@ -189,6 +183,35 @@ func (a *app) playlistCard(pl *qqmusic.Playlist, allowHover ...func() bool) {
 		}
 	})
 	card.OnClick(func() { a.open(route{page: pagePlaylist, id: pl.ID}) })
+}
+
+// coverPlayCount overlays a playlist's play count in the top-right corner of
+// its cover over a feathered corner vignette, avoiding a boxy pill sticker.
+func coverPlayCount(count float64, radius float32) {
+	if count <= 0 {
+		return
+	}
+	ui.Box().Style(
+		style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0),
+		style.Radius(radius),
+		ui.GradientFill(ui.LinearGradient{
+			Angle: 180,
+			Stops: []ui.GradientStop{
+				{Color: radixInk.Alpha(0.36), At: 0},
+				{Color: radixInk.Alpha(0.18), At: 0.12},
+				{Color: radixInk.Alpha(0.04), At: 0.24},
+				{Color: radixInk.Alpha(0), At: 0.34},
+			},
+		}),
+	)
+	ui.Row().Style(
+		style.Position(style.Absolute), style.Top(7), style.Right(9),
+		style.Gap(3), style.Align(style.Center),
+		style.TextColor(radixPaper.Alpha(0.95)),
+	).Children(func() {
+		ui.Icon(iconPlay).Style(style.Width(8.5), style.Height(8.5), style.TextColor(radixPaper.Alpha(0.88)))
+		ui.Text(plays(count)).Style(style.FontSize(10.5), style.FontWeight(600), style.FontFeatures("tnum"), style.LetterSpacing(0.1), style.LineHeight(1))
+	})
 }
 
 // coverFill fills its parent with a cover, its corners rounded by radius.
