@@ -335,6 +335,10 @@ func (a *app) morePurchased(tab int, d *purchasedData) {
 }
 
 func (a *app) purchasedPage() {
+	if a.mobile {
+		a.mobilePurchasedPage()
+		return
+	}
 	if a.profile == nil {
 		top, bottom := a.insets()
 		ui.Column().Style(s.Grow(1), s.Padding(top, 0, bottom, 0), s.Align(s.Center), s.Justify(s.Center), s.Gap(12)).Children(func() {

@@ -58,8 +58,8 @@ func TestRecentDesktopPageActions(t *testing.T) {
 	a.recentWrites.wait()
 }
 
-// The mobile Recent Plays page plays rows and clears history, and its back
-// header returns to the page it opened from.
+// The mobile Recent Plays page plays rows, confirms clearing history, supports
+// cancelling by cancel, backdrop, or back, and returns to the previous page.
 func TestRecentMobilePageActions(t *testing.T) {
 	a, _ := recentTestApp(t)
 	stubPlayerLoads(a)
@@ -98,12 +98,67 @@ func TestRecentMobilePageActions(t *testing.T) {
 	if err := tt.Click("清空历史"); err != nil {
 		t.Fatal(err)
 	}
+	tt.Advance(300 * time.Millisecond)
+	tt.Frame()
+	if !tt.HasText("清空最近播放") {
+		t.Fatal("mobile recent clear confirmation missing")
+	}
+	if len(a.recent) != 2 {
+		t.Fatalf("opening confirmation kept %d tracks", len(a.recent))
+	}
+	tt.ClickAt(ui.Point{X: 20, Y: 200})
+	tt.Advance(300 * time.Millisecond)
+	tt.Frame()
+	if a.route.page != pageRecent || len(a.recent) != 2 || tt.HasText("清空最近播放") {
+		t.Fatal("backdrop did not dismiss recent clear confirmation")
+	}
+	if err := tt.Click("清空历史"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(300 * time.Millisecond)
+	tt.Frame()
+	tt.Key(0, ui.KeyBack)
+	tt.Advance(300 * time.Millisecond)
+	tt.Frame()
+	if a.route.page != pageRecent || len(a.recent) != 2 || tt.HasText("清空最近播放") {
+		t.Fatal("back did not dismiss recent clear confirmation")
+	}
+	if err := tt.Click("清空历史"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(300 * time.Millisecond)
+	tt.Frame()
+	if err := tt.Click("取消"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(300 * time.Millisecond)
+	tt.Frame()
+	if len(a.recent) != 2 || tt.HasText("清空最近播放") {
+		t.Fatal("cancelling recent clear changed history or left the sheet open")
+	}
+	if err := tt.Click("清空历史"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(300 * time.Millisecond)
+	tt.Frame()
+	if err := tt.Click("确认清空"); err != nil {
+		t.Fatal(err)
+	}
 	tt.Frame()
 	if len(a.recent) != 0 {
-		t.Fatalf("clear kept %d tracks", len(a.recent))
+		t.Fatalf("confirmed clear kept %d tracks", len(a.recent))
 	}
 	if _, ok := tt.Find("暂无最近播放"); !ok {
 		t.Fatal("mobile empty state missing")
+	}
+	if !tt.HasText("听过的歌曲会记录在这里") {
+		t.Fatal("mobile empty helper missing")
+	}
+	if _, ok := tt.Find("随机播放"); ok {
+		t.Fatal("empty recent page showed shuffle")
+	}
+	if _, ok := tt.Find("清空历史"); ok {
+		t.Fatal("empty recent page showed playback or clear actions")
 	}
 	if err := tt.Click("返回"); err != nil {
 		t.Fatal(err)
@@ -113,4 +168,30 @@ func TestRecentMobilePageActions(t *testing.T) {
 		t.Fatalf("back: route %+v, history %+v", a.route, a.history)
 	}
 	a.recentWrites.wait()
+}
+
+// An empty mobile Recent Plays page keeps its calm empty state and hides its
+// playback and clear controls.
+func TestRecentMobileEmptyState(t *testing.T) {
+	a, _ := recentTestApp(t)
+	a.mobile = true
+	a.route = route{page: pageRecent}
+
+	tt := ui.NewTester(a.view, 390, 844)
+	defer tt.Close()
+	tt.SetInsets(32, 0, 24, 0)
+	tt.Advance(time.Second)
+	tt.Frame()
+	if !tt.HasText("暂无最近播放") || !tt.HasText("听过的歌曲会记录在这里") {
+		t.Fatal("mobile recent empty state missing")
+	}
+	if _, ok := tt.Find("播放"); ok {
+		t.Fatal("empty recent page showed play")
+	}
+	if _, ok := tt.Find("随机播放"); ok {
+		t.Fatal("empty recent page showed shuffle")
+	}
+	if _, ok := tt.Find("清空历史"); ok {
+		t.Fatal("empty recent page showed clear history")
+	}
 }

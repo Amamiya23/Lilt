@@ -195,8 +195,8 @@ func TestLocalDesktopSongMenuDownload(t *testing.T) {
 	}
 }
 
-// The mobile Local & Downloads page opens from My, plays a cached row, clears
-// the cache, and returns to the previous page.
+// The mobile Local & Downloads page opens from My, switches tabs, confirms a
+// cache clear, and returns to the previous page.
 func TestLocalMobilePageActions(t *testing.T) {
 	a, _ := localTestApp(t)
 	a.mobile = true
@@ -218,12 +218,31 @@ func TestLocalMobilePageActions(t *testing.T) {
 	if a.route.page != pageLocal || a.root().page != pageLibrary || len(a.history) != 1 {
 		t.Fatalf("mobile navigation: route=%+v history=%+v", a.route, a.history)
 	}
+	if !tt.HasText("暂无已下载歌曲") {
+		t.Fatal("mobile downloaded empty state missing")
+	}
+	if _, ok := tt.Find("播放"); ok {
+		t.Fatal("empty local page showed play")
+	}
+	if _, ok := tt.Find("随机播放"); ok {
+		t.Fatal("empty local page showed shuffle")
+	}
+	if _, ok := tt.Find("清空"); ok {
+		t.Fatal("empty local page showed playback or clear actions")
+	}
 	if err := tt.Click("已缓存"); err != nil {
 		t.Fatal(err)
 	}
+	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
 	if a.route.tab != 1 {
 		t.Fatalf("mobile cache tab = %d", a.route.tab)
+	}
+	if _, ok := tt.Find("1 首歌曲"); !ok {
+		t.Fatal("mobile cached count missing")
+	}
+	if !tt.HasText(formatLocalSize(int64(len("mobile-cache")))) {
+		t.Fatal("mobile cache footprint missing")
 	}
 	if err := tt.Click("手机缓存歌曲"); err != nil {
 		t.Fatal(err)
@@ -235,10 +254,40 @@ func TestLocalMobilePageActions(t *testing.T) {
 	if err := tt.Click("清空"); err != nil {
 		t.Fatal(err)
 	}
+	tt.Advance(300 * time.Millisecond)
+	tt.Frame()
+	if !tt.HasText("清空已缓存") {
+		t.Fatal("mobile cache clear confirmation missing")
+	}
+	if !a.isCached(41) {
+		t.Fatal("opening cache clear confirmation removed the cache")
+	}
+	if err := tt.Click("取消"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(300 * time.Millisecond)
+	tt.Frame()
+	if !a.isCached(41) || tt.HasText("清空已缓存") {
+		t.Fatal("cancelling cache clear changed data or left the sheet open")
+	}
+	if err := tt.Click("清空"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(300 * time.Millisecond)
+	tt.Frame()
+	if err := tt.Click("确认清空"); err != nil {
+		t.Fatal(err)
+	}
 	pumpPosts(t, posted, func() bool { return !a.isCached(41) })
 	tt.Frame()
-	if _, ok := tt.Find("暂无缓存"); !ok {
+	if _, ok := tt.Find("暂无缓存歌曲"); !ok {
 		t.Fatal("mobile cache empty state missing")
+	}
+	if _, ok := tt.Find("随机播放"); ok {
+		t.Fatal("empty cache page showed shuffle")
+	}
+	if _, ok := tt.Find("清空"); ok {
+		t.Fatal("empty cache page showed playback or clear actions")
 	}
 	if err := tt.Click("返回"); err != nil {
 		t.Fatal(err)
@@ -246,6 +295,70 @@ func TestLocalMobilePageActions(t *testing.T) {
 	tt.Advance(time.Second)
 	if a.route.page != pageLibrary || len(a.history) != 0 {
 		t.Fatalf("mobile back: route=%+v history=%+v", a.route, a.history)
+	}
+}
+
+// Clearing downloaded tracks from the mobile title action waits for
+// confirmation, preserves data on cancel, and removes it on confirm.
+func TestLocalMobileDownloadClearConfirmation(t *testing.T) {
+	a, _ := localTestApp(t)
+	a.mobile = true
+	addLocalDownload(t, a, 61, "本地下载歌曲", []byte("local-download"))
+	a.route = route{page: pageLocal, tab: localDownloaded}
+
+	tt := ui.NewTester(a.view, 390, 844)
+	tt.SetInsets(32, 0, 24, 0)
+	defer tt.Close()
+	tt.Advance(time.Second)
+	tt.Frame()
+	if _, ok := tt.Find("播放"); !ok {
+		t.Fatal("populated local page is missing play")
+	}
+	if _, ok := tt.Find("随机播放"); !ok {
+		t.Fatal("populated local page is missing shuffle")
+	}
+	if _, ok := tt.Find("清空"); !ok {
+		t.Fatal("populated local page is missing playback or clear actions")
+	}
+	if err := tt.Click("清空"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(300 * time.Millisecond)
+	tt.Frame()
+	if !tt.HasText("清空已下载") {
+		t.Fatal("mobile download clear confirmation missing")
+	}
+	if rows, _ := a.downloadedLocalTracks(); len(rows) != 1 {
+		t.Fatalf("opening clear confirmation changed downloads: %+v", rows)
+	}
+	if err := tt.Click("取消"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(300 * time.Millisecond)
+	tt.Frame()
+	if rows, _ := a.downloadedLocalTracks(); len(rows) != 1 || tt.HasText("清空已下载") {
+		t.Fatal("cancelling download clear changed data or left the sheet open")
+	}
+	if err := tt.Click("清空"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(300 * time.Millisecond)
+	tt.Frame()
+	if err := tt.Click("确认清空"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if rows, _ := a.downloadedLocalTracks(); len(rows) != 0 {
+		t.Fatalf("confirmed clear left downloads: %+v", rows)
+	}
+	if _, ok := tt.Find("暂无已下载歌曲"); !ok {
+		t.Fatal("empty download page missed its empty state")
+	}
+	if _, ok := tt.Find("随机播放"); ok {
+		t.Fatal("empty download page showed shuffle")
+	}
+	if _, ok := tt.Find("清空"); ok {
+		t.Fatal("empty download page kept actions or missed its empty state")
 	}
 }
 

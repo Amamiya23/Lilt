@@ -9,25 +9,26 @@ import (
 
 func (a *app) mobileRecentPage() {
 	tracks := a.recentTracks()
+	if len(tracks) == 0 {
+		a.trackRows(tracks, true, func() {}, func() {
+			a.mobileEmptyState(iconRecent, "暂无最近播放", "听过的歌曲会记录在这里")
+		})
+		return
+	}
 	a.trackRows(tracks, true, func() { a.mobileRecentHeader(tracks) })
 }
 
 func (a *app) mobileRecentHeader(tracks []qqmusic.Track) {
 	p := a.pal
 	_, canPlay := recentPlayableStart(tracks)
-	ui.Column().Style(s.Gap(12), s.Padding(0, 6, 12, 6)).Children(func() {
-		ui.Textf("%d 首歌曲", len(tracks)).Style(s.FontSize(15), s.FontWeight(600), s.TextColor(p.text))
-		ui.Row().Style(s.Gap(10), s.Wrap(true), s.Align(s.Center)).Children(func() {
-			secondary := radixSage(p.dark, 3)
-			pillButton(iconPlay, "播放", p.accent, p.onAccent).Style(s.Height(42)).Disabled(!canPlay).
-				OnClick(func() { a.playRecent(tracks, false) })
-			pillButton(iconShuffle, "随机播放", secondary, p.text).Style(s.Height(42)).Disabled(!canPlay).
-				OnClick(func() { a.playRecent(tracks, true) })
-			pillButton(iconTrash, "清空历史", secondary, p.text).Style(s.Height(42)).Disabled(len(tracks) == 0).
-				OnClick(a.action(a.clearRecent))
+	ui.Column().Style(s.Width(s.Fill), s.Gap(12), s.Padding(0, 0, 4, 0)).Children(func() {
+		ui.Textf("%d 首歌曲", len(tracks)).Style(
+			s.FontSize(13), s.FontWeight(500), s.FontFeatures("tnum"), s.TextColor(p.muted),
+		)
+		a.mobilePlaybackActions(canPlay, func() {
+			a.playRecent(tracks, false)
+		}, func() {
+			a.playRecent(tracks, true)
 		})
-		if len(tracks) == 0 {
-			a.empty("暂无最近播放")
-		}
 	})
 }

@@ -77,6 +77,7 @@ type app struct {
 	mobile            bool
 	songSheet         *ui.Signal[*qqmusic.Track]
 	playlistSheet     *ui.Signal[*mobilePlaylistSheetItem]
+	mobileClearSheet  *ui.Signal[mobileClearTarget]
 	viewChanges       *ui.Signal[uint64]
 	artChanges        *ui.Signal[uint64]
 	commentsChanges   *ui.Signal[uint64]

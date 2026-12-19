@@ -76,9 +76,18 @@ func (a *app) mobileView() {
 	c := ui.Current()
 	a.songSheet = ui.NewSignal[*qqmusic.Track](nil)
 	a.playlistSheet = ui.NewSignal[*mobilePlaylistSheetItem](nil)
+	a.mobileClearSheet = ui.NewSignal(mobileClearNone)
 	mode := ui.NewSignal(0)
 	a.collectionTabs = ui.NewAnimated(float32(a.route.tab), segmentMotion)
-	ui.Watch(func() route { a.viewRevision(); return a.route }, func(r, _ route) { a.collectionTabs.Jump(float32(r.tab)) })
+	ui.Watch(func() route { a.viewRevision(); return a.route }, func(r, prev route) {
+		if r.page == prev.page && r.id == prev.id {
+			if a.collectionTabs.Target() != float32(r.tab) {
+				a.collectionTabs.Set(float32(r.tab))
+			}
+			return
+		}
+		a.collectionTabs.Jump(float32(r.tab))
+	})
 	ui.Watch(a.mobileSystemBarStyle, func(style, _ mygo.BarStyle) { setSystemBarStyle(style) })
 	ui.Watch(func() string {
 		a.viewRevision()
@@ -171,6 +180,7 @@ func (a *app) mobileView() {
 	})
 	a.mobileSongSheet()
 	a.mobilePlaylistSheet()
+	a.mobileClearConfirmationSheet()
 	ui.DynamicOn(func() bool { a.viewRevision(); return a.pal.dark }, func(bool) {
 		a.loginDialog()
 		a.signOutDialog()
@@ -252,7 +262,9 @@ func (a *app) mobileTitle() {
 		ui.Row().Style(s.Align(s.Center), s.Height(50), s.Padding(0, 6)).Children(func() {
 			iconButton(iconBack, 21, a.pal.text, "返回").Style(s.Width(44), s.Height(44)).OnClick(a.back)
 			ui.Text(title).Style(s.Grow(1), s.TextAlign(s.Center), s.FontSize(17), s.FontWeight(700))
-			ui.Box().Style(s.Width(44))
+			if !a.mobileTitleTrailing() {
+				ui.Box().Style(s.Width(44))
+			}
 		})
 	})
 }
@@ -312,6 +324,179 @@ func (a *app) mobileHeaderAction(icon *ui.SVG, label string, onClick func(), tin
 		b.OnClick(onClick)
 	}
 	return b
+}
+
+func (a *app) mobileTitleTrailing() bool {
+	switch a.route.page {
+	case pagePurchased:
+		a.mobileTitleAction(iconReload, "刷新", a.action(func() {
+			if a.profile == nil {
+				return
+			}
+			tab := a.route.tab
+			if tab != purchasedSongs {
+				tab = purchasedAlbums
+			}
+			a.loadPurchased(tab, true)
+		}), func() bool {
+			a.viewRevision()
+			if a.profile == nil {
+				return true
+			}
+			tab := a.route.tab
+			if tab != purchasedSongs {
+				tab = purchasedAlbums
+			}
+			if d := a.purchased[tab]; d != nil {
+				return d.page.loading || d.refreshing
+			}
+			return false
+		})
+		return true
+	case pageLocal:
+		rows, _ := a.localTrackData(a.route.tab)
+		if len(rows) == 0 {
+			return false
+		}
+		target := mobileClearDownloads
+		if a.route.tab == localCached {
+			target = mobileClearCached
+		}
+		a.mobileTitleAction(iconTrash, "清空", func() {
+			if a.mobileClearSheet != nil {
+				a.mobileClearSheet.Set(target)
+			}
+		}, nil)
+		return true
+	case pageRecent:
+		if len(a.recent) == 0 {
+			return false
+		}
+		a.mobileTitleAction(iconTrash, "清空历史", func() {
+			if a.mobileClearSheet != nil {
+				a.mobileClearSheet.Set(mobileClearRecent)
+			}
+		}, nil)
+		return true
+	}
+	return false
+}
+
+func (a *app) mobileTitleAction(icon *ui.SVG, label string, onClick func(), disabled func() bool) ui.Element {
+	p := a.pal
+	b := ui.ButtonBase().Label(label).Style(
+		s.Width(44), s.Height(44), s.NoShrink(true), s.Radius(999),
+		s.Align(s.Center), s.Justify(s.Center), s.TextColor(p.text),
+		s.Background(s.Transparent), s.Hover(s.Background(p.hover)),
+		s.Pressed(s.Background(p.press), s.Scale(.92)), s.Disabled(s.Opacity(.34)),
+		ui.Animate(&ui.Transition{Animation: ui.Snappy, Colors: true, Pose: true}),
+	)
+	if disabled != nil {
+		b.Disabled(disabled)
+	}
+	if onClick != nil {
+		b.OnClick(onClick)
+	}
+	b.Children(func() { ui.Icon(icon).Style(s.Width(20), s.Height(20)) })
+	return b
+}
+
+// mobileSegmented fills the page width with two equal controls and a spring
+// thumb, using the shared collection position so tab changes glide in place.
+func (a *app) mobileSegmented(selected *int, changed func(), labels ...string) {
+	const height, inset, radius = 42, 3, 13
+	dark := a.pal.dark
+	track, thumb, rim := radixSage(dark, 3), radixPaper, radixSage(dark, 6)
+	if dark {
+		thumb = radixSage(true, 4)
+	}
+	choice := ui.NewSignal(*selected)
+	parts := ui.SegmentedBase(choice)
+	position := a.collectionTabs
+	if position == nil {
+		position = ui.AnimateTo(func() float32 { return float32(choice.Get()) }, segmentMotion)
+	}
+	n := max(1, len(labels))
+	parts.Group.Style(
+		s.Width(s.Fill), s.Height(height), s.Padding(inset), s.Radius(radius),
+		s.Background(track), s.NoShrink(true),
+	).Draw(func(p *ui.Painter, r ui.Rect) {
+		at := position.Peek()
+		width := (r.W - 2*inset) / float32(n)
+		pill := ui.Rect{X: r.X + inset + at*width, Y: r.Y + inset, W: width, H: r.H - 2*inset}
+		if dark {
+			p.Shadow(pill, radius-inset, 0, 1, 4, 0, radixBlack(5))
+		} else {
+			p.Shadow(pill, radius-inset, 0, 0.5, 1, 0, radixBlack(3))
+			p.Shadow(pill, radius-inset, 0, 1, 3, 0, radixBlack(2))
+		}
+		p.Fill(pill, thumb, radius-inset)
+		if dark {
+			edge := ui.Rect{X: pill.X + 0.5, Y: pill.Y + 0.5, W: pill.W - 1, H: pill.H - 1}
+			p.StrokePath(mobileRoundedRect(edge, radius-inset-0.5), 1, rim)
+		}
+	}).Children(func() {
+		for i, label := range labels {
+			selectedNow := func() bool { return choice.Get() == i }
+			seg := parts.Segment().Style(
+				s.Grow(1), s.Basis(0), s.MinWidth(0), s.Height(s.Fill),
+				s.Align(s.Center), s.Justify(s.Center), s.Radius(radius-inset),
+				s.Pressed(s.Opacity(.72)),
+				ui.Animate(&ui.Transition{Animation: ui.Snappy, Opacity: true}),
+			)
+			seg.Children(func() {
+				ui.Text(label).Style(
+					s.FontSize(14),
+					s.FontWeight(func() s.Weight {
+						if selectedNow() {
+							return s.Weight(600)
+						}
+						return s.Weight(500)
+					}),
+					s.TextColor(func() s.Color {
+						if selectedNow() {
+							return a.pal.text
+						}
+						return a.pal.muted
+					}),
+					s.SingleLine(true),
+				)
+			})
+		}
+	})
+	ui.Effect(func() {
+		position.Get()
+		parts.Group.Repaint()
+	})
+	ui.Watch(choice.Get, func(value, _ int) {
+		if value == *selected {
+			return
+		}
+		if position.Target() != float32(value) {
+			position.Set(float32(value))
+		}
+		*selected = value
+		if changed != nil {
+			changed()
+		}
+	})
+}
+
+func mobileRoundedRect(r ui.Rect, radius float32) *ui.Path {
+	rad := max(float32(0), min(radius, min(r.W, r.H)/2))
+	x0, y0, x1, y1 := r.X, r.Y, r.X+r.W, r.Y+r.H
+	path := &ui.Path{}
+	path.MoveTo(x0+rad, y0)
+	path.LineTo(x1-rad, y0)
+	path.QuadTo(x1, y0, x1, y0+rad)
+	path.LineTo(x1, y1-rad)
+	path.QuadTo(x1, y1, x1-rad, y1)
+	path.LineTo(x0+rad, y1)
+	path.QuadTo(x0, y1, x0, y1-rad)
+	path.LineTo(x0, y0+rad)
+	path.QuadTo(x0, y0, x0+rad, y0)
+	path.Close()
+	return path
 }
 
 func (a *app) mobileProfileHeaderSize() (size, font float32) {

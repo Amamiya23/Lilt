@@ -11,38 +11,49 @@ func (a *app) mobileLocalPage() {
 	}
 	rows, size := a.localTrackData(a.route.tab)
 	tracks := localTrackList(rows)
-	a.trackRows(tracks, true, func() {
-		a.mobileLocalHeader(rows, size)
-	})
+	header := func() { a.mobileLocalHeader(rows, size) }
+	if len(rows) == 0 {
+		icon, title, subtitle := iconDownload, "暂无已下载歌曲", "在歌曲菜单中点击下载，离线也能畅听"
+		if a.route.tab == localCached {
+			icon, title, subtitle = iconNote, "暂无缓存歌曲", "播放过的歌曲会自动缓存在本地"
+		}
+		a.trackRows(tracks, true, header, func() {
+			a.mobileEmptyState(icon, title, subtitle)
+		})
+		return
+	}
+	a.trackRows(tracks, true, header)
 }
 
 func (a *app) mobileLocalHeader(rows []localTrack, size int64) {
 	p := a.pal
-	empty := "暂无下载"
-	if a.route.tab == localCached {
-		empty = "暂无缓存"
-	}
-	ui.Column().Style(s.Gap(12), s.Padding(0, 6, 12, 6)).Children(func() {
-		segmented(&a.route.tab, a.action(func() {}), "已下载", "已缓存")
-		ui.Textf("%d 首 · %s", len(rows), formatLocalSize(size)).Style(s.FontSize(15), s.FontWeight(600), s.TextColor(p.text))
-		ui.Row().Style(s.Gap(10), s.Wrap(true), s.Align(s.Center)).Children(func() {
-			disabled := len(rows) == 0
-			secondary := radixSage(p.dark, 3)
-			pillButton(iconPlay, "播放", p.accent, p.onAccent).Style(s.Height(42)).Disabled(disabled).
-				OnClick(func() { a.playLocal(rows, false) })
-			pillButton(iconShuffle, "随机播放", secondary, p.text).Style(s.Height(42)).Disabled(disabled).
-				OnClick(func() { a.playLocal(rows, true) })
-			pillButton(iconTrash, "清空", secondary, p.text).Style(s.Height(42)).Disabled(disabled).
-				OnClick(a.action(func() {
-					if a.route.tab == localCached {
-						a.clearCachedTracks()
-					} else {
-						a.clearDownloads()
-					}
-				}))
-		})
+	tab := a.route.tab
+	ui.Column().Style(s.Width(s.Fill), s.Gap(12), s.Padding(0, 0, 4, 0)).Children(func() {
+		a.mobileSegmented(&tab, func() {
+			r := a.route
+			r.tab = tab
+			a.show(r)
+		}, "已下载", "已缓存")
 		if len(rows) == 0 {
-			a.empty(empty)
+			return
 		}
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(12)).Children(func() {
+			ui.Textf("%d 首歌曲", len(rows)).Style(
+				s.FontSize(13), s.FontWeight(500), s.FontFeatures("tnum"), s.TextColor(p.muted),
+			)
+			ui.Box().Style(
+				s.Padding(5, 10), s.Radius(999), s.Background(radixSage(p.dark, 3)),
+				s.BorderWidth(1), s.BorderColor(radixSage(p.dark, 6)),
+			).Children(func() {
+				ui.Text(formatLocalSize(size)).Style(
+					s.FontSize(12), s.FontWeight(600), s.FontFeatures("tnum"), s.TextColor(p.muted),
+				)
+			})
+		})
+		a.mobilePlaybackActions(true, func() {
+			a.playLocal(rows, false)
+		}, func() {
+			a.playLocal(rows, true)
+		})
 	})
 }

@@ -266,6 +266,132 @@ func (a *app) mobilePlaylistMenuSheet(pl *qqmusic.Playlist, mine bool) {
 	a.playlistSheet.Set(&mobilePlaylistSheetItem{playlist: pl, mine: mine})
 }
 
+type mobileClearTarget uint8
+
+const (
+	mobileClearNone mobileClearTarget = iota
+	mobileClearDownloads
+	mobileClearCached
+	mobileClearRecent
+)
+
+// mobilePlaybackActions is the equal-width primary action row for a populated
+// mobile track list.
+func (a *app) mobilePlaybackActions(canPlay bool, play, shuffle func()) {
+	p := a.pal
+	secondary, border := radixPaper, radixSage(p.dark, 5)
+	shadow := s.BoxShadow{Y: 2, Blur: 8, Spread: -2, Color: radixBlack(2)}
+	if p.dark {
+		secondary, border = radixSage(true, 3), radixSage(true, 6)
+		shadow = s.BoxShadow{Y: 2, Blur: 8, Spread: -2, Color: radixBlack(5)}
+	}
+	ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Stretch)).Children(func() {
+		pillButton(iconPlay, "播放", p.accent, p.onAccent).Style(
+			s.Grow(1), s.Basis(0), s.MinWidth(0), s.Height(44), s.Justify(s.Center),
+		).Disabled(!canPlay).OnClick(play)
+		pillButton(iconShuffle, "随机播放", secondary, p.text).Style(
+			s.Grow(1), s.Basis(0), s.MinWidth(0), s.Height(44), s.Justify(s.Center),
+			s.BorderWidth(1), s.BorderColor(border), s.Shadow(shadow),
+		).Disabled(!canPlay).OnClick(shuffle)
+	})
+}
+
+// mobileEmptyState centers a quiet icon, message and optional helper under an
+// empty mobile list.
+func (a *app) mobileEmptyState(icon *ui.SVG, title, subtitle string, extra ...func()) {
+	p := a.pal
+	ui.Column().Style(
+		s.Width(s.Fill), s.MinHeight(320), s.Padding(48, 24, 40, 24),
+		s.Align(s.Center), s.Justify(s.Center), s.Gap(16),
+	).Children(func() {
+		ui.Box().Style(
+			s.Width(72), s.Height(72), s.Radius(36), s.NoShrink(true),
+			s.Background(radixSage(p.dark, 3)), s.BorderWidth(1), s.BorderColor(radixSage(p.dark, 6)),
+			s.Align(s.Center), s.Justify(s.Center),
+		).Children(func() {
+			ui.Icon(icon).Style(s.Width(28), s.Height(28), s.TextColor(p.muted))
+		})
+		ui.Column().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+			ui.Text(title).Style(s.FontSize(16), s.FontWeight(600), s.TextColor(p.text), s.TextAlign(s.Center))
+			if subtitle != "" {
+				ui.Text(subtitle).Style(
+					s.FontSize(13), s.TextColor(p.muted), s.TextAlign(s.Center),
+					s.LineHeight(1.45), s.MaxWidth(270),
+				)
+			}
+		})
+		for _, fn := range extra {
+			if fn != nil {
+				fn()
+			}
+		}
+	})
+}
+
+func (a *app) mobileClearConfirmationSheet() {
+	open := ui.NewSignal(false)
+	ui.Watch(a.mobileClearSheet.Get, func(target, _ mobileClearTarget) {
+		open.Set(target != mobileClearNone)
+	})
+	ui.Watch(open.Get, func(on, _ bool) {
+		if !on && a.mobileClearSheet.Peek() != mobileClearNone {
+			a.mobileClearSheet.Set(mobileClearNone)
+		}
+	})
+	a.mobileBottomSheet(open, func() {
+		target := a.mobileClearSheet.Peek()
+		if target == mobileClearNone {
+			return
+		}
+		a.mobileClearConfirmContent(open, target)
+	})
+}
+
+func (a *app) mobileClearConfirmContent(open *ui.Signal[bool], target mobileClearTarget) {
+	var title, subtitle string
+	var count int
+	var clear func()
+	switch target {
+	case mobileClearDownloads:
+		rows, _ := a.localTrackData(localDownloaded)
+		count = len(rows)
+		title, subtitle = "清空已下载", fmt.Sprintf("将删除 %d 首歌曲的本地文件", count)
+		clear = a.clearDownloads
+	case mobileClearCached:
+		rows, _ := a.localTrackData(localCached)
+		count = len(rows)
+		title, subtitle = "清空已缓存", fmt.Sprintf("将清除 %d 首歌曲的缓存文件", count)
+		clear = a.clearCachedTracks
+	case mobileClearRecent:
+		count = len(a.recent)
+		title, subtitle = "清空最近播放", fmt.Sprintf("将移除 %d 首歌曲的播放记录", count)
+		clear = a.clearRecent
+	default:
+		return
+	}
+	p := a.pal
+	ui.Column().Style(s.Width(s.Fill), s.Padding(8, 0, 8, 0), s.Gap(8)).Children(func() {
+		ui.Text(title).Style(s.FontSize(20), s.FontWeight(700), s.TextColor(p.text))
+		ui.Text(subtitle).Style(s.FontSize(14), s.TextColor(p.muted), s.LineHeight(1.5))
+		ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Margin(18, 0, 0, 0)).Children(func() {
+			pillButton(nil, "取消", radixSage(p.dark, 3), p.text).Style(
+				s.Grow(1), s.Basis(0), s.MinWidth(0), s.Height(44), s.Justify(s.Center),
+			).OnClick(func() { open.Set(false) })
+			confirm := pillButton(nil, "确认清空", radixRed(p.dark, 3), radixRed(p.dark, 11)).Style(
+				s.Grow(1), s.Basis(0), s.MinWidth(0), s.Height(44), s.Justify(s.Center),
+				s.BorderWidth(1), s.BorderColor(radixRed(p.dark, 6)),
+				s.Pressed(s.Background(radixRed(p.dark, 4))),
+			).Disabled(count == 0)
+			confirm.OnClick(a.action(func() {
+				open.Set(false)
+				if clear != nil {
+					clear()
+				}
+			}))
+		})
+	})
+}
+
 func (a *app) mobileBottomSheet(open *ui.Signal[bool], content func()) {
 	c := ui.Current()
 	ui.DialogBase(open, func(back, panel ui.Element) {
@@ -276,6 +402,7 @@ func (a *app) mobileBottomSheet(open *ui.Signal[bool], content func()) {
 			s.Enter(s.Y(90)), s.Exit(s.Y(90)), ui.Animate(&ui.Transition{Animation: playerSpring, ExitDuration: 160 * time.Millisecond, Pose: true}), s.Dynamic(func() s.Attr {
 				return s.Of(s.MaxHeight(c.Size().Get().Height*.8), s.Padding(0, 20, 8+c.SafeArea().Get().Bottom, 20))
 			}))
+		panel.OverlayShortcut(0, ui.KeyBack, func() { open.Set(false) })
 		handle := ui.Box().Label("下滑关闭").Style(s.Width(120), s.Height(28), s.AlignSelf(s.Center), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorGrab))
 		mobileSheetDrag(handle, offset, func() { open.Set(false) })
 		handle.Children(func() {
@@ -334,7 +461,7 @@ func mobileSheetDrag(handle ui.Element, offset *ui.Animated, close func()) {
 	})
 }
 
-func (a *app) mobileSheetHeader(url, title, subtitle string) {
+func (a *app) mobileSheetHeader(url, title, subtitle string, trailing ...func()) {
 	p := a.pal
 	ui.Row().Style(s.Height(92), s.Gap(14), s.Align(s.Center), s.BorderColor(p.hairline), s.BorderWidth(0, 0, 1, 0)).Children(func() {
 		cover := ui.Box().Style(s.Width(52), s.Height(52), s.NoShrink(true), s.Radius(10), s.Overflow(s.Clip), s.Background(p.hover))
@@ -354,6 +481,9 @@ func (a *app) mobileSheetHeader(url, title, subtitle string) {
 				ui.Text(subtitle).Style(s.FontSize(12), s.TextColor(p.muted), s.SingleLine(true), s.Ellipsis("…"))
 			}
 		})
+		for _, fn := range trailing {
+			fn()
+		}
 	})
 }
 
@@ -430,7 +560,12 @@ func (a *app) mobileSongSheet() {
 		if tr == nil {
 			return
 		}
-		a.mobileSheetHeader(tr.Album.PicURL, tr.Name, tr.ArtistNames())
+		a.mobileSheetHeader(tr.Album.PicURL, tr.Name, tr.ArtistNames(), func() {
+			if a.profile == nil || tr.ID == 0 {
+				return
+			}
+			a.likeButton(tr, 21, a.pal.muted).Style(s.Width(44), s.Height(44), s.NoShrink(true), s.Margin(0, -6, 0, 0))
+		})
 		sub := ui.NewSignal("")
 		ui.DynamicOn(sub.Get, func(section string) {
 			ui.Column().Key(section).Style(s.Overflow(s.Scroll), s.Shrink(1), s.MinHeight(0), s.Enter(s.X(14), s.Opacity(0)), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 170 * time.Millisecond}, Pose: true, Opacity: true})).Children(func() {

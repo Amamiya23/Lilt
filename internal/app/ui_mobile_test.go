@@ -622,6 +622,65 @@ func TestMobileSongSheetScroll(t *testing.T) {
 	}
 }
 
+// Tapping the heart in the mobile song sheet header toggles like without dismissing the sheet.
+func TestMobileSongSheetLikeButton(t *testing.T) {
+	calls := make(chan bool, 4)
+	likeSong = func(id int64, like bool) error {
+		calls <- like
+		return nil
+	}
+	defer func() { likeSong = qqmusic.Like }()
+
+	a := catalogApp()
+	a.mobile = true
+	a.route = route{page: pageDaily}
+	a.daily = a.artists[7].profile.Songs
+	tt := ui.NewTester(a.view, 390, 800)
+	defer tt.Close()
+	tt.SetInsets(32, 0, 24, 0)
+
+	// Signed-out listeners do not see the like button in the song sheet header.
+	a.mobileSongMenu(&a.daily[0])
+	tt.Advance(time.Second)
+	if _, ok := tt.Find("喜欢"); ok {
+		t.Fatal("signed-out song sheet showed a like button")
+	}
+
+	// Sign in and reopen the sheet: tapping the heart toggles like in place.
+	a.songSheet.Set(nil)
+	tt.Advance(time.Second)
+	a.profile = &qqmusic.Profile{UserID: 1}
+	a.mobileSongMenu(&a.daily[0])
+	tt.Advance(time.Second)
+
+	if err := tt.Click("喜欢"); err != nil {
+		t.Fatal(err)
+	}
+	if !wait(t, calls, "like song request") {
+		t.Fatal("expected like=true request")
+	}
+	tt.Advance(time.Second)
+	if !a.isLiked(&a.daily[0]) {
+		t.Fatal("song was not marked liked")
+	}
+	if a.songSheet.Peek() == nil {
+		t.Fatal("tapping like dismissed the song sheet")
+	}
+	if err := tt.Click("取消喜欢"); err != nil {
+		t.Fatal(err)
+	}
+	if wait(t, calls, "unlike song request") {
+		t.Fatal("expected like=false request")
+	}
+	tt.Advance(time.Second)
+	if a.isLiked(&a.daily[0]) {
+		t.Fatal("song remained liked after tapping unlike")
+	}
+	if a.songSheet.Peek() == nil {
+		t.Fatal("tapping unlike dismissed the song sheet")
+	}
+}
+
 // Taps on labels and empty space must not open a menu or change the switch.
 func TestMobileSettingsTouch(t *testing.T) {
 	original := setThemeSource
