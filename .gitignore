@@ -10,8 +10,12 @@ mygo_windows_*.syso
 debug.log
 RELEASING.md
 
+# macOS metadata
+.DS_Store
+
 # Local development configuration
 /AGENTS.md
+/CLAUDE.md
 /.agents/*
 !/.agents/skills/
 /.agents/skills/*
