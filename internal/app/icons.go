@@ -38,8 +38,8 @@ const (
 	barRepeatPath      = `<path d="M3.5 11.5v-.8A4.2 4.2 0 0 1 7.7 6.5H20"/><path d="m17.4 3.8 2.9 2.7-2.9 2.7"/><path d="M20.5 12.5v.8a4.2 4.2 0 0 1-4.2 4.2H4"/><path d="m6.6 20.2-2.9-2.7 2.9-2.7"/>`
 	repeatPath         = `<path d="M3 11V10a4 4 0 0 1 4-4h14m-3-3 3 3-3 3M21 13v1a4 4 0 0 1-4 4H3m3 3-3-3 3-3"/>`
 	broadcastPath      = `<path d="M18.2 18.2a8.8 8.8 0 1 0-12.4 0"/><path d="M15.3 15.8a4.9 4.9 0 1 0-6.6 0"/><circle cx="12" cy="12" r="1.25" fill="currentColor" stroke="none"/>`
-	queueBackPath      = `<path d="M7 7V6a3 3 0 0 1 3-3h8a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3h-1"/>`
-	queuePlayPath      = `<path d="M8.5 11.4v5c0 .48.54.77.94.5l3.7-2.5a.58.58 0 0 0 0-.98l-3.7-2.5c-.4-.27-.94.02-.94.48Z" fill="currentColor" stroke="none"/>`
+	queueNoteHead      = `<ellipse cx="16.3" cy="17.6" rx="2.3" ry="1.9"/>`
+	queueNoteStem      = `<path d="M18.6 17.4V5.6c.5 1.7 1.6 2.7 3 3"/>`
 
 	speakerConePath = `<path d="M10.8 5.2a1 1 0 0 0-1.65-.75L6 7.5a1.6 1.6 0 0 1-1.05.4H3.8A1.3 1.3 0 0 0 2.5 9.2v5.6a1.3 1.3 0 0 0 1.3 1.3h1.15c.39 0 .76.14 1.05.4l3.15 3.05a1 1 0 0 0 1.65-.75Z"/>`
 )
@@ -88,11 +88,11 @@ var (
 		`<circle cx="12" cy="12" r="3"/>`,
 	)
 
-	// Stacked track cards and lyric quotes.
-	iconQueue, iconQueueActive = iconPair(
-		`<rect x="3" y="7" width="14" height="14" rx="3"/>`,
-		queueBackPath+queuePlayPath,
-	)
+	// Queue rows fade toward the note; selection brightens them and fills the head.
+	iconQueue       = strokeIcon(`<path d="M4 6.5h10" stroke-opacity=".4"/><path d="M4 11.5h8.5" stroke-opacity=".7"/><path d="M4 16.5h6"/>` + queueNoteHead + queueNoteStem)
+	iconQueueActive = activeIcon(`<path d="M4 6.5h10" stroke-opacity=".55"/><path d="M4 11.5h8.5" stroke-opacity=".8"/><path d="M4 16.5h6"/><g fill="currentColor">` + queueNoteHead + `</g>` + queueNoteStem)
+
+	// Lyric quotes.
 	iconLyrics, iconLyricsActive = iconPair(
 		`<path d="M6.8 4h10.4A3.8 3.8 0 0 1 21 7.8v6.4a3.8 3.8 0 0 1-3.8 3.8h-5.8L7 21v-3h-.2A3.8 3.8 0 0 1 3 14.2V7.8A3.8 3.8 0 0 1 6.8 4Z"/>`,
 		`<circle cx="9.2" cy="10.1" r="1.45" fill="currentColor" stroke="none"/><path d="M10.4 10.5c0 1.4-.7 2.5-1.9 3.1" stroke-width="1.6"/><circle cx="14.7" cy="10.1" r="1.45" fill="currentColor" stroke="none"/><path d="M15.9 10.5c0 1.4-.7 2.5-1.9 3.1" stroke-width="1.6"/>`,
