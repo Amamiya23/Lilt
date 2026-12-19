@@ -24,6 +24,8 @@ const (
 	pageDaily
 	pageCharts
 	pagePlaylist
+	pageLikedAlbums
+	pageRecent
 	pageSearch
 	pageFM
 	pageArtist
@@ -34,6 +36,7 @@ const (
 	pageSongShelf
 	pageSquare
 	pageLibrary
+	pageLocal
 )
 
 type route struct {
@@ -73,6 +76,7 @@ func (a *app) pageState() *pageScrollState {
 type app struct {
 	mobile            bool
 	songSheet         *ui.Signal[*qqmusic.Track]
+	playlistSheet     *ui.Signal[*mobilePlaylistSheetItem]
 	viewChanges       *ui.Signal[uint64]
 	artChanges        *ui.Signal[uint64]
 	commentsChanges   *ui.Signal[uint64]
@@ -240,10 +244,19 @@ type app struct {
 	cacheMoveEpoch                uint64
 	cacheMoveTimer                *time.Timer
 	update                        appUpdate
+	downloads                     *downloadManager
+	cachedTracks                  *cachedTrackStore
+	cachedTrackKey                string
 
 	restored      bool // playback picked up where it was left
 	sessionWrites sessionWriter
 	sessionDue    bool // a save of the session is due
+
+	recent        []recentPlay
+	recentLoaded  bool // the saved history was read (or absent)
+	recentLoading bool
+	playedKey     string // the last track recorded in the recent history
+	recentWrites  recentWriter
 }
 
 // viewRevision makes a binding follow changes to main-thread app data.
@@ -537,6 +550,8 @@ func (a *app) resumeMainWindow() {
 
 // playerChanged keeps every window in sync, including seeks while paused.
 func (a *app) playerChanged() {
+	a.rememberCurrentTrack()
+	a.notePlayback()
 	a.syncThumbnailBar()
 	if a.notch != nil {
 		a.notch.lyricRevision++
@@ -603,6 +618,7 @@ func (a *app) initPlayer() {
 	a.pl.PlaybackFade = func() bool { return a.settings.PlaybackFade }
 	a.pl.Cache = newSongCache(a.settings)
 	a.art.disk = a.pl.Cache
+	a.initLocalLibrary()
 	a.pl.Changed = a.playerChanged
 	a.volume = a.settings.Volume
 	a.pl.SetVolume(a.volume)
@@ -627,6 +643,7 @@ func Run() error {
 	a := newApp(mobile)
 	mygo.App.WhenReady(func() {
 		a.settings = loadSettings()
+		a.loadRecent()
 		if mobile {
 			a.prepareMobile()
 		} else {
@@ -660,6 +677,7 @@ func Run() error {
 		a.settings.Volume = a.volume
 		a.settings.save()
 		a.saveSession()
+		a.saveRecent()
 		qqmusic.FlushLoudnessCache()
 	})
 	// Windows leaves an icon in the notification area after its app until

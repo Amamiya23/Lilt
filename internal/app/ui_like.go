@@ -70,6 +70,10 @@ func (a *app) moreLikedAlbums(d *likedAlbumData) {
 }
 
 func (a *app) likedPlaylistPage(id int64) {
+	if a.mobile {
+		a.mobileLikedPlaylistPage(id)
+		return
+	}
 	pl := a.playlists[id]
 	content := route{page: pagePlaylist, id: id}
 	header := func() {
@@ -120,6 +124,12 @@ func (a *app) likedPlaylistPage(id int64) {
 		return
 	}
 	a.trackRowsWithKey(content, &a.likedScroll.songs, pl.Tracks, true, header)
+}
+
+func (a *app) likedAlbumsPage() {
+	if a.mobile {
+		a.mobileLikedAlbumsPage()
+	}
 }
 
 func (a *app) likedCollectionHeader(id int64) {
@@ -263,7 +273,7 @@ func (a *app) albumLikeAnswered(uid int64, d *albumData, liked bool, err error) 
 	d.liked, d.likeKnown = liked, true
 	// Re-read the collection next time; its ordering belongs to QQ Music.
 	a.likedAlbums = nil
-	if a.route.page == pagePlaylist && a.route.tab == 1 && a.isLikedPlaylist(a.route.id) {
+	if a.route.page == pageLikedAlbums || a.route.page == pagePlaylist && a.route.tab == 1 && a.isLikedPlaylist(a.route.id) {
 		a.loadLikedAlbums(false)
 	}
 }

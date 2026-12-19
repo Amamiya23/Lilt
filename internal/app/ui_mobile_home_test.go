@@ -198,7 +198,11 @@ func TestMobileHomeRecommendations(t *testing.T) {
 	a := catalogApp()
 	a.mobile = true
 	for i, name := range []string{"A", "B", "C", "D", "E", "F", "G", "H", "I"} {
-		a.recPlaylists = append(a.recPlaylists, qqmusic.Playlist{ID: int64(i + 1), Name: name, CoverURL: name})
+		pl := qqmusic.Playlist{ID: int64(i + 1), Name: name, CoverURL: name}
+		if i == 0 {
+			pl.PlayCount = 32000
+		}
+		a.recPlaylists = append(a.recPlaylists, pl)
 	}
 	for i, name := range []string{"推荐一", "推荐二", "推荐三", "推荐四", "推荐五", "推荐六"} {
 		a.featured = append(a.featured, qqmusic.Playlist{ID: int64(300 + i), Name: name})
@@ -223,6 +227,9 @@ func TestMobileHomeRecommendations(t *testing.T) {
 	if pts[0].X > 100 || pts[3].X < 390 {
 		t.Fatalf("strip cards are not one horizontal row: %v", pts[:4])
 	}
+	if !tt.HasText("3万") {
+		t.Fatal("home playlist card did not show its play count")
+	}
 	r, _ := tt.Find("A")
 	p := r.Center()
 	tt.FingerDown(p)
@@ -241,6 +248,34 @@ func TestMobileHomeRecommendations(t *testing.T) {
 	}
 	if a.route.page != pagePlaylist || a.route.id != 1 {
 		t.Fatalf("recommendation card opened %v", a.route)
+	}
+}
+
+// Holding a recommended song opens its action sheet without starting playback.
+func TestMobileHomeShelfLongPressMenu(t *testing.T) {
+	a := catalogApp()
+	a.mobile = true
+	a.profile = &qqmusic.Profile{UserID: 1, Nickname: "Amamiya"}
+	tracks := a.artists[7].profile.Songs[:5]
+	a.songShelves = &songShelfData{shelves: []qqmusic.SongShelf{{Title: "宝藏", Tracks: tracks}}}
+	tt := ui.NewTester(a.view, 390, 844)
+	defer tt.Close()
+	tt.Advance(time.Second)
+
+	r, ok := tt.Find(tracks[0].Name)
+	if !ok {
+		t.Fatal("recommended song card missing")
+	}
+	p := r.Center()
+	tt.FingerDown(p)
+	tt.Advance(650 * time.Millisecond)
+	tt.FingerUp(p)
+	tt.Frame()
+	if a.songSheet.Peek() == nil || a.songSheet.Peek().ID != tracks[0].ID {
+		t.Fatal("long press did not open the song sheet")
+	}
+	if a.pl.Current() != nil {
+		t.Fatal("long press started playback")
 	}
 }
 

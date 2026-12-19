@@ -51,21 +51,24 @@ func (a *app) mobileTrackSkeletonRows(s shimmer, h float32) {
 // mobileCollectionSkeleton matches mobileCollection's geometry on mobile so the
 // header and first track row do not jump when tracks finish loading.
 func (a *app) mobileCollectionSkeleton(s shimmer) {
-	ui.Row().Style(style.Align(style.Center), style.Gap(18), style.Padding(0, 6)).Children(func() {
-		s.bone(12).Style(style.Width(100), style.Height(100))
-		ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(7)).Children(func() {
-			s.text(12, 1.3).Style(style.Width(32))
-			s.text(21, 1.25).Style(style.Width(style.Percent(72)))
-			s.text(13, 1.3).Style(style.Width(44))
+	safe := ui.Current().SafeArea()
+	ui.Column().Style(
+		style.Width(style.Fill), style.Align(style.Center), style.MinWidth(0),
+		style.Dynamic(func() style.Attr { return style.Padding(safe.Get().Top+52, 0, 0, 0) }),
+	).Children(func() {
+		s.bone(18).Style(style.Width(156), style.Height(156))
+		s.text(22, 1.25).Style(style.Width(style.Percent(58)), style.Margin(14, 0, 0, 0))
+		s.text(13, 1.3).Style(style.Width(style.Percent(30)), style.Margin(5, 0, 0, 0))
+		ui.Row().Style(style.Width(style.Fill), style.Gap(12), style.Margin(16, 4, 18, 4), style.Align(style.Stretch)).Children(func() {
+			s.bone(999).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Height(44))
+			s.bone(999).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Height(44))
 		})
-	})
-	ui.Row().Style(style.Gap(12), style.Padding(20, 6)).Children(func() {
-		s.bone(21).Style(style.Width(112), style.Height(42))
-		s.bone(21).Style(style.Width(112), style.Height(42))
 	})
 }
 
 func (a *app) mobileArtistHeaderSkeleton(s shimmer) {
 	a.mobileCollectionSkeleton(s)
-	s.bone(6).Style(style.Width(174), style.Height(28))
+	ui.Row().Style(style.Width(style.Fill), style.Justify(style.Center), style.Margin(0, 0, 14, 0)).Children(func() {
+		s.bone(6).Style(style.Width(174), style.Height(28))
+	})
 }

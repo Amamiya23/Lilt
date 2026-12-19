@@ -1,0 +1,310 @@
+package app
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"lilt/internal/qqmusic"
+)
+
+func addLocalDownload(t *testing.T, a *app, id int64, name string, audio []byte) downloadedTrack {
+	t.Helper()
+	path := filepath.Join(a.downloads.Directory(), strconv.FormatInt(id, 10)+"-exhigh.mp3")
+	if err := os.MkdirAll(a.downloads.Directory(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, audio, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	entry := downloadedTrack{
+		Track: qqmusic.Track{
+			ID:       id,
+			Name:     name,
+			Duration: 200000,
+			Artists:  []qqmusic.Artist{{Name: "歌手"}},
+		},
+		Quality:      "exhigh",
+		FilePath:     path,
+		Size:         int64(len(audio)),
+		DownloadedAt: time.Now(),
+		Format:       "mp3",
+		Ext:          ".mp3",
+	}
+	if err := a.downloads.Put(entry); err != nil {
+		t.Fatal(err)
+	}
+	return entry
+}
+
+func addLocalCache(t *testing.T, a *app, tr qqmusic.Track, audio []byte) {
+	t.Helper()
+	seedAppCache(t, a.pl.Cache, tr.ID, "exhigh", audio)
+	a.cachedTracks.remember(tr)
+}
+
+func pumpPosts(t *testing.T, posted <-chan func(), done func() bool) {
+	t.Helper()
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
+	first := true
+	for first || !done() {
+		first = false
+		select {
+		case fn := <-posted:
+			fn()
+		case <-timer.C:
+			t.Fatal("timed out waiting for posted UI work")
+		}
+	}
+}
+
+// The desktop sidebar opens Local & Downloads; switching tabs, playing,
+// deleting one download and clearing the cache all update the page state.
+func TestLocalDesktopPageActions(t *testing.T) {
+	a, _ := localTestApp(t)
+	stubPlayerLoads(a)
+	posted := make(chan func(), 16)
+	a.postFn = func(fn func()) { posted <- fn }
+	addLocalDownload(t, a, 1, "已下载歌曲", []byte("download-one"))
+	addLocalDownload(t, a, 2, "下载第二首", []byte("download-two"))
+	addLocalCache(t, a, qqmusic.Track{ID: 3, Name: "已缓存歌曲", Duration: 200000, Artists: []qqmusic.Artist{{Name: "歌手"}}}, []byte("cached-song"))
+	a.route = route{page: pageHome}
+
+	tt := ui.NewTester(a.view, 1180, 800)
+	defer tt.Close()
+	tt.Frame()
+	if err := tt.Click("本地与下载"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.route.page != pageLocal || a.root().page != pageLocal || len(a.history) != 0 {
+		t.Fatalf("sidebar navigation: route=%+v history=%+v", a.route, a.history)
+	}
+	if _, ok := tt.Find("2 首 · " + formatLocalSize(int64(len("download-one")+len("download-two")))); !ok {
+		t.Fatal("download storage summary missing")
+	}
+	if _, ok := tt.Find("已下载歌曲"); !ok {
+		t.Fatal("downloaded track row missing")
+	}
+
+	if err := tt.RightClick("已下载歌曲"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.ChooseMenuItem("删除下载"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if _, ok := a.downloadedTrack(1); ok {
+		t.Fatal("song menu did not delete the download")
+	}
+	if err := tt.Click("清空"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if rows, _ := a.downloadedLocalTracks(); len(rows) != 0 {
+		t.Fatalf("clear left downloads: %+v", rows)
+	}
+	if _, ok := tt.Find("暂无下载"); !ok {
+		t.Fatal("download empty state missing")
+	}
+
+	if err := tt.Click("已缓存"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.route.tab != 1 {
+		t.Fatalf("cache tab = %d", a.route.tab)
+	}
+	if err := tt.Click("已缓存歌曲"); err != nil {
+		t.Fatal(err)
+	}
+	if a.pl.Current() == nil || a.pl.Current().ID != 3 || len(a.pl.Queue()) != 1 {
+		t.Fatalf("cached row play: current=%v queue=%d", a.pl.Current(), len(a.pl.Queue()))
+	}
+	tt.Frame()
+	if err := tt.Click("清空"); err != nil {
+		t.Fatal(err)
+	}
+	pumpPosts(t, posted, func() bool { return !a.isCached(3) })
+	tt.Frame()
+	if rows, _ := a.cachedLocalTracks(); len(rows) != 0 {
+		t.Fatalf("cache clear left rows: %+v", rows)
+	}
+	if _, ok := tt.Find("暂无缓存"); !ok {
+		t.Fatal("cache empty state missing")
+	}
+}
+
+// The desktop song context menu starts a download and changes to remove it
+// once the file exists.
+func TestLocalDesktopSongMenuDownload(t *testing.T) {
+	a, _ := localTestApp(t)
+	stubPlayerLoads(a)
+	posted := make(chan func(), 16)
+	a.postFn = func(fn func()) { posted <- fn }
+	track := qqmusic.Track{ID: 31, Name: "菜单下载歌曲", Duration: 200000, Artists: []qqmusic.Artist{{Name: "歌手"}}}
+	a.recordRecent(track)
+	a.route = route{page: pageRecent}
+
+	originalResolve, originalDownload := resolveDownloadURL, downloadAudio
+	t.Cleanup(func() { resolveDownloadURL, downloadAudio = originalResolve, originalDownload })
+	resolveDownloadURL = func(context.Context, int64, string) (*qqmusic.Stream, error) {
+		return &qqmusic.Stream{URL: "https://audio.test/song", Size: 6, Level: "exhigh", Type: "mp3"}, nil
+	}
+	downloadAudio = func(_ context.Context, _ *qqmusic.Stream, path string) error {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			return err
+		}
+		return os.WriteFile(path, []byte("audio!"), 0o600)
+	}
+
+	tt := ui.NewTester(a.view, 1180, 800)
+	defer tt.Close()
+	tt.Frame()
+	if err := tt.RightClick(track.Name); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.ChooseMenuItem("下载歌曲"); err != nil {
+		t.Fatal(err)
+	}
+	runDownloadPosts(t, a, posted, track.ID)
+	if _, ok := a.downloadedTrack(track.ID); !ok {
+		t.Fatal("song menu did not download the track")
+	}
+	tt.Frame()
+	tt.Advance(250 * time.Millisecond)
+	if _, ok := tt.Find("下载完成"); !ok {
+		t.Fatal("download completion toast missing")
+	}
+	tt.Frame()
+	if err := tt.RightClick(track.Name); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.ChooseMenuItem("删除下载"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if _, ok := a.downloadedTrack(track.ID); ok {
+		t.Fatal("song menu did not remove the existing download")
+	}
+}
+
+// The mobile Local & Downloads page opens from My, plays a cached row, clears
+// the cache, and returns to the previous page.
+func TestLocalMobilePageActions(t *testing.T) {
+	a, _ := localTestApp(t)
+	a.mobile = true
+	stubPlayerLoads(a)
+	posted := make(chan func(), 16)
+	a.postFn = func(fn func()) { posted <- fn }
+	addLocalCache(t, a, qqmusic.Track{ID: 41, Name: "手机缓存歌曲", Duration: 200000, Artists: []qqmusic.Artist{{Name: "歌手"}}}, []byte("mobile-cache"))
+	a.route = route{page: pageLibrary}
+
+	tt := ui.NewTester(a.view, 390, 844)
+	tt.SetInsets(32, 0, 24, 0)
+	defer tt.Close()
+	tt.Frame()
+	if err := tt.Click("本地与下载"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
+	tt.Frame()
+	if a.route.page != pageLocal || a.root().page != pageLibrary || len(a.history) != 1 {
+		t.Fatalf("mobile navigation: route=%+v history=%+v", a.route, a.history)
+	}
+	if err := tt.Click("已缓存"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.route.tab != 1 {
+		t.Fatalf("mobile cache tab = %d", a.route.tab)
+	}
+	if err := tt.Click("手机缓存歌曲"); err != nil {
+		t.Fatal(err)
+	}
+	if a.pl.Current() == nil || a.pl.Current().ID != 41 || len(a.pl.Queue()) != 1 {
+		t.Fatalf("mobile cached row play: current=%v queue=%d", a.pl.Current(), len(a.pl.Queue()))
+	}
+	tt.Frame()
+	if err := tt.Click("清空"); err != nil {
+		t.Fatal(err)
+	}
+	pumpPosts(t, posted, func() bool { return !a.isCached(41) })
+	tt.Frame()
+	if _, ok := tt.Find("暂无缓存"); !ok {
+		t.Fatal("mobile cache empty state missing")
+	}
+	if err := tt.Click("返回"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
+	if a.route.page != pageLibrary || len(a.history) != 0 {
+		t.Fatalf("mobile back: route=%+v history=%+v", a.route, a.history)
+	}
+}
+
+// The mobile song sheet starts a download and closes back to the page.
+func TestLocalMobileSongSheetDownload(t *testing.T) {
+	a, _ := localTestApp(t)
+	a.mobile = true
+	stubPlayerLoads(a)
+	posted := make(chan func(), 16)
+	a.postFn = func(fn func()) { posted <- fn }
+	track := qqmusic.Track{ID: 51, Name: "手机菜单下载", Duration: 200000, Artists: []qqmusic.Artist{{Name: "歌手"}}}
+	a.recordRecent(track)
+	a.route = route{page: pageRecent}
+
+	originalResolve, originalDownload := resolveDownloadURL, downloadAudio
+	t.Cleanup(func() { resolveDownloadURL, downloadAudio = originalResolve, originalDownload })
+	resolveDownloadURL = func(context.Context, int64, string) (*qqmusic.Stream, error) {
+		return &qqmusic.Stream{URL: "https://audio.test/song", Size: 5, Level: "exhigh", Type: "mp3"}, nil
+	}
+	downloadAudio = func(_ context.Context, _ *qqmusic.Stream, path string) error {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			return err
+		}
+		return os.WriteFile(path, []byte("audio"), 0o600)
+	}
+
+	tt := ui.NewTester(a.view, 390, 844)
+	tt.SetInsets(32, 0, 24, 0)
+	defer tt.Close()
+	tt.Frame()
+	if err := tt.Click("歌曲操作"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
+	if err := tt.Click("下载歌曲"); err != nil {
+		t.Fatal(err)
+	}
+	runDownloadPosts(t, a, posted, track.ID)
+	if _, ok := a.downloadedTrack(track.ID); !ok {
+		t.Fatal("mobile song sheet did not download the track")
+	}
+	tt.Frame()
+	tt.Advance(250 * time.Millisecond)
+	if _, ok := tt.Find("下载完成"); !ok {
+		t.Fatal("mobile download completion toast missing")
+	}
+	tt.Advance(time.Second)
+	if a.songSheet.Peek() != nil {
+		t.Fatal("mobile song sheet stayed open")
+	}
+
+	if err := tt.Click("歌曲操作"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
+	if _, ok := tt.Find("正在下载…"); ok {
+		t.Fatal("completed download still shows progress label")
+	}
+	if _, ok := tt.Find("删除下载"); !ok {
+		t.Fatal("mobile song sheet did not switch to delete download")
+	}
+}

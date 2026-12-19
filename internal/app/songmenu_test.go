@@ -38,7 +38,6 @@ func TestSongMenuCopies(t *testing.T) {
 	for _, c := range []struct{ item, want string }{
 		{"复制歌名", "宝船"},
 		{"复制歌名和歌手", "宝船 - DOUDOU, 小明"},
-		{"复制链接", "https://y.qq.com/n/ryqq/songDetail/1859245776"},
 	} {
 		if err := tt.Click("更多"); err != nil {
 			t.Fatal(err)
@@ -72,11 +71,11 @@ func TestSongMenuOnRightClick(t *testing.T) {
 	if err := tt.RightClick("宝船"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("复制链接"); err != nil {
+	if err := tt.ChooseMenuItem("复制歌名"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if want := "https://y.qq.com/n/ryqq/songDetail/2"; copied != want {
+	if want := "宝船"; copied != want {
 		t.Errorf("copied %q, want %q", copied, want)
 	}
 	if a.pl.Current() != nil {

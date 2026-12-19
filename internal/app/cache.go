@@ -70,7 +70,12 @@ func (a *app) clearCache() {
 		go func() {
 			cache.Clear()
 			n := cache.Size()
-			a.post(func() { a.cacheMeasured(cache, n) })
+			a.post(func() {
+				if a.pl.Cache == cache && a.cachedTracks != nil {
+					a.cachedTracks.clear()
+				}
+				a.cacheMeasured(cache, n)
+			})
 		}()
 	}
 }

@@ -178,6 +178,9 @@ const (
 type Cache struct {
 	dir string
 
+	// OnKeep hears that a complete song has joined the cache.
+	OnKeep func(id int64, st qqmusic.Stream, path string)
+
 	mu           sync.Mutex
 	limit        int64 // in bytes; 0 keeps nothing
 	pendingBytes int64
@@ -190,6 +193,16 @@ type Cache struct {
 	scanMu       sync.Mutex          // serializes scans without blocking song finalization
 	pruneMu      sync.Mutex          // serializes each deletion with close, rename and reopen
 	published    map[string]struct{} // songs published during the current scan
+}
+
+// CachedSong is one complete song audio file in the cache.
+type CachedSong struct {
+	ID      int64
+	Key     string
+	Stream  qqmusic.Stream
+	Path    string
+	Size    int64
+	ModTime time.Time
 }
 
 // NewCache returns a cache in dir of limit bytes.
@@ -251,38 +264,141 @@ func keepable(level, ext string) bool {
 	return slices.Contains(qqmusic.Levels, level) && (ext == "mp3" || ext == "flac")
 }
 
-// lookup returns a song kept at level or a better one, open to read, with
-// its stream.
-func (c *Cache) lookup(id int64, level string) (*download, *qqmusic.Stream, bool) {
+func (c *Cache) songAt(id int64, level string) (CachedSong, bool) {
 	if c == nil {
-		return nil, nil, false
+		return CachedSong{}, false
+	}
+	key := cacheKey(id, level)
+	meta, err := os.ReadFile(filepath.Join(c.dir, key+".json"))
+	if err != nil {
+		return CachedSong{}, false
+	}
+	var st qqmusic.Stream
+	if json.Unmarshal(meta, &st) != nil || st.Level != level || !keepable(level, st.Type) {
+		return CachedSong{}, false
+	}
+	path := filepath.Join(c.dir, key+"."+st.Type)
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() || st.Size <= 0 || info.Size() != st.Size {
+		return CachedSong{}, false
+	}
+	return CachedSong{ID: id, Key: key, Stream: st, Path: path, Size: st.Size, ModTime: info.ModTime()}, true
+}
+
+func (c *Cache) bestSong(id int64) (CachedSong, bool) {
+	for i := len(qqmusic.Levels) - 1; i >= 0; i-- {
+		if song, ok := c.songAt(id, qqmusic.Levels[i]); ok {
+			return song, true
+		}
+	}
+	return CachedSong{}, false
+}
+
+// BestSong returns the best complete cached file for id.
+func (c *Cache) BestSong(id int64) (CachedSong, bool) {
+	return c.bestSong(id)
+}
+
+// HasSong reports whether a complete cached file exists for id.
+func (c *Cache) HasSong(id int64) bool {
+	_, ok := c.bestSong(id)
+	return ok
+}
+
+// ListSongs returns the complete song audio files in the cache.
+func (c *Cache) ListSongs() []CachedSong {
+	if c == nil {
+		return nil
+	}
+	entries, _ := os.ReadDir(c.dir)
+	out := make([]CachedSong, 0, len(entries))
+	for _, e := range entries {
+		ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(e.Name())), ".")
+		if ext != "mp3" && ext != "flac" {
+			continue
+		}
+		base := strings.TrimSuffix(e.Name(), filepath.Ext(e.Name()))
+		idText, level, ok := strings.Cut(base, "-")
+		if !ok {
+			continue
+		}
+		id, err := strconv.ParseInt(idText, 10, 64)
+		if err != nil || id <= 0 || !keepable(level, ext) {
+			continue
+		}
+		song, ok := c.songAt(id, level)
+		if !ok || song.Key+"."+song.Stream.Type != e.Name() {
+			continue
+		}
+		out = append(out, song)
+	}
+	slices.SortFunc(out, func(a, b CachedSong) int { return b.ModTime.Compare(a.ModTime) })
+	return out
+}
+
+// OpenSong opens a cached song at level or a better one.
+func (c *Cache) OpenSong(id int64, level string) (CachedSong, *os.File, bool) {
+	if c == nil {
+		return CachedSong{}, nil, false
 	}
 	at := max(slices.Index(qqmusic.Levels, level), 0)
 	for _, lv := range qqmusic.Levels[at:] {
-		key := cacheKey(id, lv)
-		meta, err := os.ReadFile(filepath.Join(c.dir, key+".json"))
-		if err != nil {
+		song, ok := c.songAt(id, lv)
+		if !ok {
 			continue
 		}
-		var st qqmusic.Stream
-		if json.Unmarshal(meta, &st) != nil || !keepable(lv, st.Type) {
-			continue
-		}
-		path := filepath.Join(c.dir, key+"."+st.Type)
-		f, err := os.Open(path)
+		f, err := os.Open(song.Path)
 		if err != nil {
 			continue
 		}
 		info, err := f.Stat()
-		if err != nil || st.Size <= 0 || info.Size() != st.Size {
+		if err != nil || !info.Mode().IsRegular() || info.Size() != song.Size {
 			f.Close()
 			continue
 		}
 		// Played now: the last to go.
-		touchLRU(path, info.ModTime())
-		return opened(f, st.Size), &st, true
+		touchLRU(song.Path, song.ModTime)
+		return song, f, true
 	}
-	return nil, nil, false
+	return CachedSong{}, nil, false
+}
+
+// RemoveSong removes every cached quality and metadata file for id.
+func (c *Cache) RemoveSong(id int64) bool {
+	if c == nil || id <= 0 {
+		return false
+	}
+	c.pruneMu.Lock()
+	defer c.pruneMu.Unlock()
+	entries, _ := os.ReadDir(c.dir)
+	prefix := strconv.FormatInt(id, 10) + "-"
+	removed := false
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasPrefix(e.Name(), prefix) {
+			continue
+		}
+		ext := strings.ToLower(filepath.Ext(e.Name()))
+		if ext != ".mp3" && ext != ".flac" {
+			continue
+		}
+		path := filepath.Join(c.dir, e.Name())
+		if os.Remove(path) == nil {
+			os.Remove(strings.TrimSuffix(path, filepath.Ext(path)) + ".json")
+			removed = true
+		}
+	}
+	return removed
+}
+
+// lookup returns a song kept at level or a better one, open to read, with
+// its stream.
+func (c *Cache) lookup(id int64, level string) (*download, *qqmusic.Stream, bool) {
+	song, f, ok := c.OpenSong(id, level)
+	if !ok {
+		return nil, nil, false
+	}
+	st := song.Stream
+	return opened(f, song.Size), &st, true
 }
 
 // LookupCover returns a cached cover image for url, refreshing its LRU timestamp.
@@ -641,22 +757,36 @@ func (c *Cache) part(st *qqmusic.Stream) *os.File {
 // Pruning waits until the download has reopened it and released its lock.
 func (c *Cache) keep(id int64, st *qqmusic.Stream, part string, n int64) (string, bool) {
 	c.pruneMu.Lock()
-	defer c.pruneMu.Unlock()
-	return c.keepLocked(id, st, part, n)
+	path, ok := c.keepLocked(id, st, part, n)
+	c.pruneMu.Unlock()
+	if ok {
+		c.notifyKeep(id, st, path)
+	}
+	return path, ok
 }
 
 // keepOpen closes, renames and reopens the file under pruneMu so a concurrent
 // prune or Clear cannot delete it before the download reopens it.
 func (c *Cache) keepOpen(id int64, st *qqmusic.Stream, file *os.File, n int64) (*os.File, string, bool, error) {
 	c.pruneMu.Lock()
-	defer c.pruneMu.Unlock()
 	part := file.Name()
 	if err := file.Close(); err != nil {
+		c.pruneMu.Unlock()
 		return nil, part, false, err
 	}
 	path, ok := c.keepLocked(id, st, part, n)
 	f, err := os.Open(path)
+	c.pruneMu.Unlock()
+	if ok {
+		c.notifyKeep(id, st, path)
+	}
 	return f, path, ok, err
+}
+
+func (c *Cache) notifyKeep(id int64, st *qqmusic.Stream, path string) {
+	if c.OnKeep != nil {
+		c.OnKeep(id, *st, path)
+	}
 }
 
 func (c *Cache) keepLocked(id int64, st *qqmusic.Stream, part string, n int64) (string, bool) {

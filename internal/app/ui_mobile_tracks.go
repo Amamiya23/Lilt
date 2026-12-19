@@ -1,6 +1,8 @@
 package app
 
 import (
+	"fmt"
+	"strings"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -47,53 +49,135 @@ func (a *app) mobileTrack(tracks []qqmusic.Track, i int, playing bool) ui.Elemen
 	return row
 }
 
-func (a *app) mobileCollection(kind, title, url string, songs []qqmusic.Track) {
+func mobileCollectionMeta(by string, songs []qqmusic.Track) string {
+	count := fmt.Sprintf("%d 首", len(songs))
+	if by = strings.TrimSpace(by); by != "" {
+		return by + " · " + count
+	}
+	return count
+}
+
+func (a *app) mobileCollection(kind, title, by, url string, songs []qqmusic.Track) {
 	p := a.pal
-	ui.Row().Style(s.Align(s.Center), s.Gap(18), s.Padding(0, 6)).Children(func() {
+	sized := qqmusic.Sized(url, 300)
+	var tintRevision *ui.Signal[uint64]
+	if sized != "" && kind != "收藏" && kind != "每日推荐" {
+		var release func()
+		tintRevision, release = a.art.watchURL(sized)
+		ui.OnCleanup(release)
+	}
+	tint := func() s.Color {
 		switch kind {
-		case "每日推荐":
-			a.dailyArt(a.dailyCardDate(ui.Current().Now()), 102)
 		case "收藏":
-			ui.Box().Style(s.Width(98), s.Height(98), s.Radius(14), s.Background(radixRed(p.dark, 8)), s.Align(s.Center), s.Justify(s.Center)).Children(func() { ui.Icon(iconHeartFill).Style(s.Width(42), s.Height(42), s.TextColor(radixPaper)) })
-		default:
-			a.cover(url, 300, 100, 12)
+			return radixRed(p.dark, 9)
+		case "每日推荐":
+			return radixGreen(p.dark, 9)
 		}
-		ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(7)).Children(func() {
-			if kind != title {
-				ui.Text(kind).Style(s.FontSize(12), s.TextColor(radixGreen(p.dark, 11)))
+		if tintRevision != nil {
+			tintRevision.Get()
+			if art := a.art.get(sized, artTint); art != nil && !art.failed && art.ready&artTint != 0 {
+				return art.tint
 			}
-			musicText(title).Style(s.FontSize(21), s.FontWeight(700), s.MaxLines(2))
-			ui.Textf("%d 首", len(songs)).Style(s.FontSize(13), s.TextColor(p.muted))
-		})
-	})
-	ui.Row().Style(s.Gap(12), s.Padding(20, 6)).Children(func() {
-		for shuffle, label := range []string{"播放全部", "随机播放"} {
-			icon, bg, fg := iconPlay, p.accent, p.onAccent
-			if shuffle == 1 {
-				icon, bg, fg = iconShuffle, radixSage(p.dark, 3), p.text
+		}
+		return radixSage(p.dark, 4)
+	}
+	alpha := float32(0.14)
+	if p.dark {
+		alpha = 0.20
+	}
+	artShadow := s.BoxShadow{Y: 10, Blur: 24, Spread: -6, Color: radixInk.Alpha(0.16)}
+	if p.dark {
+		artShadow.Color = radixInk.Alpha(0.36)
+	}
+	secondary, secondaryBorder := radixPaper, radixSage(p.dark, 5)
+	secondaryShadow := s.BoxShadow{Y: 2, Blur: 8, Spread: -2, Color: radixInk.Alpha(0.08)}
+	if p.dark {
+		secondary, secondaryBorder = radixSage(true, 3), radixPaper.Alpha(0.08)
+		secondaryShadow = s.BoxShadow{Y: 2, Blur: 10, Spread: -3, Color: radixInk.Alpha(0.24)}
+	}
+	safe := ui.Current().SafeArea()
+	playable := firstPlayable(songs)
+	ui.Box().Style(s.Width(s.Fill)).Children(func() {
+		ui.Box().Key("mobile-collection-wash").IgnoreInput(true).Style(
+			s.Position(s.Absolute), s.Top(-24), s.Bottom(0), s.Left(-12), s.Right(-12),
+			s.Dynamic(func() s.Attr {
+				color := tint()
+				return ui.GradientFill(ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
+					{Color: color.Alpha(alpha), At: 0},
+					{Color: color.Alpha(alpha * 0.72), At: 0.45},
+					{Color: color.Alpha(0), At: 1},
+				}})
+			}),
+		)
+		ui.Column().Style(
+			s.Width(s.Fill), s.Align(s.Center), s.MinWidth(0),
+			s.Dynamic(func() s.Attr { return s.Padding(safe.Get().Top+52, 0, 0, 0) }),
+		).Children(func() {
+			switch kind {
+			case "每日推荐":
+				a.dailyArt(a.dailyCardDate(ui.Current().Now()), 156)
+			case "收藏":
+				ui.Box().Style(
+					s.Width(156), s.Height(156), s.NoShrink(true), s.Radius(18),
+					s.Background(radixRed(p.dark, 9)), s.Shadow(artShadow),
+					s.Align(s.Center), s.Justify(s.Center),
+				).Children(func() {
+					ui.Icon(iconHeartFill).Style(s.Width(68), s.Height(68), s.TextColor(radixPaper))
+				})
+			default:
+				ui.Box().Style(
+					s.Width(156), s.Height(156), s.NoShrink(true), s.Radius(18),
+					s.Background(radixSage(p.dark, 3)), s.Shadow(artShadow),
+				).Children(func() { a.coverFill(url, 300, 18) })
 			}
-			i := firstPlayable(songs)
-			pillButton(icon, label, bg, fg).Style(s.Height(42)).Disabled(i < 0 || i >= len(songs) || !songs[i].Playable()).OnClick(func() {
-				if a.pl.Shuffle() != (shuffle == 1) {
-					a.pl.ToggleShuffle()
+			musicText(title).Style(
+				s.Width(s.Fill), s.Margin(14, 0, 0, 0),
+				s.FontSize(22), s.FontWeight(750), s.LineHeight(1.25),
+				s.TextAlign(s.Center), s.MaxLines(2), s.Ellipsis("…"),
+			)
+			musicText(mobileCollectionMeta(by, songs)).Style(
+				s.Width(s.Fill), s.Margin(5, 0, 0, 0),
+				s.FontSize(13), s.TextColor(p.muted),
+				s.TextAlign(s.Center), s.SingleLine(true), s.Ellipsis("…"),
+			)
+			ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Margin(16, 4, 18, 4), s.Align(s.Stretch)).Children(func() {
+				for shuffle, label := range []string{"播放全部", "随机播放"} {
+					var pill ui.Element
+					if shuffle == 0 {
+						pill = pillButton(iconPlay, label, p.accent, p.onAccent).Style(
+							s.Grow(1), s.Basis(0), s.MinWidth(0), s.Height(44), s.Justify(s.Center),
+						)
+					} else {
+						pill = pillButton(iconShuffle, label, secondary, p.text).Style(
+							s.Grow(1), s.Basis(0), s.MinWidth(0), s.Height(44), s.Justify(s.Center),
+							s.BorderWidth(1), s.BorderColor(secondaryBorder), s.Shadow(secondaryShadow),
+						)
+					}
+					pill.Disabled(playable < 0 || playable >= len(songs) || !songs[playable].Playable()).OnClick(func() {
+						if a.pl.Shuffle() != (shuffle == 1) {
+							a.pl.ToggleShuffle()
+						}
+						a.pl.PlayQueue(songs, playable)
+					})
 				}
-				a.pl.PlayQueue(songs, i)
 			})
-		}
+		})
 	})
 }
 
 func (a *app) mobileAlbumHeader(al *qqmusic.AlbumProfile) {
-	a.mobileCollection("专辑", al.Name, al.PicURL, al.Songs)
+	a.mobileCollection("专辑", al.Name, al.ArtistNames(), al.PicURL, al.Songs)
 }
 
 func (a *app) mobileArtistHeader(ar *qqmusic.ArtistProfile, songs []qqmusic.Track) {
-	a.mobileCollection("歌手", ar.Name, ar.PicURL, songs)
-	segmented(&a.artistTab, a.action(func() { a.loadArtist(ar.ID) }), "热门", "最新", "专辑")
+	a.mobileCollection("歌手", ar.Name, "", ar.PicURL, songs)
+	ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center), s.Margin(0, 0, 14, 0)).Children(func() {
+		segmented(&a.artistTab, a.action(func() { a.loadArtist(ar.ID) }), "热门", "最新", "专辑")
+	})
 }
 
 func (a *app) mobilePlaylistHeader(pl *qqmusic.Playlist) {
-	a.mobileCollection("歌单", pl.Name, pl.Cover(), pl.Tracks)
+	a.mobileCollection("歌单", pl.Name, pl.Creator.Nickname, pl.Cover(), pl.Tracks)
 }
 
 func (a *app) mobileLikedHeader(id int64) {
@@ -101,7 +185,7 @@ func (a *app) mobileLikedHeader(id int64) {
 	if pl := a.playlists[id]; pl != nil {
 		tracks = pl.Tracks
 	}
-	a.mobileCollection("收藏", "我喜欢", "", tracks)
+	a.mobileCollection("收藏", "我喜欢", "", "", tracks)
 }
 
 func (a *app) mobileDailyPage(loading bool, songs []qqmusic.Track) {
@@ -110,10 +194,228 @@ func (a *app) mobileDailyPage(loading bool, songs []qqmusic.Track) {
 		a.trackSkeleton(s, true, func() { a.mobileCollectionSkeleton(s) })
 		return
 	}
-	a.trackRows(songs, true, func() { a.mobileCollection("每日推荐", "每日推荐", "", songs) })
+	a.trackRows(songs, true, func() { a.mobileCollection("每日推荐", "每日推荐", "", "", songs) })
+}
+
+func mobileCollectionHeroPage(page pageKind) bool {
+	switch page {
+	case pagePlaylist, pageAlbum, pageArtist, pageDaily:
+		return true
+	default:
+		return false
+	}
+}
+
+func (a *app) mobileCollectionTopAction() {
+	switch a.route.page {
+	case pageAlbum:
+		if d := a.albums[a.route.id]; d != nil && d.album != nil {
+			a.mobileAlbumTopAction(d.album)
+		}
+	case pagePlaylist:
+		if pl := a.playlists[a.route.id]; pl != nil && !a.isLikedPlaylist(pl.ID) {
+			a.mobilePlaylistTopAction(pl)
+		}
+	}
+}
+
+func (a *app) mobileAlbumTopAction(al *qqmusic.AlbumProfile) {
+	d := a.albums[al.ID]
+	if d == nil || al.MID == "" {
+		return
+	}
+	p := a.pal
+	if a.profile != nil && (d.likeUID != a.profile.UserID || !d.likeKnown) {
+		label := "重试专辑收藏状态"
+		if d.likeLoading {
+			label = "正在读取专辑收藏状态"
+		}
+		a.mobileHeaderAction(iconReload, label, a.action(func() { a.loadAlbumLike(d) }), p.muted).
+			Disabled(d.likeLoading)
+		return
+	}
+	icon, label, color := iconHeart, "收藏专辑", p.text
+	if a.profile != nil && d.likeUID == a.profile.UserID && d.likeKnown && d.liked {
+		icon, label, color = iconHeartFill, "取消收藏专辑", radixRed(p.dark, 9)
+	}
+	a.mobileHeaderAction(icon, label, a.action(func() { a.toggleAlbumLike(d) }), color).
+		Disabled(d.likeLoading)
+}
+
+func (a *app) mobilePlaylistTopAction(pl *qqmusic.Playlist) {
+	if mine := a.editable(pl.ID); mine != nil {
+		a.mobileHeaderAction(iconMore, "更多", func() { a.mobilePlaylistMenuSheet(mine, true) })
+		return
+	}
+	if saved := a.savedPlaylist(pl.ID); saved != nil {
+		a.mobileHeaderAction(iconMore, "更多", func() { a.mobilePlaylistMenuSheet(saved, false) })
+	}
 }
 
 func (a *app) mobileSongMenu(tr *qqmusic.Track) { a.songSheet.Set(tr) }
+
+type mobilePlaylistSheetItem struct {
+	playlist *qqmusic.Playlist
+	mine     bool
+}
+
+func (a *app) mobilePlaylistMenuSheet(pl *qqmusic.Playlist, mine bool) {
+	if a.playlistSheet == nil {
+		a.playlistSheet = ui.NewSignal[*mobilePlaylistSheetItem](nil)
+	}
+	a.playlistSheet.Set(&mobilePlaylistSheetItem{playlist: pl, mine: mine})
+}
+
+func (a *app) mobileBottomSheet(open *ui.Signal[bool], content func()) {
+	c := ui.Current()
+	ui.DialogBase(open, func(back, panel ui.Element) {
+		p := a.pal
+		offset := ui.NewAnimated(0, playerSpring)
+		back.Style(s.Background(radixInk.Alpha(.45)), s.Justify(s.End), s.Enter(s.Opacity(0)), s.Exit(s.Opacity(0)), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 160 * time.Millisecond}, Opacity: true}))
+		panel.Style(s.Width(s.Fill), s.Background(p.bg), s.Radius(24, 24, 0, 0), ui.LivePose(ui.AnimatedPose{Y: offset}),
+			s.Enter(s.Y(90)), s.Exit(s.Y(90)), ui.Animate(&ui.Transition{Animation: playerSpring, ExitDuration: 160 * time.Millisecond, Pose: true}), s.Dynamic(func() s.Attr {
+				return s.Of(s.MaxHeight(c.Size().Get().Height*.8), s.Padding(0, 20, 8+c.SafeArea().Get().Bottom, 20))
+			}))
+		handle := ui.Box().Label("下滑关闭").Style(s.Width(120), s.Height(28), s.AlignSelf(s.Center), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorGrab))
+		mobileSheetDrag(handle, offset, func() { open.Set(false) })
+		handle.Children(func() {
+			ui.Box().Style(s.Width(42), s.Height(4), s.Radius(2), s.Background(p.hairline))
+		})
+		content()
+	})
+}
+
+func mobileSheetDrag(handle ui.Element, offset *ui.Animated, close func()) {
+	var startY, lastY float32
+	var velocity float32
+	var lastTime float64
+	var dragging bool
+	handle.DragAxis(s.Vertical).OnPointer(func(ev ui.PointerEvent) {
+		dy := ev.Window.Y - startY
+		switch ev.Kind {
+		case ui.PointerPress:
+			startY = ev.Window.Y - offset.Peek()
+			lastY, lastTime = ev.Window.Y, ev.Time
+			velocity = 0
+			dragging = false
+			offset.Jump(offset.Peek())
+		case ui.PointerMove:
+			if !dragging && dy <= 6 && dy >= -6 {
+				return
+			}
+			dragging = true
+			if dy < 0 {
+				dy = 0
+			}
+			offset.Jump(dy)
+			if ev.Time > lastTime {
+				if v := (ev.Window.Y - lastY) / float32(ev.Time-lastTime) * 1000; v > 0 {
+					velocity = v
+				}
+			}
+			lastY, lastTime = ev.Window.Y, ev.Time
+		case ui.PointerRelease:
+			if !dragging {
+				return
+			}
+			if ev.Time-lastTime > 120 {
+				velocity = 0
+			}
+			if dy > 64 || dy > 16 && velocity > 900 {
+				close()
+				return
+			}
+			offset.Set(0)
+		case ui.PointerCancel:
+			if dragging {
+				offset.Set(0)
+			}
+		}
+	})
+}
+
+func (a *app) mobileSheetHeader(url, title, subtitle string) {
+	p := a.pal
+	ui.Row().Style(s.Height(92), s.Gap(14), s.Align(s.Center), s.BorderColor(p.hairline), s.BorderWidth(0, 0, 1, 0)).Children(func() {
+		cover := ui.Box().Style(s.Width(52), s.Height(52), s.NoShrink(true), s.Radius(10), s.Overflow(s.Clip), s.Background(p.hover))
+		if url == "" {
+			cover.Style(s.Align(s.Center), s.Justify(s.Center))
+		}
+		cover.Children(func() {
+			if url != "" {
+				a.coverFill(url, 128, 10)
+				return
+			}
+			ui.Icon(iconNote).Style(s.Width(24), s.Height(24), s.TextColor(p.muted))
+		})
+		ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(4), s.Align(s.Start)).Children(func() {
+			musicText(title).Style(s.FontSize(16), s.FontWeight(650), s.SingleLine(true), s.TextColor(p.text), s.Ellipsis("…"))
+			if subtitle != "" {
+				ui.Text(subtitle).Style(s.FontSize(12), s.TextColor(p.muted), s.SingleLine(true), s.Ellipsis("…"))
+			}
+		})
+	})
+}
+
+func (a *app) mobileSheetAction(icon *ui.SVG, label string, danger bool, fn func()) ui.Element {
+	p := a.pal
+	color, iconColor := p.text, p.muted
+	if danger {
+		color = radixRed(p.dark, 11)
+		iconColor = color
+	}
+	b := ui.ButtonBase().Label(label).Style(
+		s.Height(56), s.NoShrink(true), s.Gap(18), s.Align(s.Center),
+		s.Radius(12), s.Padding(0, 10), s.Margin(0, -10, 0, -10), s.Pressed(s.Background(p.press)),
+	)
+	if fn != nil {
+		b.OnClick(a.action(fn))
+	}
+	b.Children(func() {
+		ui.Icon(icon).Style(s.Width(20), s.Height(20), s.TextColor(iconColor))
+		ui.Text(label).Style(s.FontSize(16), s.TextColor(color), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
+	})
+	return b
+}
+
+func (a *app) mobilePlaylistSheet() {
+	open := ui.NewSignal(false)
+	ui.Watch(a.playlistSheet.Get, func(target, _ *mobilePlaylistSheetItem) { open.Set(target != nil) })
+	ui.Watch(open.Get, func(on, _ bool) {
+		if !on {
+			a.playlistSheet.Set(nil)
+		}
+	})
+	a.mobileBottomSheet(open, func() {
+		target := a.playlistSheet.Peek()
+		if target == nil {
+			return
+		}
+		pl := target.playlist
+		count := pl.TrackCount
+		if count == 0 {
+			count = len(pl.Tracks)
+		}
+		a.mobileSheetHeader(pl.Cover(), pl.Name, fmt.Sprintf("%d 首", count))
+		ui.Column().Style(s.Overflow(s.Scroll), s.Shrink(1), s.MinHeight(0)).Children(func() {
+			if target.mine {
+				a.mobileSheetAction(iconEdit, "重命名", false, func() {
+					open.Set(false)
+					a.startRename(pl)
+				})
+				a.mobileSheetAction(iconTrash, "删除歌单", true, func() {
+					open.Set(false)
+					a.confirmDelete(pl)
+				})
+				return
+			}
+			a.mobileSheetAction(iconHeart, "取消收藏", true, func() {
+				open.Set(false)
+				a.confirmUnfavorite(pl)
+			})
+		})
+	})
+}
 
 func (a *app) mobileSongSheet() {
 	open := ui.NewSignal(false)
@@ -123,28 +425,17 @@ func (a *app) mobileSongSheet() {
 			a.songSheet.Set(nil)
 		}
 	})
-	c := ui.Current()
-	ui.DialogBase(open, func(back, panel ui.Element) {
+	a.mobileBottomSheet(open, func() {
 		tr := a.songSheet.Peek()
 		if tr == nil {
 			return
 		}
-		p := a.pal
-		back.Style(s.Background(radixInk.Alpha(.45)), s.Justify(s.End), s.Enter(s.Opacity(0)), s.Exit(s.Opacity(0)), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 160 * time.Millisecond}, Opacity: true}))
-		panel.Style(s.Width(s.Fill), s.Background(p.bg), s.Radius(24, 24, 0, 0),
-			s.Enter(s.Y(90)), s.Exit(s.Y(90)), ui.Animate(&ui.Transition{Animation: playerSpring, ExitDuration: 160 * time.Millisecond, Pose: true}), s.Dynamic(func() s.Attr {
-				return s.Of(s.MaxHeight(c.Size().Get().Height*.8), s.Padding(12, 20, 8+c.SafeArea().Get().Bottom, 20))
-			}))
-		ui.Box().Style(s.Width(42), s.Height(4), s.Radius(2), s.AlignSelf(s.Center), s.Background(p.hairline))
-		ui.Row().Style(s.Height(92), s.Gap(14), s.Align(s.Center), s.BorderColor(p.hairline), s.BorderWidth(0, 0, 1, 0)).Children(func() { a.mobileTrackInfo(tr, 52, p.text, tr.ArtistNames()) })
+		a.mobileSheetHeader(tr.Album.PicURL, tr.Name, tr.ArtistNames())
 		sub := ui.NewSignal("")
 		ui.DynamicOn(sub.Get, func(section string) {
 			ui.Column().Key(section).Style(s.Overflow(s.Scroll), s.Shrink(1), s.MinHeight(0), s.Enter(s.X(14), s.Opacity(0)), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 170 * time.Millisecond}, Pose: true, Opacity: true})).Children(func() {
 				item := func(icon *ui.SVG, label string, fn func()) {
-					ui.ButtonBase().Label(label).Style(s.Height(56), s.NoShrink(true), s.Gap(18), s.Align(s.Center)).OnClick(a.action(fn)).Children(func() {
-						ui.Icon(icon).Style(s.Width(20), s.Height(20), s.TextColor(p.muted))
-						ui.Text(label).Style(s.FontSize(16), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
-					})
+					a.mobileSheetAction(icon, label, false, fn)
 				}
 				action := func(icon *ui.SVG, label string, fn func()) { item(icon, label, func() { open.Set(false); fn() }) }
 				if section != "" {
@@ -154,7 +445,6 @@ func (a *app) mobileSongSheet() {
 				case "复制":
 					action(iconNote, "复制歌名", func() { copyText(tr.Name) })
 					action(iconUser, "复制歌名和歌手", func() { copyText(tr.Name + " - " + tr.ArtistNames()) })
-					action(iconLink, "复制链接", func() { copyText(tr.URL()) })
 				case "添加到歌单":
 					action(iconPlus, "新建歌单", func() { a.newPlaylist(tr) })
 					for _, pl := range a.mine {
@@ -165,6 +455,19 @@ func (a *app) mobileSongSheet() {
 				default:
 					if tr.Playable() {
 						action(iconPlayNext, "下一首播放", func() { a.pl.PlayNext(*tr); a.toast = "已设为下一首播放" })
+					}
+					label, disabled, run := a.songDownloadAction(tr)
+					icon := iconDownload
+					if label == "删除下载" {
+						icon = iconTrash
+					}
+					download := a.mobileSheetAction(icon, label, false, nil)
+					download.Disabled(disabled)
+					if run != nil {
+						download.OnClick(a.action(func() { open.Set(false); run() }))
+					}
+					if a.route.page == pageLocal && a.route.tab == 1 && a.isCached(tr.ID) {
+						action(iconTrash, "移除缓存", func() { a.removeCachedTrack(tr.ID) })
 					}
 					item(iconCopy, "复制", func() { sub.Set("复制") })
 					for _, artist := range tr.Artists {

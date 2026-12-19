@@ -273,6 +273,8 @@ func (a *app) load(r route) {
 		if r.tab == 1 && a.isLikedPlaylist(r.id) {
 			a.loadLikedAlbums(false)
 		}
+	case pageLikedAlbums:
+		a.loadLikedAlbums(false)
 	case pageSearch:
 		a.loadSearch(r, false)
 	case pageArtist:
@@ -287,6 +289,10 @@ func (a *app) load(r route) {
 		a.measureCache()
 		if a.mobile {
 			a.mobileEnterSettings()
+		}
+	case pageLibrary:
+		if a.mobile {
+			a.mobileEnterLibrary()
 		}
 	case pageSquare:
 		a.loadSquare()
@@ -382,6 +388,8 @@ func (a *app) sidebar() {
 				a.navItem(iconSearch, iconSearchActive, "搜索", route{page: pageSearch}, allowHover, navGlide)
 				a.navItem(iconRadio, iconRadioActive, "电台", route{page: pageFM}, allowHover, navGlide)
 				a.navItem(iconCharts, iconChartsActive, "排行榜", route{page: pageCharts}, allowHover, navGlide)
+				a.navItem(iconRecent, iconRecentActive, "最近播放", route{page: pageRecent}, allowHover, navGlide)
+				a.navItem(iconDownload, iconDownloadActive, "本地与下载", route{page: pageLocal}, allowHover, navGlide)
 				a.navItem(iconPurchased, iconPurchasedActive, "已购音乐", route{page: pagePurchased, tab: purchasedAlbums}, allowHover, navGlide)
 				a.myPlaylists("我的歌单", a.mine, true, &a.mineCollapsed, allowHover, navGlide)
 				a.myPlaylists("收藏的歌单", a.saved, false, &a.savedCollapsed, allowHover, navGlide)
@@ -709,6 +717,12 @@ func (a *app) renderContent() {
 		a.chartsPage()
 	case pagePlaylist:
 		a.playlistPage()
+	case pageLikedAlbums:
+		a.likedAlbumsPage()
+	case pageRecent:
+		a.recentPage()
+	case pageLocal:
+		a.localPage()
 	case pageSearch:
 		a.searchPage()
 	case pageFM:

@@ -22,6 +22,7 @@ func (a *app) startMobile() {
 	mygo.Power.OnSuspend(func() {
 		a.suspendMainWindow()
 		a.saveSession()
+		a.saveRecent()
 	})
 	mygo.Power.OnResume(func() {
 		a.resumeMainWindow()

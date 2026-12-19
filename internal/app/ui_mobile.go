@@ -4,18 +4,82 @@ import (
 	"math"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/glass"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"lilt/internal/qqmusic"
 )
 
+const (
+	mobileStatusScrimFeather float32 = 32
+	mobileStatusScrimFade    float32 = 44
+	mobileStatusScrimTint    float32 = 0.16
+)
+
+var setSystemBarStyle = mygo.SystemBars.SetStyle
+
+func mobileStatusScrimHeight(top float32) float32 {
+	return top + mobileStatusScrimFeather
+}
+
+func mobileStatusScrimOpacity(scrollY float32) float32 {
+	return smoothstep(0, mobileStatusScrimFade, scrollY)
+}
+
+// mobileStatusScrim is the masked blur across the top edge, as on a page
+// whose content scrolls under the status bar: the page's own color at 16%
+// over content blurred by 8 and faded to nothing below the status area.
+// Pages whose header scrolls with the content keep it off at rest and ease
+// it in, so the untouched header stays crisp; pages with a fixed header pass
+// nil and keep it on beneath their controls.
+func (a *app) mobileStatusScrim(scroll *ui.ScrollState) ui.Element {
+	safe := ui.Current().SafeArea()
+	edge := ui.Box().Key("mobile-status-scrim").PassThrough(true).Style(
+		s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0),
+		s.Dynamic(func() s.Attr { return s.Height(mobileStatusScrimHeight(safe.Get().Top)) }),
+		ui.LiveOpacity(func() float32 {
+			if scroll == nil {
+				return 1
+			}
+			return mobileStatusScrimOpacity(scroll.Y())
+		}),
+	).Material(glass.Blur{
+		Radius: 8,
+		Mask:   &ui.LinearGradient{From: radixInk, To: s.Transparent, Angle: 180},
+	}).Draw(func(p *ui.Painter, r ui.Rect) {
+		bg := a.pal.bg
+		p.FillGradient(r, ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
+			{Color: bg.Alpha(mobileStatusScrimTint), At: 0},
+			{Color: bg.Alpha(mobileStatusScrimTint * 0.75), At: 0.25},
+			{Color: bg.Alpha(mobileStatusScrimTint * 0.5), At: 0.5},
+			{Color: bg.Alpha(mobileStatusScrimTint * 0.25), At: 0.75},
+			{Color: bg.Alpha(0), At: 1},
+		}}, 0)
+	})
+	ui.Effect(func() {
+		a.viewRevision()
+		edge.Repaint()
+	})
+	return edge
+}
+
+func (a *app) mobileSystemBarStyle() mygo.BarStyle {
+	a.viewRevision()
+	if a.npOpenTarget() {
+		return mygo.BarStyleLight
+	}
+	return mygo.BarStyleAuto
+}
+
 func (a *app) mobileView() {
 	c := ui.Current()
 	a.songSheet = ui.NewSignal[*qqmusic.Track](nil)
+	a.playlistSheet = ui.NewSignal[*mobilePlaylistSheetItem](nil)
 	mode := ui.NewSignal(0)
 	a.collectionTabs = ui.NewAnimated(float32(a.route.tab), segmentMotion)
 	ui.Watch(func() route { a.viewRevision(); return a.route }, func(r, _ route) { a.collectionTabs.Jump(float32(r.tab)) })
+	ui.Watch(a.mobileSystemBarStyle, func(style, _ mygo.BarStyle) { setSystemBarStyle(style) })
 	ui.Watch(func() string {
 		a.viewRevision()
 		if a.pl.Current() == nil {
@@ -47,7 +111,6 @@ func (a *app) mobileView() {
 	// Keep the page behind the player only while it is actually visible.
 	reveal := ui.NewAnimated(b2f(a.npOpenTarget()), playerSpring)
 	ui.Watch(a.npOpenTarget, func(open, _ bool) { reveal.Set(b2f(open)) })
-	safe := c.SafeArea()
 	ui.Show(func() bool { return !a.npOpenTarget() || reveal.Get() < 1 }, func() {
 		ui.Column().Style(fullPlaybackLayer(), s.Background(func() s.Color { a.viewRevision(); return a.pal.bg })).Children(func() {
 			a.mobilePageShell().Children(func() {
@@ -83,35 +146,21 @@ func (a *app) mobileView() {
 							case pageSearch:
 								a.searchPage()
 							default:
-								a.mobileTitle()
-								a.renderContent()
+								if mobileCollectionHeroPage(a.route.page) {
+									ui.Box().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
+										ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+											a.renderContent()
+										})
+										a.mobileStatusScrim(nil)
+										a.mobileTitle()
+									})
+								} else {
+									a.mobileTitle()
+									a.renderContent()
+								}
 							}
 						})
 					})
-				})
-			})
-			// A tall progressive blur blends scrolled content into the page
-			// beneath the status bar, with a gentle color fade and no hard edge.
-			ui.Show(func() bool { return safe.Get().Top > 0 }, func() {
-				edge := ui.Box().PassThrough(true).Style(
-					s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0),
-					s.Dynamic(func() s.Attr { return s.Height(safe.Get().Top + 96) }),
-				).Material(glass.Blur{
-					Radius: 12,
-					Mask:   &ui.LinearGradient{From: radixInk, To: s.Transparent, Angle: 180},
-				}).Draw(func(p *ui.Painter, r ui.Rect) {
-					bg := a.pal.bg
-					p.FillGradient(r, ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
-						{Color: bg.Alpha(0.52), At: 0},
-						{Color: bg.Alpha(0.36), At: 0.3},
-						{Color: bg.Alpha(0.16), At: 0.6},
-						{Color: bg.Alpha(0.04), At: 0.85},
-						{Color: bg.Alpha(0), At: 1},
-					}}, 0)
-				})
-				ui.Effect(func() {
-					a.viewRevision()
-					edge.Repaint()
 				})
 			})
 			ui.DynamicOn(func() bool { a.viewRevision(); return a.pal.dark }, func(bool) { a.mobileDock(mode) })
@@ -121,6 +170,7 @@ func (a *app) mobileView() {
 		a.mobilePlayer(mode, reveal)
 	})
 	a.mobileSongSheet()
+	a.mobilePlaylistSheet()
 	ui.DynamicOn(func() bool { a.viewRevision(); return a.pal.dark }, func(bool) {
 		a.loginDialog()
 		a.signOutDialog()
@@ -181,7 +231,20 @@ func (a *app) mobilePageShell() ui.Element {
 
 func (a *app) mobileTitle() {
 	safe := ui.Current().SafeArea()
-	title := map[pageKind]string{pageSettings: "设置", pageDaily: "每日推荐", pagePlaylist: "歌单", pageArtist: "歌手", pageAlbum: "专辑", pageUser: "个人主页", pagePurchased: "已购音乐", pageSongShelf: "歌曲推荐"}[a.route.page]
+	if mobileCollectionHeroPage(a.route.page) {
+		ui.Column().PassThrough(true).Style(
+			s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0),
+			s.Dynamic(func() s.Attr { return s.Padding(safe.Get().Top, 0, 0, 0) }),
+		).Children(func() {
+			ui.Row().PassThrough(true).Style(s.Align(s.Center), s.Height(50), s.Padding(0, 6)).Children(func() {
+				a.mobileHeaderAction(iconBack, "返回", a.back)
+				ui.Spacer()
+				a.mobileCollectionTopAction()
+			})
+		})
+		return
+	}
+	title := map[pageKind]string{pageSettings: "设置", pageDaily: "每日推荐", pagePlaylist: "歌单", pageLikedAlbums: "收藏的专辑", pageRecent: "最近播放", pageLocal: "本地与下载", pageArtist: "歌手", pageAlbum: "专辑", pageUser: "个人主页", pagePurchased: "已购音乐", pageSongShelf: "歌曲推荐"}[a.route.page]
 	if a.route.page == pagePlaylist && a.isLikedPlaylist(a.route.id) {
 		title = "我喜欢"
 	}
@@ -197,7 +260,7 @@ func (a *app) mobileTitle() {
 const (
 	mobileBarHeight = 54
 	mobileBottom    = 12
-	mobileNavWidth  = 114
+	mobileNavWidth  = 166
 )
 
 func (a *app) mobileBottomInset() float32 {
@@ -221,6 +284,34 @@ func (a *app) mobileToastInsets(npOpen bool) (left, bottom float32) {
 
 func (a *app) mobileDialogBack(panel ui.Element, close func()) {
 	panel.OverlayShortcut(0, ui.KeyBack, close)
+}
+
+// mobileHeaderAction is the circular elevated button at the right of a root
+// mobile header, shared by Library's settings and collection headers.
+func (a *app) mobileHeaderAction(icon *ui.SVG, label string, onClick func(), tint ...s.Color) ui.Element {
+	p := a.pal
+	fill, rim := radixPaper.Alpha(0.94), radixSage(false, 5)
+	shadow := s.BoxShadow{Y: 3, Blur: 10, Spread: -3, Color: radixInk.Alpha(0.10)}
+	if p.dark {
+		fill, rim = radixSage(true, 3).Alpha(0.92), white.Alpha(0.14)
+		shadow = s.BoxShadow{Y: 4, Blur: 12, Spread: -3, Color: radixInk.Alpha(0.28)}
+	}
+	color := p.text
+	if len(tint) > 0 {
+		color = tint[0]
+	}
+	b := ui.ButtonBase().Label(label).Style(
+		s.Width(40), s.Height(40), s.Radius(999), s.NoShrink(true),
+		s.Align(s.Center), s.Justify(s.Center), s.TextColor(color),
+		s.Background(fill), s.BorderWidth(1), s.BorderColor(rim),
+		s.Shadow(shadow), s.Pressed(s.Scale(0.94)),
+		ui.Animate(&ui.Transition{Animation: ui.Snappy, Colors: true, Pose: true}),
+	)
+	b.Children(func() { ui.Icon(icon).Style(s.Width(18), s.Height(18)) })
+	if onClick != nil {
+		b.OnClick(onClick)
+	}
+	return b
 }
 
 func (a *app) mobileProfileHeaderSize() (size, font float32) {
@@ -273,6 +364,7 @@ var mobileTabs = [...]struct {
 	page       pageKind
 }{
 	{"首页", iconHome, iconHomeActive, pageHome},
+	{"搜索", iconSearch, iconSearchActive, pageSearch},
 	{"我的", iconLibrary, iconLibraryActive, pageLibrary},
 }
 
@@ -410,7 +502,7 @@ func (a *app) mobileMini(mode *ui.Signal[int]) {
 	})
 	mini.Style(s.Gap(4), s.NoShrink(true), s.Width(func() s.Length {
 		w := c.Size().Get().Width
-		return s.Px(min(204, max(168, w-16*2-mobileNavWidth-14)))
+		return s.Px(min(204, max(152, w-16*2-mobileNavWidth-14)))
 	}))
 }
 

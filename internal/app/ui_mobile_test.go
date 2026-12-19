@@ -1,6 +1,7 @@
 package app
 
 import (
+	"image/color"
 	"os"
 	"strconv"
 	"testing"
@@ -13,6 +14,238 @@ import (
 	"lilt/internal/player"
 	"lilt/internal/qqmusic"
 )
+
+// The status-bar scrim fades in with scroll on Home and Library, stays on for pages whose controls sit over it, and fades out below the status area.
+func TestMobileStatusScrim(t *testing.T) {
+	const (
+		top        float32 = 44
+		scrollMid  float32 = 12
+		scrollFull float32 = 44
+	)
+	channelDelta := func(a, b uint8) int {
+		if a > b {
+			return int(a - b)
+		}
+		return int(b - a)
+	}
+	delta := func(c, base color.RGBA) int {
+		return channelDelta(c.R, base.R) + channelDelta(c.G, base.G) + channelDelta(c.B, base.B)
+	}
+	render := func(t *testing.T, page pageKind, persistent bool) (*ui.Tester, ui.Element, *ui.ScrollState) {
+		t.Helper()
+		a := newTestApp()
+		a.mobile = true
+		a.route = route{page: page}
+		a.pal = paletteForDark(false)
+		scroll := a.pageState().scroll
+		background := radixRed(false, 9)
+		var scrim ui.Element
+		tt := ui.NewTester(func() {
+			ui.Column().Style(fullPlaybackLayer(), s.Background(background)).Children(func() {
+				if persistent {
+					scrim = a.mobileStatusScrim(nil)
+					return
+				}
+				ui.ScrollView().Scrollbars(false).TrackScroll(scroll).Style(
+					s.Width(s.Fill), s.Height(s.Fill), s.Background(background),
+				).Children(func() {
+					ui.Box().Style(s.Width(s.Fill), s.Height(2000), s.Background(background))
+				})
+				scrim = a.mobileStatusScrim(scroll)
+			})
+		}, 390, 844)
+		t.Cleanup(tt.Close)
+		tt.SetInsets(top, 0, 0, 0)
+		tt.Frame()
+		tt.Frame()
+		return tt, scrim, scroll
+	}
+	scrollTo := func(t *testing.T, tt *ui.Tester, scroll *ui.ScrollState, y float32) {
+		t.Helper()
+		scroll.ScrollTo(0, y)
+		tt.Frame()
+		tt.Frame()
+		if got := scroll.Y(); got != y {
+			t.Fatalf("scrollY = %.1f, want %.1f", got, y)
+		}
+	}
+	for _, tc := range []struct {
+		name   string
+		page   pageKind
+		button string
+	}{
+		{"library", pageLibrary, "设置"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tt, scrim, scroll := render(t, tc.page, false)
+			rest := tt.Image()
+			base := rest.RGBAAt(20, 800)
+			if got := scrim.Bounds().H; got != mobileStatusScrimHeight(top) {
+				t.Fatalf("scrim height = %.1f, want %.1f", got, mobileStatusScrimHeight(top))
+			}
+			for _, y := range []int{4, int(top), int(top + 14), int(top + mobileStatusScrimFeather - 1)} {
+				if got := rest.RGBAAt(20, y); got != base {
+					t.Fatalf("unscrolled scrim changed pixel at y=%d: got %v, want %v", y, got, base)
+				}
+			}
+			if mobileStatusScrimOpacity(0) != 0 {
+				t.Fatal("scrim opacity at the top is not zero")
+			}
+			if mobileStatusScrimOpacity(scrollFull) != 1 {
+				t.Fatal("scrim opacity did not reach full strength")
+			}
+
+			scrollTo(t, tt, scroll, scrollMid)
+			mid := tt.Image().RGBAAt(20, 8)
+			if delta(mid, base) == 0 {
+				t.Fatal("scrim did not fade in while scrolling")
+			}
+			scrollTo(t, tt, scroll, scrollFull)
+			full := tt.Image()
+			fullTop := full.RGBAAt(20, 8)
+			if delta(fullTop, base) <= delta(mid, base) {
+				t.Fatal("scrim opacity did not ramp toward full strength")
+			}
+			feather := full.RGBAAt(20, int(top+mobileStatusScrimFeather/2))
+			if delta(feather, base) == 0 || delta(feather, base) >= delta(fullTop, base) {
+				t.Fatal("scrim feather did not fade toward transparent")
+			}
+			if got := full.RGBAAt(20, int(top+mobileStatusScrimFeather)); got != base {
+				t.Fatalf("scrolled scrim reached pixel below band: got %v, want %v", got, base)
+			}
+			tt.Advance(500 * time.Millisecond)
+			before := tt.Stats().Frames
+			tt.Advance(500 * time.Millisecond)
+			if frames := tt.Stats().Frames - before; frames != 0 {
+				t.Fatalf("idle scrim painted %d frames", frames)
+			}
+
+			actual := mobileBrowseFixture(tc.page)
+			actualTester := ui.NewTester(actual.view, 390, 844)
+			defer actualTester.Close()
+			actualTester.SetInsets(top, 0, 24, 0)
+			actualTester.Advance(time.Second)
+			actualTester.Frame()
+			button, ok := actualTester.Find(tc.button)
+			if !ok {
+				t.Fatalf("unscrolled header button %q was not rendered", tc.button)
+			}
+			img := actualTester.Image()
+			lo, hi := 255*3, 0
+			for y := int(button.Y); y < int(button.Y+button.H); y++ {
+				for x := int(button.X); x < int(button.X+button.W); x++ {
+					c := img.RGBAAt(x, y)
+					luma := int(c.R) + int(c.G) + int(c.B)
+					lo = min(lo, luma)
+					hi = max(hi, luma)
+				}
+			}
+			if actual.pageState().scroll.Y() != 0 || hi-lo < 400 {
+				t.Fatalf("unscrolled header button contrast %d..%d at scroll %.1f was obscured", lo, hi, actual.pageState().scroll.Y())
+			}
+		})
+	}
+	t.Run("persistent", func(t *testing.T) {
+		tt, scrim, _ := render(t, pageCharts, true)
+		rest := tt.Image()
+		base := rest.RGBAAt(20, 800)
+		if got := scrim.Bounds().H; got != mobileStatusScrimHeight(top) {
+			t.Fatalf("scrim height = %.1f, want %.1f", got, mobileStatusScrimHeight(top))
+		}
+		fullTop := rest.RGBAAt(20, 8)
+		if delta(fullTop, base) == 0 {
+			t.Fatal("persistent scrim did not show over content")
+		}
+		feather := rest.RGBAAt(20, int(top+mobileStatusScrimFeather/2))
+		if delta(feather, base) == 0 || delta(feather, base) >= delta(fullTop, base) {
+			t.Fatal("persistent scrim feather did not fade toward transparent")
+		}
+		if got := rest.RGBAAt(20, int(top+mobileStatusScrimFeather)); got != base {
+			t.Fatalf("persistent scrim reached pixel below band: got %v, want %v", got, base)
+		}
+		tt.Advance(500 * time.Millisecond)
+		before := tt.Stats().Frames
+		tt.Advance(500 * time.Millisecond)
+		if frames := tt.Stats().Frames - before; frames != 0 {
+			t.Fatalf("idle persistent scrim painted %d frames", frames)
+		}
+	})
+	t.Run("browse page", func(t *testing.T) {
+		actual := mobileBrowseFixture(pageCharts)
+		for len(actual.charts) < 30 {
+			c := actual.charts[len(actual.charts)%6]
+			c.ID += int64(len(actual.charts)) * 10
+			c.Name += "续"
+			actual.charts = append(actual.charts, c)
+		}
+		actualTester := ui.NewTester(actual.view, 390, 844)
+		defer actualTester.Close()
+		actualTester.SetInsets(top, 0, 24, 0)
+		actualTester.Advance(time.Second)
+		actualTester.Frame()
+		before := actualTester.Image().RGBAAt(20, 8)
+		scroll := actual.pageState().scroll
+		scroll.ScrollTo(0, 150)
+		actualTester.Frame()
+		actualTester.Frame()
+		after := actualTester.Image().RGBAAt(20, 8)
+		if delta(after, before) == 0 {
+			t.Fatalf("browse content did not scroll under the status scrim: scroll %.1f, before %v, after %v", scroll.Y(), before, after)
+		}
+	})
+	t.Run("hero page", func(t *testing.T) {
+		actual := likedLayoutApp()
+		actual.mobile = true
+		pl := *actual.playlists[7]
+		pl.ID, pl.SpecialType, pl.Name = 99, 0, "雨夜通勤歌单"
+		actual.playlists[99] = &pl
+		actual.route = route{page: pagePlaylist, id: 99}
+		actualTester := ui.NewTester(actual.view, 390, 844)
+		defer actualTester.Close()
+		actualTester.SetInsets(top, 0, 24, 0)
+		actualTester.Advance(time.Second)
+		actualTester.Frame()
+		before := actualTester.Image().RGBAAt(195, 8)
+		scroll := actual.pageState().tracks.scrollState()
+		scroll.ScrollTo(0, 200)
+		actualTester.Frame()
+		actualTester.Frame()
+		if delta(actualTester.Image().RGBAAt(195, 8), before) == 0 {
+			t.Fatalf("collection content did not scroll under the status scrim: scroll %.1f", scroll.Y())
+		}
+	})
+}
+
+// The player's dark backdrop asks for light system bar icons and restores the app's appearance on exit.
+func TestMobileSystemBarsFollowPlayer(t *testing.T) {
+	original := setSystemBarStyle
+	t.Cleanup(func() { setSystemBarStyle = original })
+	applied := mygo.BarStyle("")
+	setSystemBarStyle = func(style mygo.BarStyle) { applied = style }
+
+	a := queuePopupApp(2)
+	a.mobile = true
+	a.route = route{page: pageHome}
+	tt := ui.NewTester(a.view, 390, 844)
+	defer tt.Close()
+	tt.Advance(time.Second)
+	tt.Frame()
+	if applied != mygo.BarStyleAuto {
+		t.Fatalf("initial system bars style = %q, want auto", applied)
+	}
+	a.setNowPlaying(true)
+	tt.Advance(time.Second)
+	tt.Frame()
+	if applied != mygo.BarStyleLight {
+		t.Fatalf("player system bars style = %q, want light", applied)
+	}
+	a.setNowPlaying(false)
+	tt.Advance(time.Second)
+	tt.Frame()
+	if applied != mygo.BarStyleAuto {
+		t.Fatalf("restored system bars style = %q, want auto", applied)
+	}
+}
 
 // The mini player opens full playback and Back restores the original page.
 func TestMobilePlaybackNavigation(t *testing.T) {
@@ -154,16 +387,17 @@ func TestMobileDockClearance(t *testing.T) {
 	}
 }
 
-// The single-row dock centers the two-tab nav when idle and places the compact player beside it when a track is cued.
+// The single-row dock centers the three-tab nav when idle and places the compact player beside it when a track is cued.
 func TestMobileDockSingleRow(t *testing.T) {
 	a := mobileBrowseFixture(pageHome)
 	tt := ui.NewTester(a.view, 390, 844)
 	defer tt.Close()
 	tt.Advance(time.Second)
 	home, okHome := tt.Find("首页")
+	search, okSearch := tt.Find("搜索")
 	library, okLibrary := tt.Find("我的")
-	if !okHome || !okLibrary || home.Y+home.H/2 != library.Y+library.H/2 {
-		t.Fatalf("idle nav tabs not on one row: home %v (%v), library %v (%v)", home, okHome, library, okLibrary)
+	if !okHome || !okSearch || !okLibrary || home.Y+home.H/2 != search.Y+search.H/2 || search.Y+search.H/2 != library.Y+library.H/2 {
+		t.Fatalf("idle nav tabs not on one row: home %v (%v), search %v (%v), library %v (%v)", home, okHome, search, okSearch, library, okLibrary)
 	}
 	if center := (home.X + library.X + library.W) / 2; abs32(center-195) > 1 {
 		t.Fatalf("idle nav center %.1f, want 195", center)
@@ -177,9 +411,10 @@ func TestMobileDockSingleRow(t *testing.T) {
 	tt.Frame()
 	tt.Advance(time.Second)
 	home, okHome = tt.Find("首页")
+	search, okSearch = tt.Find("搜索")
 	mini, okMini := tt.Find("正在播放")
-	if !okHome || !okMini {
-		t.Fatalf("cued dock missing nav or mini player: nav %v, mini %v", okHome, okMini)
+	if !okHome || !okSearch || !okMini {
+		t.Fatalf("cued dock missing nav or mini player: nav %v, search %v, mini %v", okHome, okSearch, okMini)
 	}
 	if home.Y+home.H/2 != mini.Y+mini.H/2 {
 		t.Fatalf("nav and mini player not on the same row: nav %v, mini %v", home, mini)
@@ -193,8 +428,8 @@ func TestMobileDockSingleRow(t *testing.T) {
 	}
 }
 
-// The home header search button pushes a search sub-page whose back button returns to home,
-// including after submitting a search query (regression: searchFor called switchRoot and cleared history).
+// The bottom dock's search tab opens search as a root page whose back button returns home,
+// including after submitting a search query.
 func TestMobileHomeSearchNavigation(t *testing.T) {
 	a := mobileBrowseFixture(pageHome)
 	a.searches[route{page: pageSearch, query: "MyGO", kind: qqmusic.SearchSongs}] = &searchData{page: paged{loaded: true}}
@@ -205,13 +440,13 @@ func TestMobileHomeSearchNavigation(t *testing.T) {
 	if err := tt.Click("搜索"); err != nil {
 		t.Fatalf("open search: %v", err)
 	}
-	if a.route.page != pageSearch || a.route.query != "" || len(a.history) != 1 || a.history[0].page != pageHome {
-		t.Fatalf("search did not open as a home sub-page: route %v, history %v", a.route, a.history)
+	if a.route.page != pageSearch || a.route.query != "" || len(a.history) != 0 || a.root().page != pageSearch {
+		t.Fatalf("search did not open as a root tab: route %v, root %v, history %v", a.route, a.root(), a.history)
 	}
 	a.search("MyGO")
 	tt.Advance(time.Second)
-	if a.route.page != pageSearch || a.route.query != "MyGO" || len(a.history) != 1 || a.history[0].page != pageHome {
-		t.Fatalf("submitting search lost home history: route %v, history %v", a.route, a.history)
+	if a.route.page != pageSearch || a.route.query != "MyGO" || len(a.history) != 0 {
+		t.Fatalf("submitting search left the search tab: route %v, history %v", a.route, a.history)
 	}
 	if err := tt.Click("返回"); err != nil {
 		t.Fatalf("search back: %v", err)
@@ -314,12 +549,50 @@ func TestMobileSongSheet(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Advance(time.Second)
+	if tt.HasText("复制链接") {
+		t.Fatal("song sheet still offered copying a song link")
+	}
 	if os.Getenv("NM_FRAMES") != "" {
 		saveSettingsFrame(t, "mobile-copy.png", tt)
 	}
 	tt.Key(0, ui.KeyEscape)
 	if a.songSheet.Peek() != nil || a.route.page != pageDaily {
 		t.Fatal("sheet remained open or changed page")
+	}
+}
+
+// Dragging the sheet handle down dismisses the sheet, while a short pull springs back.
+func TestMobileSongSheetDragHandle(t *testing.T) {
+	a := catalogApp()
+	a.mobile = true
+	a.route = route{page: pageDaily}
+	a.daily = a.artists[7].profile.Songs
+	tt := ui.NewTester(a.view, 390, 800)
+	tt.SetInsets(32, 0, 24, 0)
+	a.mobileSongMenu(&a.daily[0])
+	tt.Advance(time.Second)
+
+	handle, ok := tt.Find("下滑关闭")
+	if !ok {
+		t.Fatal("bottom sheet has no drag handle")
+	}
+	from := handle.Center()
+	short := ui.Point{X: from.X, Y: from.Y + 30}
+	tt.FingerDown(from)
+	tt.FingerMove(short)
+	tt.FingerUp(short)
+	tt.Advance(time.Second)
+	if a.songSheet.Peek() == nil {
+		t.Fatal("short pull dismissed the sheet")
+	}
+
+	long := ui.Point{X: from.X, Y: from.Y + 90}
+	tt.FingerDown(from)
+	tt.FingerMove(long)
+	tt.FingerUp(long)
+	tt.Advance(time.Second)
+	if a.songSheet.Peek() != nil {
+		t.Fatal("pulling the handle down did not dismiss the sheet")
 	}
 }
 

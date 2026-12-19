@@ -21,8 +21,8 @@ const (
 )
 
 var (
-	cacheMoveDoneHold         = 1800 * time.Millisecond
-	cacheMoveReleaseTimeout   = 2 * time.Second
+	cacheMoveDoneHold       = 1800 * time.Millisecond
+	cacheMoveReleaseTimeout = 2 * time.Second
 )
 
 func (a *app) startPendingCacheMigration() {
@@ -134,6 +134,9 @@ func (a *app) commitCacheDirectory(root string, cache *player.Cache) error {
 		return err
 	}
 	a.settings, a.pl.Cache = next, cache
+	if cache != nil {
+		cache.OnKeep = a.cachedSongKept
+	}
 	if a.art != nil {
 		a.art.disk = cache
 	}

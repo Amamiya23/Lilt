@@ -17,15 +17,7 @@ func (a *app) mobileBrowse(title string, body func()) {
 	if a.route.page == pageSquare {
 		state = a.squareScrollState()
 	}
-	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-		if title != "" {
-			ui.Column().Style(s.Dynamic(func() s.Attr { return s.Padding(safe.Get().Top, 0, 0, 0) })).Children(func() {
-				ui.Row().Style(s.Height(52), s.Padding(0, 4), s.Align(s.Center)).Children(func() {
-					iconButton(iconBack, 20, a.pal.text, "返回").Style(s.Width(44), s.Height(44)).OnClick(a.action(a.back))
-					ui.Text(title).Style(s.Grow(1), s.Margin(0, 44, 0, 0), s.TextAlign(s.Center), s.FontSize(18), s.FontWeight(700))
-				})
-			})
-		}
+	ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 		ui.ScrollView().Key(a.route.page).TrackScroll(state).Style(
 			s.Grow(1), s.MinHeight(0),
 			s.Dynamic(func() s.Attr {
@@ -33,10 +25,24 @@ func (a *app) mobileBrowse(title string, body func()) {
 				top := float32(12)
 				if title == "" {
 					top += in.Top
+				} else {
+					top += in.Top + 52
 				}
 				return s.Padding(top, 19, a.mobileBottomInset()+in.Bottom, 19)
 			}),
 		).Children(body)
+		a.mobileStatusScrim(nil)
+		if title != "" {
+			ui.Column().PassThrough(true).Style(
+				s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0),
+				s.Dynamic(func() s.Attr { return s.Padding(safe.Get().Top, 0, 0, 0) }),
+			).Children(func() {
+				ui.Row().PassThrough(true).Style(s.Height(52), s.Padding(0, 4), s.Align(s.Center)).Children(func() {
+					iconButton(iconBack, 20, a.pal.text, "返回").Style(s.Width(44), s.Height(44)).OnClick(a.action(a.back))
+					ui.Text(title).Style(s.Grow(1), s.Margin(0, 44, 0, 0), s.TextAlign(s.Center), s.FontSize(18), s.FontWeight(700))
+				})
+			})
+		}
 	})
 }
 
@@ -69,7 +75,6 @@ func (a *app) mobileHome() {
 			}
 			ui.Row().Style(s.Align(s.Center), s.Height(40), s.Margin(0, 0, 17, 0), s.Gap(10)).Children(func() {
 				ui.Text(hello).Style(s.FontSize(27), s.FontWeight(700), s.LetterSpacing(-0.5), s.Grow(1), s.MinWidth(0), s.Shrink(1), s.SingleLine(true), s.Ellipsis("…"))
-				a.mobileHomeSearchButton()
 			})
 			if a.homeProfile() != nil && len(a.daily) > 0 {
 				a.mobileHeroStrip()
@@ -94,33 +99,8 @@ func (a *app) mobileHome() {
 			}
 			a.mobileHomePlaylists()
 		})
+		a.mobileStatusScrim(state)
 	})
-}
-
-func (a *app) mobileHomeSearchButton() {
-	dark := a.pal.dark
-	fill, rim := radixPaper.Alpha(0.94), radixSage(false, 5)
-	shadow := s.BoxShadow{Y: 3, Blur: 10, Spread: -3, Color: radixInk.Alpha(0.10)}
-	if dark {
-		fill, rim = radixSage(true, 3).Alpha(0.92), white.Alpha(0.14)
-		shadow = s.BoxShadow{Y: 4, Blur: 12, Spread: -3, Color: radixInk.Alpha(0.28)}
-	}
-	b := ui.ButtonBase().Label("搜索").Style(
-		s.Width(40), s.Height(40), s.Radius(999), s.NoShrink(true),
-		s.Align(s.Center), s.Justify(s.Center), s.TextColor(a.pal.text),
-		s.Background(fill), s.BorderWidth(1), s.BorderColor(rim),
-		s.Shadow(shadow), s.Pressed(s.Scale(0.94)),
-		ui.Animate(&ui.Transition{Animation: ui.Snappy, Colors: true, Pose: true}),
-	)
-	b.Children(func() {
-		ui.Icon(iconSearch).Style(s.Width(18), s.Height(18))
-	})
-	b.OnClick(a.action(func() {
-		if a.searchDraft == nil {
-			a.searchDraft = ui.NewSignal(a.query)
-		}
-		a.open(route{page: pageSearch})
-	}))
 }
 
 // cleanShelfTitle strips emoji and decorative symbols, and replaces chatty
@@ -167,7 +147,9 @@ func (a *app) mobileSongShelf(shelf *qqmusic.SongShelf) {
 			card := ui.ButtonBase().Key(tr.ID).Label(tr.Name).Style(
 				s.Width(132), s.NoShrink(true), s.Direction(s.Vertical), s.Align(s.Stretch), s.Gap(3),
 				s.SnapAlign(s.Start),
-			).Disabled(!tr.Playable()).OnClick(func() { a.playShelfSong(shelf, i) })
+			).Disabled(!tr.Playable()).OnClick(func() { a.playShelfSong(shelf, i) }).OnLongPress(func() {
+				a.mobileSongMenu(tr)
+			})
 			if !tr.Playable() {
 				card.Style(ui.LiveOpacity(0.42))
 			}
@@ -216,6 +198,13 @@ func (a *app) mobileRecommendStrip(lists []qqmusic.Playlist) {
 			).OnClick(func() { a.open(route{page: pagePlaylist, id: pl.ID}) }).Children(func() {
 				ui.Box().Style(s.Width(132), s.Height(132), s.Radius(12), s.Overflow(s.Clip)).Children(func() {
 					a.coverFill(pl.Cover(), 300, 12)
+					if pl.PlayCount > 0 {
+						ui.Row().Style(s.Position(s.Absolute), s.Top(8), s.Right(8), s.Padding(2, 7), s.Radius(999),
+							s.Gap(3), s.Align(s.Center), s.Background(radixInk.Alpha(0.38)), s.TextColor(radixPaper)).Children(func() {
+							ui.Icon(iconHeadset).Style(s.Width(10), s.Height(10))
+							ui.Text(plays(pl.PlayCount)).Style(s.FontSize(10.5), s.FontWeight(600), s.FontFeatures("tnum"))
+						})
+					}
 				})
 				ui.Text(pl.Name).Style(s.FontSize(13), s.FontWeight(450), s.SingleLine(true), s.Ellipsis("…"), s.LineHeight(1.25))
 			})
@@ -491,12 +480,19 @@ func (a *app) mobileBrowseLink(title, action string, r route) {
 	if action == "" {
 		action = title
 	}
-	ui.ButtonBase().Label(action).Style(s.Height(46), s.Margin(24, 0, 6, 0), s.Gap(4), s.Align(s.Center)).OnClick(func() { a.open(r) }).Children(func() {
+	ui.Row().Style(s.Height(44), s.Margin(24, 0, 6, 0), s.Gap(8), s.Align(s.Center)).Children(func() {
 		ui.Text(title).Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.SingleLine(true), s.FontWeight(650), s.FontSize(18))
-		if action != title {
-			ui.Text(action).Style(s.FontSize(13), s.TextColor(a.pal.muted))
-		}
-		ui.Icon(iconForward).Style(s.Width(16), s.Height(16), s.TextColor(a.pal.muted))
+		ui.ButtonBase().Label(action).Style(
+			s.Height(36), s.Padding(0, 6, 0, 10), s.Margin(0, -6, 0, 0), s.Radius(10),
+			s.Gap(2), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+			s.Pressed(s.Background(a.pal.press), s.Scale(0.96)),
+			ui.Animate(&ui.Transition{Animation: ui.Snappy, Colors: true, Pose: true}),
+		).OnClick(func() { a.open(r) }).Children(func() {
+			if action != title {
+				ui.Text(action).Style(s.FontSize(13), s.TextColor(a.pal.muted), s.SingleLine(true))
+			}
+			ui.Icon(iconForward).Style(s.Width(16), s.Height(16), s.TextColor(a.pal.muted))
+		})
 	})
 }
 

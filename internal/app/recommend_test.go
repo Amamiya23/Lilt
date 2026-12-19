@@ -525,10 +525,10 @@ func TestSongShelfLikeAndMenu(t *testing.T) {
 	if err := tt.RightClick(shelf.Tracks[0].Name); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("复制链接"); err != nil {
+	if err := tt.ChooseMenuItem("复制歌名"); err != nil {
 		t.Fatal(err)
 	}
-	if copied != shelf.Tracks[0].URL() || a.pl.Current() != nil {
+	if copied != shelf.Tracks[0].Name || a.pl.Current() != nil {
 		t.Fatal("the shelf menu used the wrong song or an auxiliary action started playback")
 	}
 }

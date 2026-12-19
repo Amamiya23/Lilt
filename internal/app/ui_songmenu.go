@@ -37,25 +37,29 @@ func (a *app) queueSongItems(tr *qqmusic.Track, queueIndex int) func(m *ui.Menu)
 
 // songItems builds the menu of what can be done with tr, behind its dots
 // or a right click on its row: playing it next, copying its title, its title
-// with its artists, or the link to its page, opening its artists' or album's, and,
-// signed in, adding it to a playlist or taking it out of pid, the playlist
-// it is listed in, if set.
+// with its artists, opening its artists' or album's, and, signed in, adding
+// it to a playlist or taking it out of pid, the playlist it is listed in,
+// if set.
 func (a *app) songItems(tr *qqmusic.Track, pid int64) func(m *ui.Menu) {
 	return func(m *ui.Menu) {
 		m.Item("下一首播放").Disabled(!tr.Playable()).OnClick(a.action(func() {
 			a.pl.PlayNext(*tr)
 			a.toast = "已设为下一首播放"
 		}))
+		label, disabled, run := a.songDownloadAction(tr)
+		downloadItem := m.Item(label).Disabled(disabled)
+		if run != nil {
+			downloadItem.OnClick(a.action(run))
+		}
+		if a.route.page == pageLocal && a.route.tab == 1 && a.isCached(tr.ID) {
+			m.Item("移除缓存").OnClick(a.action(func() { a.removeCachedTrack(tr.ID) }))
+		}
 		m.Separator()
 		m.Item("复制歌名").OnClick(a.action(func() {
 			copyText(tr.Name)
 		}))
 		m.Item("复制歌名和歌手").OnClick(a.action(func() {
 			copyText(tr.Name + " - " + tr.ArtistNames())
-		}))
-		m.Separator()
-		m.Item("复制链接").OnClick(a.action(func() {
-			copyText(tr.URL())
 		}))
 		// Its artists' and album's pages, those NetEase has.
 		var artists []qqmusic.Artist

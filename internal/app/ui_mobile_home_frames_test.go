@@ -42,7 +42,7 @@ func TestMobileBrowseFrames(t *testing.T) {
 
 // seedMobileCover stores a tinted cover at the sizes the mobile home asks for.
 func seedMobileCover(a *app, url string, tint s.Color) {
-	for _, px := range []int{120, 300, 500} {
+	for _, px := range []int{120, 180, 300, 500} {
 		a.art.art[qqmusic.Sized(url, px)] = &artwork{
 			bmp: solidBitmap(tint), backdrop: solidBitmap(tint), tint: tint, ready: artBackdrop,
 		}

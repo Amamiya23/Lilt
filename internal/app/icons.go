@@ -70,9 +70,17 @@ var (
 		`<path d="M3 18v-6q0-1.5 1.5-1.5H9V5.5Q9 4 10.5 4h3Q15 4 15 5.5V13h4.5q1.5 0 1.5 1.5V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>`,
 		`<path d="M9 10.5V20m6-7v7"/>`,
 	)
+	iconRecent, iconRecentActive = iconPair(
+		`<circle cx="12" cy="12" r="8.4"/>`,
+		`<path d="M12 7.4v5l3.3 1.9"/>`,
+	)
+	iconDownload, iconDownloadActive = iconPair(
+		`<path d="M4.2 15.8v1.6A2.6 2.6 0 0 0 6.8 20h10.4a2.6 2.6 0 0 0 2.6-2.6v-1.6"/>`,
+		`<path d="M12 4v11.2M7.8 11.2 12 15.4l4.2-4.2"/>`,
+	)
 	iconPurchased, iconPurchasedActive = iconPair(
-		`<path d="M20 11.5a8.5 8.5 0 1 0-8.5 8.5"/>`,
-		`<circle cx="11.5" cy="11.5" r="2.5"/><path d="m14 17.5 2.5 2.5 5-5.5"/>`,
+		`<path d="M5.6 7.8h12.8a1.8 1.8 0 0 1 1.78 2.06l-1.08 7.5A3 3 0 0 1 16.13 20H7.87a3 3 0 0 1-2.97-2.64l-1.08-7.5A1.8 1.8 0 0 1 5.6 7.8Z"/>`,
+		`<path d="M8.6 7.8V6.3a3.4 3.4 0 0 1 6.8 0v1.5M9.5 11.6a2.5 2.5 0 0 0 5 0"/>`,
 	)
 	iconSettings, iconSettingsActive = iconPair(
 		`<path d="`+settingsGearPath+`"/>`,
@@ -109,11 +117,11 @@ var (
 
 	// Semantic music, catalog, and action-sheet icons.
 	iconNote        = strokeIcon(`<path d="M9.5 17.5V6.2c0-.6.42-1.12 1-1.24l8.3-1.7a1.1 1.1 0 0 1 1.32 1.08V15.4"/><ellipse cx="6.8" cy="17.8" rx="2.8" ry="2.2"/><ellipse cx="17.4" cy="15.8" rx="2.8" ry="2.2"/>`)
-	iconAlbum       = strokeIcon(`<path d="M15.4 6.5a5.5 5.5 0 0 1 0 11"/><circle cx="15.8" cy="12" r="1.15" fill="currentColor" stroke="none"/><rect x="3.2" y="4.5" width="12.2" height="15" rx="2.8"/><path d="M6.5 10h5.2M6.5 13.5h3.2" stroke-opacity="0.65"/>`)
+	iconAlbum       = strokeIcon(`<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.3"/><path d="M6.7 10.4A5.6 5.6 0 0 1 10.4 6.7M17.3 13.6A5.6 5.6 0 0 1 13.6 17.3"/>`)
 	iconPlayNext    = strokeIcon(`<path d="M4.2 5.4v5.8c0 .55.6.88 1.05.57l4.3-2.9a.68.68 0 0 0 0-1.14l-4.3-2.9c-.45-.31-1.05.02-1.05.57Z"/><path d="M13 8.3h7.5M4.5 15h16M4.5 19.2h11.5"/>`)
 	iconPlaylistAdd = strokeIcon(`<path d="M4 6.5h15M4 11.8h10.5M4 17.1h7M17.2 14.3v5M14.7 16.8h5"/>`)
 	iconCopy        = strokeIcon(`<rect x="8.2" y="8.2" width="11.6" height="11.6" rx="2.8"/><path d="M15.6 8.2V6.6A2.6 2.6 0 0 0 13 4H6.6A2.6 2.6 0 0 0 4 6.6V13a2.6 2.6 0 0 0 2.6 2.6h1.6"/>`)
-	iconLink        = strokeIcon(`<path d="M10.2 13.8a4.2 4.2 0 0 0 6 .1l2.5-2.5a4.2 4.2 0 0 0-5.9-6l-1.5 1.5"/><path d="M13.8 10.2a4.2 4.2 0 0 0-6-.1l-2.5 2.5a4.2 4.2 0 0 0 5.9 6l1.5-1.5"/>`)
+	iconEdit        = strokeIcon(`<path d="M4 20h3.8l10.4-10.4a2.1 2.1 0 0 0-3-3L4.8 17Z"/><path d="m13.6 8.2 2.2 2.2"/>`)
 	iconHeadset     = strokeIcon(`<path d="M4.2 14.5v-2.3a7.8 7.8 0 0 1 15.6 0v2.3"/><rect x="3.2" y="13.2" width="4.2" height="6.6" rx="2.1"/><rect x="16.6" y="13.2" width="4.2" height="6.6" rx="2.1"/>`)
 	iconUser        = strokeIcon(`<circle cx="12" cy="8.2" r="3.8"/><path d="M5.2 20c.5-3.4 3.2-5.4 6.8-5.4s6.3 2 6.8 5.4"/>`)
 	iconLocate      = strokeIcon(`<circle cx="12" cy="12" r="6.2"/><circle cx="12" cy="12" r="2" fill="currentColor" stroke="none"/><path d="M12 3v2.4M12 18.6V21M3 12h2.4M18.6 12H21"/>`)

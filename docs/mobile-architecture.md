@@ -22,11 +22,12 @@ Lilt 最初是桌面客户端，Android 版作为同一应用在移动平台上�
 | `ui_main.go` | 视图入口，按 `a.mobile` 分发到 `mobileView()` 或 `mainView()` |
 | `ui_mobile.go` | 移动端主壳、页面切换、底部 Dock、迷你播放条、搜索栏、通用移动端辅助 |
 | `ui_mobile_home.go` | 移动端首页、榜单、歌单广场与移动端卡片 |
-| `ui_mobile_library.go` | 移动端“我的”与歌单分组 |
+| `ui_mobile_library.go` | 移动端“我的”：个人资料、喜欢/最近入口、快捷列表与歌单封面条 |
 | `ui_mobile_player.go` | 移动端全屏播放页、封面/歌词切换、转场与移动端歌词样式 |
 | `ui_mobile_queue.go` | 移动端播放队列面板与手势排序/滑出 |
 | `ui_mobile_settings.go` | 移动端设置页与移动端选择器 |
 | `ui_mobile_tracks.go` | 移动端歌曲行、集合页头、歌曲操作面板与各页面移动端页头 |
+| `ui_mobile_local.go` | 移动端“本地与下载”页、已下载/已缓存切换与清理动作 |
 | `ui_mobile_skeleton.go` | 移动端骨架屏 |
 | `home_cache_mobile.go` | 首页下拉刷新状态机与挂起刷新处理 |
 | `ui_mobile*_test.go` | 移动端交互与布局测试；帧预算测试仍保留在 `perf_test.go` |
@@ -53,6 +54,7 @@ Lilt 最初是桌面客户端，Android 版作为同一应用在移动平台上�
 ## 移动端交互要点
 
 - 安全区：页面顶部/底部留白使用 `ui.Current().SafeArea()`；底部 Dock 与滚动内容使用 `mobileBottomInset()`、`mobileInsets()`。
+- 状态栏：滚动内容滑入状态栏下方时使用顶部渐隐模糊带 `mobileStatusScrim()`；首页/我的随滚动渐显，合集、榜单与歌单广场的固定控件叠在遮罩上方，全屏播放页将系统栏图标切换为浅色。
 - 返回键：用 `ui.KeyBack` 处理页面返回、全屏播放关闭和弹窗关闭（共享弹窗通过 `mobileDialogBack` 绑定）。
 - 触摸：列表/播放器的手势处理保留在 `ui_mobile*.go`；移动端不显示桌面端的定位当前歌曲按钮、悬停效果等指针交互。
 - 启动流程：移动端跳过单实例锁、旧数据迁移、更新检查、托盘和桌面歌词初始化；通过 `mygo.Power.OnSuspend` / `OnResume` 保存会话与恢复界面。

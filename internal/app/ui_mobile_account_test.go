@@ -12,10 +12,11 @@ import (
 	"lilt/internal/qqmusic"
 )
 
-// Mobile shows membership only in the settings account row, keeping the library page quiet.
-func TestMobileLibraryMembershipHeader(t *testing.T) {
+// The mobile library profile shows membership as a plain secondary line without
+// aggregate counts, while settings still shows the tier and expiry.
+func TestMobileLibraryProfileMembershipStatus(t *testing.T) {
 	fakeMembership(t)
-	asked := make(chan struct{}, 2)
+	asked := make(chan struct{}, 4)
 	userMembership = func() (qqmusic.Membership, error) {
 		asked <- struct{}{}
 		return qqmusic.MembershipSuper, nil
@@ -24,7 +25,19 @@ func TestMobileLibraryMembershipHeader(t *testing.T) {
 	a.settings = defaultSettings()
 	a.mobile = true
 	a.profile = &qqmusic.Profile{UserID: 9, Nickname: "Amamiya"}
+	a.mine = []qqmusic.Playlist{
+		{ID: 7, Name: "我喜欢", SpecialType: 5, TrackCount: 12},
+		{ID: 10, Name: "通勤", TrackCount: 18},
+	}
+	a.saved = []qqmusic.Playlist{{ID: 20, Name: "收藏歌单", TrackCount: 30}}
+	a.likedAlbums = &likedAlbumData{page: paged{loaded: true}}
 	a.switchRoot(route{page: pageLibrary})
+
+	wait(t, asked, "mobile library membership")
+	gen := a.membership.gen
+	a.acceptMembership(9, gen, qqmusic.MembershipSuper, nil)
+	a.acceptMembershipExpiry(9, gen, qqmusic.MembershipSuper, "2027-06-30", nil)
+	a.refreshMembership()
 
 	tt := ui.NewTester(a.view, 390, 844)
 	tt.SetInsets(24, 0, 20, 0)
@@ -35,26 +48,22 @@ func TestMobileLibraryMembershipHeader(t *testing.T) {
 	if _, ok := tt.Find("设置"); !ok {
 		t.Fatal("mobile library should still offer settings")
 	}
-	if len(asked) != 0 {
-		t.Fatal("mobile library should not request membership status")
+	if !tt.HasText("Amamiya") {
+		t.Fatal("mobile library profile lost the nickname")
+	}
+	if tt.HasText("· 2 个歌单") || tt.HasText("喜欢 12 首") {
+		t.Fatal("mobile library profile kept aggregate counts")
+	}
+	if !tt.HasExactText("超级会员") {
+		t.Fatal("mobile library profile did not show the membership status")
 	}
 	if err := tt.Click("设置"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Advance(time.Second)
-	wait(t, asked, "mobile settings membership")
-	gen := a.membership.gen
-	a.acceptMembership(9, gen, qqmusic.MembershipSuper, nil)
-	a.acceptMembershipExpiry(9, gen, qqmusic.MembershipSuper, "2027-06-30", nil)
-	a.refreshMembership()
 	tt.Frame()
 	if !tt.HasText("超级会员") || !tt.HasText("2027-06-30 到期") {
 		t.Fatal("mobile settings account row did not show membership tier and expiry")
-	}
-	a.switchRoot(route{page: pageLibrary})
-	tt.Frame()
-	if tt.HasText("超级会员") || tt.HasText("2027-06-30 到期") {
-		t.Fatal("mobile library should stay quiet even after membership is loaded")
 	}
 }
 
