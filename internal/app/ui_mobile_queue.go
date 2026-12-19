@@ -29,14 +29,25 @@ func (a *app) mobileQueue() {
 			return ""
 		}).Style(s.Grow(1), s.FontSize(13), s.FontFeatures("tnum"), s.TextColor(white.Alpha(.62)))
 		modeButton := func(label string, icon func() *ui.SVG, active func() bool, action func()) {
-			ui.ButtonBase().Label(label).Style(s.Align(s.Center), s.Justify(s.Center), s.Width(46), s.Height(46), s.Radius(23), s.Background(func() s.Color {
-				a.viewRevision()
-				if active() {
-					return white.Alpha(.24)
+			b := ui.ButtonBase().Label(label).Style(
+				s.Align(s.Center), s.Justify(s.Center), s.Width(46), s.Height(46), s.Radius(23),
+				s.Background(s.Transparent), s.Pressed(s.Background(white.Alpha(.12)), s.Scale(.94)),
+				ui.Animate(&ui.Transition{Animation: ui.Snappy, Colors: true, Pose: true}),
+			).OnClick(a.action(action))
+			b.Children(func() {
+				ui.Icon(icon).Style(s.TextColor(white), s.Width(20), s.Height(20))
+			})
+			fade := ui.AnimateTo(func() float32 { a.viewRevision(); return b2f(active()) }, ui.Animation{Duration: 160 * time.Millisecond, NonMotion: true})
+			ui.Effect(func() { fade.Get(); b.Repaint() })
+			b.DrawOver(func(p *ui.Painter, r ui.Rect) {
+				shown := fade.Peek()
+				if shown <= 0.01 {
+					return
 				}
-				return s.Transparent
-			})).OnClick(a.action(action)).Children(func() {
-				ui.Icon(icon).Style(s.TextColor(white), s.Width(22), s.Height(22))
+				rad := 2 * (.5 + .5*shown)
+				cx := r.X + r.W/2
+				cy := r.Y + r.H - 8.5
+				p.Fill(ui.Rect{X: cx - rad, Y: cy - rad, W: 2 * rad, H: 2 * rad}, white.Alpha(shown), rad)
 			})
 		}
 		modeButton("随机播放", func() *ui.SVG { return iconShuffle }, pl.Shuffle, pl.ToggleShuffle)
