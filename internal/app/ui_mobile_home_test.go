@@ -325,7 +325,7 @@ func TestMobileHomeRadioCard(t *testing.T) {
 	if !okDaily || !okRadio || radio.X <= daily.X || radio.X >= 390 || radio.H != mobileHeroHeight || daily.H != mobileHeroHeight {
 		t.Fatalf("hero strip layout: daily %v %v, radio %v %v", daily, okDaily, radio, okRadio)
 	}
-	if !tt.HasText("根据你的口味随心听") {
+	if !tt.HasText("听见更多好音乐") {
 		t.Fatal("idle radio card missing subtitle")
 	}
 	clickRadio := func() {

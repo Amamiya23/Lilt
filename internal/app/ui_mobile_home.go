@@ -470,7 +470,7 @@ func (a *app) mobileRadioCard(width float32) {
 					tr := pl.Current()
 					return tr.Name + " · " + tr.ArtistNames()
 				default:
-					return "根据你的口味随心听"
+					return "听见更多好音乐"
 				}
 			}).Style(s.FontSize(12), s.TextColor(white.Alpha(0.78)), s.Width(s.Fill), s.SingleLine(true), s.Shrink(1), s.MinWidth(0), s.Ellipsis("…"))
 		})

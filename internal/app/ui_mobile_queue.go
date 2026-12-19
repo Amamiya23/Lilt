@@ -49,6 +49,7 @@ func (a *app) mobileQueue() {
 		}, func() bool { return pl.Repeat() != player.RepeatOff }, pl.CycleRepeat)
 	})
 	area := ui.Box().Style(s.Grow(1), s.MinHeight(0), s.Overflow(s.Clip))
+	mobileEdgeFadeMask(area, queueFadeTop, queueFadeBottom)
 	area.Children(func() {
 		ui.Show(func() bool { return count.Get() == 0 }, func() {
 			ui.Text("暂无待播歌曲").Style(s.TextColor(white.Alpha(.68)), s.FontSize(15))
@@ -58,9 +59,11 @@ func (a *app) mobileQueue() {
 }
 
 const (
-	queueRowHeight = 65
-	queueGripWidth = 52
-	queueReveal    = 78
+	queueRowHeight  = 65
+	queueGripWidth  = 52
+	queueReveal     = 78
+	queueFadeTop    = 28
+	queueFadeBottom = 60
 )
 
 type queueMove struct{ from, to int }

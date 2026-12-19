@@ -206,8 +206,8 @@ func TestLyricsNativeScrollEntersBrowse(t *testing.T) {
 			var scroll ui.Element
 			sb := ui.ScrollbarStyle{TrackWidth: 14, ThumbWidth: 14, Flush: true, MinLength: 20}
 			tt := ui.NewTester(func() {
-				scroll = a.lyricScroller(a.pl.Current(), 500, "lyrics").KeepScrollbars(true).ScrollbarStyle(sb)
-				a.timedLines(scroll, lines, func() linesStyle { return linesStyle{size: 28} }, nil, nil, nil)
+				scroll = a.lyricScroller(a.pl.Current(), "lyrics").KeepScrollbars(true).ScrollbarStyle(sb)
+				a.timedLines(scroll, lines, func() linesStyle { return linesStyle{size: 28} }, nil, nil)
 			}, 600, 500)
 			defer tt.Close()
 			tt.Advance(time.Second)

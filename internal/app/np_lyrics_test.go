@@ -329,13 +329,88 @@ func TestLyricsPaneFadeWithoutCoverTop(t *testing.T) {
 	a := lyricSizeTestApp()
 	tt := ui.NewTester(func() {
 		ui.Column().Style(s.Width(600), s.Height(500)).Children(func() {
-			a.lyricsPaneIn(a.pl.Current(), 600, 500, nil, nil)
+			a.lyricsPaneIn(a.pl.Current(), 600, 500, nil)
 		})
 	}, 600, 500)
 	tt.Frame()
 	if !tt.HasText("还没好好地感受") {
 		t.Fatal("lyrics pane did not render when coverTop is nil")
 	}
+}
+
+// The current and final lyric lines sit slightly above center, leaving more room for upcoming lines.
+func TestLyricsReadingAnchor(t *testing.T) {
+	build := func(t *testing.T) (*app, []lyrics.Line) {
+		t.Helper()
+		a := newTestApp()
+		a.settings = defaultSettings()
+		a.pl.Cue([]qqmusic.Track{{ID: 7, Name: "Anchor", Duration: 600000}})
+		lines := make([]lyrics.Line, 24)
+		for i := range lines {
+			lines[i] = lyrics.Line{At: time.Duration(i*10) * time.Second, Text: fmt.Sprintf("第%02d句歌词", i+1)}
+		}
+		a.pl.SetLyrics(lines)
+		a.pl.Seek(115 * time.Second)
+		return a, lines
+	}
+	check := func(t *testing.T, tt *ui.Tester, label string, want float32) {
+		t.Helper()
+		r, ok := tt.Find(label)
+		if !ok {
+			t.Fatalf("missing %q", label)
+		}
+		center := r.Y + r.H/2
+		if diff := abs32(center - want); diff > 14 {
+			t.Fatalf("%s center = %.1f, want %.1f (diff %.1f)", label, center, want, diff)
+		}
+	}
+	for _, mobile := range []bool{false, true} {
+		name := "desktop"
+		width := float32(600)
+		if mobile {
+			name, width = "mobile", 390
+		}
+		t.Run(name, func(t *testing.T) {
+			a, lines := build(t)
+			a.mobile = mobile
+			const height float32 = 600
+			tt := ui.NewTester(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+					a.lyricsPane(a.pl.Current(), height)
+				})
+			}, width, height)
+			defer tt.Close()
+			tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+			tt.Advance(time.Second)
+			tt.Frame()
+			check(t, tt, lines[11].Text, height*lyricsReadingAnchor)
+			a.pl.Seek(lines[23].At)
+			tt.Advance(time.Second)
+			tt.Frame()
+			check(t, tt, lines[23].Text, height*lyricsReadingAnchor)
+		})
+	}
+	t.Run("desktop window", func(t *testing.T) {
+		a, lines := build(t)
+		a.nowPlaying, a.npPane = true, paneLyrics
+		const width, height = 1200, 800
+		tt := ui.NewTesterWith(a.view, width, height, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+		defer tt.Close()
+		tt.MoveTo(ui.Point{X: width / 2, Y: height / 2})
+		tt.Advance(time.Second)
+		tt.Frame()
+		check(t, tt, lines[11].Text, height*lyricsReadingAnchor)
+		if dir := os.Getenv("NM_FRAMES"); dir != "" {
+			saveLyricsEntryFrame(t, dir, "lyrics-anchor-desktop-mid.png", tt)
+		}
+		a.pl.Seek(lines[23].At)
+		tt.Advance(time.Second)
+		tt.Frame()
+		check(t, tt, lines[23].Text, height*lyricsReadingAnchor)
+		if dir := os.Getenv("NM_FRAMES"); dir != "" {
+			saveLyricsEntryFrame(t, dir, "lyrics-anchor-desktop-final.png", tt)
+		}
+	})
 }
 
 func lyricSizeTestApp() *app {
@@ -615,25 +690,22 @@ func TestNowPlayingLyricSizeFrames(t *testing.T) {
 	}
 }
 
-// Now Playing aligns the active lyric's vertical center with the album cover's
-// center and keeps every lyric row flush on one vertical left edge.
-func TestNowPlayingLyricsCoverCenterAndLeftAlign(t *testing.T) {
+// Now Playing keeps the active lyric slightly above the pane center and every
+// lyric row flush on one vertical left edge.
+func TestNowPlayingLyricsReadingAnchorAndLeftAlign(t *testing.T) {
 	a := lyricSizeTestApp()
 	var lines []lyrics.Line
 	for i := range 14 {
 		lines = append(lines, lyrics.Line{At: time.Duration(i*10) * time.Second, Text: fmt.Sprintf("第%02d句测试歌词", i+1)})
 	}
 	a.pl.SetLyrics(lines)
-	tt := lyricSizeTester(a, 1200, 800)
+	const windowHeight = 800
+	tt := lyricSizeTester(a, 1200, windowHeight)
 	a.pl.Seek(62 * time.Second)
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Frame()
 
-	cover, ok := tt.Find("专辑封面")
-	if !ok {
-		t.Fatal("missing album cover")
-	}
 	active, ok := tt.Find("第07句测试歌词")
 	if !ok {
 		t.Fatal("missing active lyric")
@@ -642,10 +714,9 @@ func TestNowPlayingLyricsCoverCenterAndLeftAlign(t *testing.T) {
 	if !ok {
 		t.Fatal("missing next lyric")
 	}
-	coverMid := cover.Y + cover.H/2
 	activeMid := active.Y + active.H/2
-	if math.Abs(float64(activeMid-coverMid)) > 4 {
-		t.Fatalf("active lyric center %.1f is not aligned with cover center %.1f", activeMid, coverMid)
+	if activeMid < windowHeight*0.42 || activeMid > windowHeight*0.49 {
+		t.Fatalf("active lyric center %.1f is outside the upper-middle reading band", activeMid)
 	}
 	if math.Abs(float64(active.X-next.X)) > 0.5 {
 		t.Fatalf("lyric rows do not share one left edge: active.X=%.2f next.X=%.2f", active.X, next.X)

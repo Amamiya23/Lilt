@@ -462,7 +462,6 @@ func (a *app) nowPlayingBody(track func() *qqmusic.Track, selectedPane func() in
 		paneSize := pane.Size()
 		pane.Children(func() {
 			spriteTop := ui.NewSignal(float32(16))
-			coverCenter := ui.NewSignal(max(float32(120), (h-topBar())*0.36))
 			ui.Show(func() bool {
 				return selectedPane() != paneLyrics
 			}, func() {
@@ -477,7 +476,6 @@ func (a *app) nowPlayingBody(track func() *qqmusic.Track, selectedPane func() in
 				top := max(rawTop, 16)
 				a.npPaneTop = top
 				spriteTop.Set(top)
-				coverCenter.Set(max(float32(80), rawTop+coverSize*0.5))
 				return false
 			})
 			ui.Effect(func() { leftSize.Get(); paneSize.Get(); spriteTop.Get(); layout.Start() })
@@ -497,7 +495,7 @@ func (a *app) nowPlayingBody(track func() *qqmusic.Track, selectedPane func() in
 					a.queuePane()
 				case paneLyrics:
 					if parts.track != nil {
-						a.lyricsPaneIn(parts.track, w, h, coverCenter.Get, spriteTop.Get)
+						a.lyricsPaneIn(parts.track, w, h, spriteTop.Get)
 					}
 				case paneComments:
 					a.commentsPane(parts.track)
@@ -814,10 +812,10 @@ func (a *app) paneTab(i int, label string) {
 }
 
 func (a *app) lyricsPane(tr *qqmusic.Track, h float32) {
-	a.lyricsPaneIn(tr, 0, h, nil, nil)
+	a.lyricsPaneIn(tr, 0, h, nil)
 }
 
-func (a *app) lyricsPaneIn(tr *qqmusic.Track, w, h float32, anchorY, coverTop func() float32) {
+func (a *app) lyricsPaneIn(tr *qqmusic.Track, w, h float32, coverTop func() float32) {
 	type lyricsContent struct {
 		first  *lyrics.Line
 		count  int
@@ -870,7 +868,7 @@ func (a *app) lyricsPaneIn(tr *qqmusic.Track, w, h float32, anchorY, coverTop fu
 			frame.Children(func() {
 				var scroll ui.Element
 				ui.Column().Style(fullPlaybackLayer()).Children(func() {
-					scroll = a.lyricScrollerIn(tr, h, "lyrics", topPad).Scrollbars(false)
+					scroll = a.lyricScrollerIn(tr, "lyrics", topPad).Scrollbars(false)
 					if a.mobile {
 						mobileLyricsMask(scroll)
 					} else if w > 0 {
@@ -905,7 +903,7 @@ func (a *app) lyricsPaneIn(tr *qqmusic.Track, w, h float32, anchorY, coverTop fu
 						font: a.originalLyricsFont(lang, font), translationFont: font, lang: lang,
 						size: size, translationSize: 17 * size / lyricsFontSizeDefault, weight: 800, lineHeight: 1.25,
 					}
-				}, nil, nil, anchorY, browseActive)
+				}, nil, nil, browseActive)
 			})
 		}
 	})
@@ -918,23 +916,28 @@ func firstLine(lines []lyrics.Line) *lyrics.Line {
 	return nil
 }
 
-func (a *app) lyricScroller(tr *qqmusic.Track, h float32, key string) ui.Element {
-	return a.lyricScrollerIn(tr, h, key, func() float32 { return 36 })
+func (a *app) lyricScroller(tr *qqmusic.Track, key string) ui.Element {
+	return a.lyricScrollerIn(tr, key, func() float32 { return 36 })
 }
 
-func (a *app) lyricScrollerIn(tr *qqmusic.Track, h float32, key string, topPad func() float32) ui.Element {
+func (a *app) lyricScrollerIn(tr *qqmusic.Track, key string, topPad func() float32) ui.Element {
 	if a.lyricScroll == nil || a.lyricTrack != tr.ID {
 		a.lyricTrack, a.lyricAt = tr.ID, -2
 		a.lyricScroll, a.lyricBrowse = ui.NewScrollState(), false
 	}
 	scroll := ui.ScrollView().Key(key).ScrollbarStyle(glassScrollbarStyle())
 	return scroll.Style(mygostyle.Grow(1), mygostyle.Dynamic(func() mygostyle.Attr {
+		height := scroll.Size().Get().Height
 		if a.mobile {
-			return a.mobileLyricScrollPadding(topPad(), scroll.Size().Get().Height)
+			return a.mobileLyricScrollPadding(topPad(), height)
 		}
-		return mygostyle.Padding(topPad(), 8, h*0.55, 0)
+		return mygostyle.Padding(topPad(), 8, height*(1-lyricsReadingAnchor), 0)
 	})).TrackScroll(a.lyricScroll)
 }
+
+// Lyrics follow a little above the vertical center so upcoming lines stay in
+// view, while the final line settles at the same reading position.
+const lyricsReadingAnchor = 0.44
 
 func lyricRowPadding(size float32) float32 {
 	return max(6, size*0.25)
@@ -983,11 +986,11 @@ func lyricLineOpacity(i, cur int) float32 {
 
 // timedLines keeps rows mounted while the current line and its word colors
 // advance. Its timer sleeps across instrumental gaps and stops when paused.
-func (a *app) timedLines(scroll ui.Element, lines []lyrics.Line, appearance func() linesStyle, blank func(int, time.Duration) bool, foot func(), anchorY func() float32) {
-	a.timedLinesWithBrowse(scroll, lines, appearance, blank, foot, anchorY, nil)
+func (a *app) timedLines(scroll ui.Element, lines []lyrics.Line, appearance func() linesStyle, blank func(int, time.Duration) bool, foot func()) {
+	a.timedLinesWithBrowse(scroll, lines, appearance, blank, foot, nil)
 }
 
-func (a *app) timedLinesWithBrowse(scroll ui.Element, lines []lyrics.Line, appearance func() linesStyle, blank func(int, time.Duration) bool, foot func(), anchorY func() float32, browseOut *ui.Signal[bool]) {
+func (a *app) timedLinesWithBrowse(scroll ui.Element, lines []lyrics.Line, appearance func() linesStyle, blank func(int, time.Duration) bool, foot func(), browseOut *ui.Signal[bool]) {
 	c := ui.Current()
 	place := a.lyricScroll
 	pl := a.pl
@@ -1172,12 +1175,7 @@ func (a *app) timedLinesWithBrowse(scroll ui.Element, lines []lyrics.Line, appea
 		if box.H <= 0 || row.H <= 0 {
 			return 0, false
 		}
-		anchor := box.H * 0.36
-		if anchorY != nil {
-			if y := anchorY(); y > 0 {
-				anchor = y
-			}
-		}
+		anchor := box.H * lyricsReadingAnchor
 		rowCenter := row.Y - box.Y + place.Y() + row.H*0.5
 		return min(max(0, rowCenter-anchor), place.MaxY()), true
 	}
@@ -1214,16 +1212,11 @@ func (a *app) timedLinesWithBrowse(scroll ui.Element, lines []lyrics.Line, appea
 		}
 	})
 	type geometry struct {
-		size   ui.Size
-		style  linesStyle
-		anchor float32
+		size  ui.Size
+		style linesStyle
 	}
 	ui.Watch(func() geometry {
-		var ay float32
-		if anchorY != nil {
-			ay = anchorY()
-		}
-		return geometry{scrollSize.Get(), layout.Get(), ay}
+		return geometry{scrollSize.Get(), layout.Get()}
 	}, func(g, _ geometry) {
 		a.lyricSize, a.lyricFont = g.style.size, g.style.font
 		a.lyricAt = -2

@@ -64,6 +64,29 @@ func (a *app) mobileStatusScrim(scroll *ui.ScrollState) ui.Element {
 	return edge
 }
 
+// mobileEdgeFadeMask fades an interactive container into the backdrop at both
+// vertical edges. Masking the container, not its rows, keeps overlays such as
+// the lifted queue row and swipe-to-remove action inside the same fade while
+// leaving hit-testing untouched.
+func mobileEdgeFadeMask(el ui.Element, topPx, bottomPx float32) {
+	ui.Watch(func() float32 { return el.Size().Get().Height }, func(h, _ float32) {
+		if h <= 0 {
+			return
+		}
+		top, bottom := min(topPx/h, .25), min(bottomPx/h, .3)
+		stops := make([]ui.GradientStop, 0, 18)
+		for i := range 9 {
+			t := float32(i) / 8
+			stops = append(stops, ui.GradientStop{At: top * t, Color: white.Alpha(smoothstep(0, 1, t))})
+		}
+		for i := range 9 {
+			t := float32(i) / 8
+			stops = append(stops, ui.GradientStop{At: 1 - bottom*(1-t), Color: white.Alpha(1 - smoothstep(0, 1, t))})
+		}
+		el.Mask(ui.Mask{Image: ui.LinearGradient{Angle: 180, Stops: stops}})
+	})
+}
+
 func (a *app) mobileSystemBarStyle() mygo.BarStyle {
 	a.viewRevision()
 	if a.npOpenTarget() {

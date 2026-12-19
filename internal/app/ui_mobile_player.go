@@ -75,7 +75,7 @@ func (a *app) mobileLyricsAppearance(hasTranslation bool, lang, font string) lin
 }
 
 func (a *app) mobileLyricScrollPadding(topPad, height float32) s.Attr {
-	return s.Padding(topPad, 0, height*.64, 0)
+	return s.Padding(topPad, 0, height*(1-lyricsReadingAnchor), 0)
 }
 
 func (a *app) mobileLyricRowStyle(hasTranslation bool) s.Attr {
@@ -840,25 +840,8 @@ func (a *app) mobileCover(cue mobileTrackCue, side float32, m *mobileTrackMotion
 	})
 }
 
-// Mask the glyphs in viewport coordinates. The real backdrop shows through
-// even during transforms and artwork changes, with no overlay to hit-test.
 func mobileLyricsMask(scroll ui.Element) {
-	ui.Watch(func() float32 { return scroll.Size().Get().Height }, func(h, _ float32) {
-		if h <= 0 {
-			return
-		}
-		top, bottom := min(56/h, .25), min(74/h, .3)
-		stops := make([]ui.GradientStop, 0, 18)
-		for i := range 9 {
-			t := float32(i) / 8
-			stops = append(stops, ui.GradientStop{At: top * t, Color: white.Alpha(smoothstep(0, 1, t))})
-		}
-		for i := range 9 {
-			t := float32(i) / 8
-			stops = append(stops, ui.GradientStop{At: 1 - bottom*(1-t), Color: white.Alpha(1 - smoothstep(0, 1, t))})
-		}
-		scroll.Mask(ui.Mask{Image: ui.LinearGradient{Angle: 180, Stops: stops}})
-	})
+	mobileEdgeFadeMask(scroll, 56, 74)
 }
 
 func mobileTrackText(tr *qqmusic.Track, size float32) ui.Element {
