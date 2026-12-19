@@ -17,7 +17,10 @@ const (
 	mobileStatusScrimTint    float32 = 0.16
 )
 
-var setSystemBarStyle = mygo.SystemBars.SetStyle
+var (
+	setSystemBarStyle = mygo.SystemBars.SetStyle
+	mobileTabHaptic   = mygo.Haptics.Selection
+)
 
 func mobileStatusScrimHeight(top float32) float32 {
 	return top + mobileStatusScrimFeather
@@ -617,6 +620,7 @@ func (a *app) mobileNav() {
 						return p.muted
 					}),
 				).OnClick(func() {
+					mobileTabHaptic()
 					a.switchRoot(route{page: tab.page})
 				}).Children(func() {
 					ui.Icon(func() *ui.SVG {
@@ -809,7 +813,23 @@ func (a *app) mobileSearchField() {
 			input.Style(s.Grow(1), s.MinWidth(0), s.Height(44), s.FontSize(16))
 			input.OnSubmit(a.action(func() { field.Focus(); a.search(draft.Peek()) }))
 			ui.Show(func() bool { return draft.Get() != "" }, func() {
-				ui.ButtonBase().Label("清空搜索").Style(s.Width(44), s.Height(44), s.Align(s.Center), s.Justify(s.Center)).OnClick(func() { a.show(route{page: pageSearch}); input.Focus() }).Children(func() { ui.Text("⊗").Style(s.FontSize(19)) })
+				ui.ButtonBase().Label("清空搜索").Style(
+					s.Width(44), s.Height(44), s.NoShrink(true), s.Radius(999),
+					s.Align(s.Center), s.Justify(s.Center), s.Background(s.Transparent),
+					s.Pressed(s.Opacity(.72), s.Scale(.92)),
+					ui.Animate(&ui.Transition{Animation: ui.Snappy, Colors: true, Pose: true}),
+				).OnClick(func() { a.show(route{page: pageSearch}); input.Focus() }).Children(func() {
+					ui.Box().Style(
+						s.Width(28), s.Height(28), s.Radius(999),
+						s.Align(s.Center), s.Justify(s.Center),
+						s.Background(func() s.Color { a.viewRevision(); return radixSage(a.pal.dark, 5) }),
+					).Children(func() {
+						ui.Icon(iconX).Style(
+							s.Width(14), s.Height(14),
+							s.TextColor(func() s.Color { a.viewRevision(); return radixSage(a.pal.dark, 11) }),
+						)
+					})
+				})
 			})
 		})
 	})

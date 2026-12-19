@@ -463,6 +463,31 @@ func TestMobileHomeSearchNavigation(t *testing.T) {
 	}
 }
 
+// Tapping bottom dock tabs plays selection haptics as it switches root pages.
+func TestMobileDockHaptics(t *testing.T) {
+	original := mobileTabHaptic
+	t.Cleanup(func() { mobileTabHaptic = original })
+	played := 0
+	mobileTabHaptic = func() { played++ }
+	a := mobileBrowseFixture(pageHome)
+	a.searches[route{page: pageSearch, query: "MyGO", kind: qqmusic.SearchSongs}] = &searchData{page: paged{loaded: true}}
+	tt := ui.NewTester(a.view, 390, 844)
+	defer tt.Close()
+	tt.Advance(time.Second)
+	if err := tt.Click("搜索"); err != nil {
+		t.Fatalf("open search: %v", err)
+	}
+	if played != 1 || a.root().page != pageSearch {
+		t.Fatalf("search tab: haptics %d, root %v", played, a.root())
+	}
+	if err := tt.Click("我的"); err != nil {
+		t.Fatalf("open library: %v", err)
+	}
+	if played != 2 || a.root().page != pageLibrary {
+		t.Fatalf("library tab: haptics %d, root %v", played, a.root())
+	}
+}
+
 // Tapping either player icon again restores the cover, including after switching modes.
 func TestMobilePlayerModes(t *testing.T) {
 	a := queuePopupApp(9)
