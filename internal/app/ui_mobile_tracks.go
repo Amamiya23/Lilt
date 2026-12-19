@@ -5,10 +5,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/plugins/glass"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"lilt/internal/qqmusic"
 )
+
+const mobileTrackRowHeight float32 = 57
 
 func (a *app) mobileTrackInfo(tr *qqmusic.Track, size float32, color s.Color, subtitle string) {
 	a.cover(tr.Album.PicURL, 128, size, 8)
@@ -21,7 +24,7 @@ func (a *app) mobileTrackInfo(tr *qqmusic.Track, size float32, color s.Color, su
 func (a *app) mobileTrack(tracks []qqmusic.Track, i int, playing bool) ui.Element {
 	tr := &tracks[i]
 	p := a.pal
-	row := ui.Row().Style(s.Height(57), s.Align(s.Center), s.Radius(10), s.Padding(0, 0, 0, 8))
+	row := ui.Row().Style(s.Height(mobileTrackRowHeight), s.Align(s.Center), s.Radius(10), s.Padding(0, 0, 0, 8))
 	color := p.text
 	if playing {
 		row.Style(s.Background(radixGreen(p.dark, 3)))
@@ -47,6 +50,62 @@ func (a *app) mobileTrack(tracks []qqmusic.Track, i int, playing bool) ui.Elemen
 		iconButton(iconMore, 18, p.muted, "歌曲操作").Style(s.Width(44), s.Height(48)).OnClick(func() { a.mobileSongMenu(tr) })
 	})
 	return row
+}
+
+func (a *app) mobileLocateTrackButton(state *listScrollState, index int, header ui.Reader[float32], current ui.Reader[ui.Element], scrollTo func(int, s.Alignment, ...ui.Animation)) {
+	c := ui.Current()
+	p := a.pal
+	safe := c.SafeArea()
+	listTop := func() float32 {
+		if bounds := state.Bounds(); bounds.H > 0 {
+			return max(bounds.Y, safe.Peek().Top)
+		}
+		return safe.Peek().Top
+	}
+	rowTop := func() float32 {
+		scrollY := state.scroll.Y()
+		if row := current.Get(); row.Valid() {
+			return row.LayoutBounds().Y
+		}
+		return listTop() + header.Get() + float32(index)*mobileTrackRowHeight - scrollY
+	}
+	ui.DynamicOn(func() int {
+		_, bottom := a.insets()
+		height := c.Size().Get().Height
+		if header.Get() == 0 || height == 0 {
+			return 0
+		}
+		top, y := listTop(), rowTop()
+		if y+mobileTrackRowHeight <= top {
+			return -1
+		}
+		if y >= height-bottom {
+			return 1
+		}
+		return 0
+	}, func(direction int) {
+		if direction == 0 {
+			return
+		}
+		fill, rim := radixPaper.Alpha(0.90), radixSage(false, 6).Alpha(0.85)
+		shadow := s.BoxShadow{Y: 4, Blur: 14, Spread: -2, Color: radixInk.Alpha(0.12)}
+		if p.dark {
+			fill, rim = radixSage(true, 3).Alpha(0.90), white.Alpha(0.16)
+			shadow = s.BoxShadow{Y: 5, Blur: 16, Spread: -3, Color: radixInk.Alpha(0.32)}
+		}
+		off := s.Transform{Y: 6, Scale: 0.92}
+		button := ui.ButtonBase().Key("locate-track").Style(
+			s.Position(s.Absolute), s.Right(16), s.Bottom(func() float32 { _, bottom := a.insets(); return bottom + 6 }),
+			s.Width(44), s.Height(44), s.Radius(999), s.Align(s.Center), s.Justify(s.Center),
+			s.TextColor(radixGreen(p.dark, 11)),
+			s.Background(fill), s.BorderWidth(1), s.BorderColor(rim), s.Shadow(shadow),
+			s.Pressed(s.Background(radixGreen(p.dark, 3).Alpha(0.92)), s.BorderColor(radixGreen(p.dark, 6).Alpha(0.85)), s.Scale(0.94)),
+			s.Enter(s.Pose(off)), s.Exit(s.Pose(off)),
+			ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 140 * time.Millisecond}, Colors: true, Pose: true}),
+		).Label("定位当前歌曲").Material(glass.Blur{Radius: 18})
+		button.Children(func() { ui.Icon(iconLocate).Style(s.Width(19), s.Height(19)) })
+		button.OnClick(func() { scrollTo(index+1, s.Center, ui.Smooth) })
+	})
 }
 
 func mobileCollectionMeta(by string, songs []qqmusic.Track) string {

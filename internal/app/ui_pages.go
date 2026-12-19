@@ -391,6 +391,10 @@ func (a *app) trackRowsWithKey(key any, state *listScrollState, tracks []qqmusic
 	top, bottom := a.insets()
 	scroll := state.scrollState()
 	a.setPageScroll(scroll)
+	rowHeight := float32(trackRowHeight)
+	if a.mobile {
+		rowHeight = mobileTrackRowHeight
+	}
 	items := make([]int, 2+len(tracks)+len(footer))
 	for i := range items {
 		items[i] = i
@@ -424,7 +428,7 @@ func (a *app) trackRowsWithKey(key any, state *listScrollState, tracks []qqmusic
 				ui.OnCleanup(func() { currentRow.Set(ui.Element{}) })
 			}
 		}
-	}).EstimatedRowHeight(trackRowHeight).Style(style.Grow(1), style.Padding(top, a.listInset(), bottom, a.listInset()))
+	}).EstimatedRowHeight(rowHeight).Style(style.Grow(1), style.Padding(top, a.listInset(), bottom, a.listInset()))
 	view := list.Element.Key(key).TrackScroll(scroll).ScrollbarInsets(style.Pad(top, 0, bottom, 0))
 	state.visible = list.Visible
 	state.bounds = view.Bounds
@@ -434,8 +438,12 @@ func (a *app) trackRowsWithKey(key any, state *listScrollState, tracks []qqmusic
 	})
 	allowHover = scrollHoverAllowed(view, scroll.Y)
 	glide = hoverGlide(view, quietHoverTint(p), 10, listHoverGlideDuration, top, bottom)
-	if current >= 0 && !a.mobile {
-		a.locateTrackButton(state, current, headerHeight, currentRow, list.ScrollTo)
+	if current >= 0 {
+		if a.mobile {
+			a.mobileLocateTrackButton(state, current, headerHeight, currentRow, list.ScrollTo)
+		} else {
+			a.locateTrackButton(state, current, headerHeight, currentRow, list.ScrollTo)
+		}
 	}
 }
 

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -38,6 +39,77 @@ func TestMobileLikedPlaylistHidesAlbumsTab(t *testing.T) {
 	}
 	if _, ok := tt.Find("随机播放"); !ok {
 		t.Fatal("shuffle action missing")
+	}
+}
+
+// The mobile liked list locates a distant current song and hides the button once the row is visible.
+func TestMobileLikedLocateCurrentTrack(t *testing.T) {
+	a := likedAlbumsApp()
+	a.mobile = true
+	pl := a.playlists[7]
+	tracks := make([]qqmusic.Track, 100)
+	for i := range tracks {
+		tracks[i] = qqmusic.Track{ID: int64(100 + i), Name: fmt.Sprintf("喜欢的单曲%02d", i+1), Duration: 200000}
+	}
+	pl.Tracks = tracks
+	pl.TrackCount = len(tracks)
+	a.route = route{page: pageLibrary}
+	a.open(route{page: pagePlaylist, id: 7})
+	a.pl.Cue([]qqmusic.Track{tracks[45], {ID: 999, Name: "下一首", Duration: 200000}})
+	tt := ui.NewTester(a.view, 390, 844)
+	defer tt.Close()
+	tt.Advance(time.Second)
+	tt.Frame()
+	state := &a.likedScroll.songs
+	if first, last := state.Visible(); 46 >= first && 46 <= last {
+		t.Fatalf("current track was already in the visible rows %d-%d", first, last)
+	}
+	locate, ok := tt.Find("定位当前歌曲")
+	if !ok {
+		t.Fatal("mobile liked list did not show the locate button")
+	}
+	home, ok := tt.Find("首页")
+	if !ok {
+		t.Fatal("bottom dock missing")
+	}
+	if locate.Y+locate.H > home.Y {
+		t.Fatalf("locate button overlaps the dock: %v vs %v", locate, home)
+	}
+	if err := tt.Click("定位当前歌曲"); err != nil {
+		t.Fatal(err)
+	}
+	for range 90 {
+		tt.Advance(16 * time.Millisecond)
+		tt.Frame()
+	}
+	row, ok := tt.Find(tracks[45].Name)
+	if !ok || row.Y < 0 || row.Y+row.H > 844-80 {
+		t.Fatalf("current track not visible after locating: %+v (found %v)", row, ok)
+	}
+	if first, last := state.Visible(); 46 < first || 46 > last {
+		t.Fatalf("current row not in the visible range %d-%d", first, last)
+	}
+	if _, ok := tt.Find("定位当前歌曲"); ok {
+		t.Fatal("locate button stayed visible after current track entered view")
+	}
+	if cur := a.pl.Current(); cur == nil || cur.ID != tracks[45].ID {
+		t.Fatalf("locating changed current track: %v", cur)
+	}
+	state.scroll.ScrollTo(0, state.scroll.Y()+row.Y+80)
+	tt.Frame()
+	tt.Frame()
+	if _, ok := tt.Find("定位当前歌曲"); !ok {
+		t.Fatal("locate button did not return after current track left the viewport")
+	}
+	if err := tt.Click("定位当前歌曲"); err != nil {
+		t.Fatal(err)
+	}
+	for range 90 {
+		tt.Advance(16 * time.Millisecond)
+		tt.Frame()
+	}
+	if _, ok := tt.Find("定位当前歌曲"); ok {
+		t.Fatal("locate button stayed visible after current track returned to view")
 	}
 }
 
