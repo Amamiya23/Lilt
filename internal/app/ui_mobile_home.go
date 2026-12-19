@@ -272,34 +272,41 @@ func (a *app) mobileDailyCard(width float32) {
 		backdrop := ui.Box().PassThrough(true).Style(fullPlaybackLayer()).Draw(func(p *ui.Painter, r ui.Rect) {
 			colors := aura.Peek()
 			base, c0, c1, c2 := colors[0], colors[1], colors[2], colors[3]
+			lift := c0.Mix(white, 0.32)
 			cover := art.Peek()[0]
 			if bmp := backdrop(cover); bmp != nil && !cover.failed {
 				w, h := bmp.Size()
 				p.Clip(r, mobileHeroRadius, func() {
 					p.Image(bmp, coverRect(r, float32(w), float32(h)), ui.FillBox)
-					p.FillGradient(r, ui.LinearGradient{Angle: 225, Stops: []ui.GradientStop{
-						{Color: radixInk.Alpha(0.14), At: 0},
-						{Color: radixInk.Alpha(0.58), At: 1},
+					p.FillGradient(r, ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
+						{Color: white.Alpha(0.16), At: 0},
+						{Color: white.Alpha(0.05), At: 0.40},
+						{Color: radixInk.Alpha(0.10), At: 0.68},
+						{Color: radixInk.Alpha(0.30), At: 1},
 					}}, 0)
+					p.FillRadialGradient(r, ui.RadialGradient{
+						Center: ui.Point{X: 0.84, Y: 0.16}, Radius: 165,
+						Stops: []ui.GradientStop{{Color: lift.Alpha(0.34), At: 0}, {Color: lift.Alpha(0), At: 1}},
+					}, 0)
 				})
-				p.Border(r, white.Alpha(0.14), 1, mobileHeroRadius)
+				p.Border(r, white.Alpha(0.22), 1, mobileHeroRadius)
 				return
 			}
-			p.FillGradient(r, ui.LinearGradient{Angle: 105, Stops: []ui.GradientStop{
-				{Color: base.Mix(c0, 0.16), At: 0},
-				{Color: base.Mix(c1, 0.10), At: 0.36},
-				{Color: base, At: 0.68},
-				{Color: base.Mix(c2, 0.14), At: 1},
+			lightBase := base.Mix(c0, 0.30).Mix(white, 0.14)
+			p.FillGradient(r, ui.LinearGradient{Angle: 118, Stops: []ui.GradientStop{
+				{Color: lightBase.Mix(c0, 0.24).Mix(white, 0.10), At: 0},
+				{Color: lightBase.Mix(c1, 0.14), At: 0.45},
+				{Color: lightBase.Mix(c2, 0.18), At: 1},
 			}}, mobileHeroRadius)
 			p.FillRadialGradient(r, ui.RadialGradient{
-				Center: ui.Point{X: 0.82, Y: 0.42}, Radius: 170,
-				Stops: []ui.GradientStop{{Color: c0.Alpha(0.42), At: 0}, {Color: c0.Alpha(0), At: 1}},
+				Center: ui.Point{X: 0.82, Y: 0.24}, Radius: 175,
+				Stops: []ui.GradientStop{{Color: lift.Alpha(0.45), At: 0}, {Color: lift.Alpha(0), At: 1}},
 			}, mobileHeroRadius)
 			p.FillRadialGradient(r, ui.RadialGradient{
 				Center: ui.Point{X: 0.10, Y: 0.95}, Radius: 190,
-				Stops: []ui.GradientStop{{Color: c2.Alpha(0.30), At: 0}, {Color: c2.Alpha(0), At: 1}},
+				Stops: []ui.GradientStop{{Color: c2.Alpha(0.24), At: 0}, {Color: c2.Alpha(0), At: 1}},
 			}, mobileHeroRadius)
-			p.Border(r, white.Alpha(0.14), 1, mobileHeroRadius)
+			p.Border(r, white.Alpha(0.22), 1, mobileHeroRadius)
 		})
 		ui.Effect(func() {
 			art.Get()
@@ -364,7 +371,7 @@ func (a *app) mobileDailyCard(width float32) {
 
 func (a *app) mobileRadioCard(width float32) {
 	pl := a.pl
-	base := radixRed(false, 9).Mix(radixOrange9, 0.42).Mix(radixInk, 0.22)
+	base := radixCyan9.Mix(radixBlue9, 0.36).Mix(white, 0.10)
 	card := ui.ButtonBase().Key("radio").Label("电台").Style(
 		s.Width(width), s.Height(mobileHeroHeight), s.NoShrink(true), s.SnapAlign(s.Start),
 		s.Padding(15, 16), s.Radius(mobileHeroRadius), s.Direction(s.Vertical),
@@ -399,27 +406,27 @@ func (a *app) mobileRadioCard(width float32) {
 	}))
 	card.Children(func() {
 		backdrop := ui.Box().PassThrough(true).Style(fullPlaybackLayer()).Draw(func(p *ui.Painter, r ui.Rect) {
-			warm := radixAmber(false, 9).Mix(radixOrange9, 0.55)
-			rose := radixRed(false, 10).Mix(radixInk, 0.18)
+			sky := radixCyan9.Mix(white, 0.34)
+			azure := radixBlue9.Mix(radixPurple9, 0.20)
 			ground := base
 			if t := tint.Peek(); t.IsSet() {
-				ground = ground.Mix(t, 0.16)
-				warm = warm.Mix(t, 0.14)
+				ground = ground.Mix(t, 0.14)
+				sky = sky.Mix(t, 0.12)
 			}
-			p.FillGradient(r, ui.LinearGradient{Angle: 112, Stops: []ui.GradientStop{
-				{Color: ground.Mix(warm, 0.26), At: 0},
-				{Color: ground, At: 0.55},
-				{Color: ground.Mix(rose, 0.42), At: 1},
+			p.FillGradient(r, ui.LinearGradient{Angle: 122, Stops: []ui.GradientStop{
+				{Color: ground.Mix(sky, 0.34), At: 0},
+				{Color: ground, At: 0.52},
+				{Color: ground.Mix(azure, 0.38), At: 1},
 			}}, mobileHeroRadius)
 			p.FillRadialGradient(r, ui.RadialGradient{
-				Center: ui.Point{X: 0.84, Y: 0.16}, Radius: 160,
-				Stops: []ui.GradientStop{{Color: warm.Alpha(0.50), At: 0}, {Color: warm.Alpha(0), At: 1}},
+				Center: ui.Point{X: 0.84, Y: 0.16}, Radius: 170,
+				Stops: []ui.GradientStop{{Color: sky.Alpha(0.56), At: 0}, {Color: sky.Alpha(0), At: 1}},
 			}, mobileHeroRadius)
 			p.FillRadialGradient(r, ui.RadialGradient{
-				Center: ui.Point{X: 0.08, Y: 0.96}, Radius: 180,
-				Stops: []ui.GradientStop{{Color: rose.Alpha(0.36), At: 0}, {Color: rose.Alpha(0), At: 1}},
+				Center: ui.Point{X: 0.08, Y: 0.96}, Radius: 185,
+				Stops: []ui.GradientStop{{Color: azure.Alpha(0.32), At: 0}, {Color: azure.Alpha(0), At: 1}},
 			}, mobileHeroRadius)
-			p.Border(r, white.Alpha(0.16), 1, mobileHeroRadius)
+			p.Border(r, white.Alpha(0.22), 1, mobileHeroRadius)
 		})
 		ui.Effect(func() {
 			tint.Get()
