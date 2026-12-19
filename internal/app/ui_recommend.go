@@ -261,13 +261,16 @@ func (a *app) shelfPageButton(icon *ui.SVG, label, tooltip string, disabled func
 	return b
 }
 
-// Narrow corner quotes avoid the full-width opening quote's leading blank.
-// Keep the original title in the model and accessibility label.
+var shelfCornerQuotes = strings.NewReplacer("「", "", "」", "", "｢", "", "｣", "")
+
+// Official shelf titles wrap seed names in corner quotes, which make the
+// headings noisy. Keep the original title in the model and accessibility label.
 func songShelfTitle(title string) ui.Element {
-	if rest, ok := strings.CutPrefix(title, "「"); ok {
-		return ui.Text("｢" + strings.Replace(rest, "」", "｣", 1)).Label(title)
-	}
-	return ui.Text(title)
+	return ui.Text(shelfTitleWithoutQuotes(title)).Label(title)
+}
+
+func shelfTitleWithoutQuotes(title string) string {
+	return shelfCornerQuotes.Replace(title)
 }
 
 func shelfHasPlayable(shelf *qqmusic.SongShelf) bool {

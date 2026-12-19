@@ -108,7 +108,7 @@ func (a *app) mobileHome() {
 // contextual titles such as "听XX的也会听".
 func cleanShelfTitle(title, nickname string) string {
 	var b strings.Builder
-	for _, r := range title {
+	for _, r := range shelfTitleWithoutQuotes(title) {
 		switch {
 		case r == '\uFE0F' || r == '\u200D' || r == '\u20E3' || unicode.Is(unicode.Cf, r):
 			continue
