@@ -193,3 +193,42 @@ jobs:
             "$apk" build/mobile-release/SHA256SUMS
           gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber \
             build/mobile-release/update-mobile.json
+
+  ios:
+    needs: android
+    name: iOS
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Configure unsigned iOS IPA distribution
+        run: |
+          jq '.ios = ((.ios // {}) + {distribution: "unsigned"})' mygo.json > "$RUNNER_TEMP/mygo.json"
+          mv "$RUNNER_TEMP/mygo.json" mygo.json
+      - name: Build iOS arm64 IPA
+        run: |
+          go tool mygo build -platform ios -o build/ios-release
+          ver="${GITHUB_REF_NAME#v}"
+          src="build/ios-release/ios-arm64/lilt-${ver}.ipa"
+          test -f "$src"
+          mkdir -p build/ios-upload
+          cp "$src" "build/ios-upload/lilt-${ver}-ios-arm64.ipa"
+      - name: Upload iOS IPA and update SHA256SUMS
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ver="${GITHUB_REF_NAME#v}"
+          ipa="build/ios-upload/lilt-${ver}-ios-arm64.ipa"
+          ipa_name="$(basename "$ipa")"
+          ipa_sha="$(shasum -a 256 "$ipa" | awk '{print $1}')"
+          if gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS --dir "$RUNNER_TEMP" 2>/dev/null; then
+            grep -v "  ${ipa_name}$" "$RUNNER_TEMP/SHA256SUMS" > build/ios-upload/SHA256SUMS || true
+          else
+            : > build/ios-upload/SHA256SUMS
+          fi
+          printf '%s  %s\n' "$ipa_sha" "$ipa_name" >> build/ios-upload/SHA256SUMS
+          LC_ALL=C sort -k2 -o build/ios-upload/SHA256SUMS build/ios-upload/SHA256SUMS
+          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber \
+            "$ipa" build/ios-upload/SHA256SUMS
