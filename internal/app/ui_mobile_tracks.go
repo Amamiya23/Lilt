@@ -620,7 +620,7 @@ func (a *app) mobileSongSheet() {
 			return
 		}
 		a.mobileSheetHeader(tr.Album.PicURL, tr.Name, tr.ArtistNames(), func() {
-			if a.profile == nil || tr.ID == 0 {
+			if a.profile == nil || tr.ID <= 0 || isLocalTrack(*tr) {
 				return
 			}
 			a.likeButton(tr, 21, a.pal.muted).Style(s.Width(44), s.Height(44), s.NoShrink(true), s.Margin(0, -6, 0, 0))
@@ -650,22 +650,24 @@ func (a *app) mobileSongSheet() {
 					if tr.Playable() {
 						action(iconPlayNext, "下一首播放", func() { a.pl.PlayNext(*tr); a.toast = "已设为下一首播放" })
 					}
-					label, disabled, run := a.songDownloadAction(tr)
-					icon := iconDownload
-					if label == "删除下载" {
-						icon = iconTrash
-					}
-					download := a.mobileSheetAction(icon, label, false, nil)
-					download.Disabled(disabled)
-					if run != nil {
-						download.OnClick(a.action(func() { open.Set(false); run() }))
+					if !isLocalTrack(*tr) {
+						label, disabled, run := a.songDownloadAction(tr)
+						icon := iconDownload
+						if label == "删除下载" {
+							icon = iconTrash
+						}
+						download := a.mobileSheetAction(icon, label, false, nil)
+						download.Disabled(disabled)
+						if run != nil {
+							download.OnClick(a.action(func() { open.Set(false); run() }))
+						}
 					}
 					if a.route.page == pageLocal && a.route.tab == 1 && a.isCached(tr.ID) {
 						action(iconTrash, "移除缓存", func() { a.removeCachedTrack(tr.ID) })
 					}
 					item(iconCopy, "复制", func() { sub.Set("复制") })
 					for _, artist := range tr.Artists {
-						if artist.ID != 0 {
+						if artist.ID > 0 {
 							label := "查看歌手"
 							if len(tr.Artists) > 1 {
 								label = artist.Name
@@ -673,10 +675,10 @@ func (a *app) mobileSongSheet() {
 							action(iconUser, label, func() { a.open(route{page: pageArtist, id: artist.ID}) })
 						}
 					}
-					if tr.Album.ID != 0 {
+					if tr.Album.ID > 0 {
 						action(iconAlbum, "查看专辑", func() { a.open(route{page: pageAlbum, id: tr.Album.ID}) })
 					}
-					if a.profile != nil {
+					if !isLocalTrack(*tr) && a.profile != nil {
 						item(iconPlaylistAdd, "添加到歌单", func() { sub.Set("添加到歌单") })
 					}
 				}

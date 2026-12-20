@@ -290,6 +290,7 @@ func (a *app) initLocalLibrary() {
 		return
 	}
 	a.downloads = newDownloadManager(filepath.Join(base, downloadsDirName))
+	a.localMusic = newLocalMusicLibrary(filepath.Join(base, localMusicIndexName))
 	a.cachedTracks = newCachedTrackStore(filepath.Join(base, "cached-tracks.json"))
 	if a.downloads != nil {
 		entries := a.downloads.List()
@@ -303,7 +304,8 @@ func (a *app) initLocalLibrary() {
 		if a.pl.Cache != nil {
 			a.pl.Cache.OnKeep = a.cachedSongKept
 		}
-		a.pl.Offline = a.downloadedPath
+		a.pl.Offline = a.offlinePath
+		a.pl.LocalLyrics = a.localTrackLyrics
 	}
 }
 

@@ -457,7 +457,7 @@ func (r *downloadReader) Read(p []byte) (int, error) {
 }
 
 // A stream decodes a download for package audio, and measures the
-// spectrum of what it decodes, for the visualizers: an MP3's or a FLAC's.
+// spectrum of what it decodes, for the visualizers: an MP3's, FLAC's, or WAV's.
 type stream interface {
 	audio.Decoder
 	Close() error
@@ -465,9 +465,15 @@ type stream interface {
 	source() (*download, *spectrum)
 }
 
-// openStream opens the song dl fetches, MP3 or FLAC, as its first bytes
+// openStream opens the song dl fetches, MP3, FLAC, or WAV, as its first bytes
 // say. An MP3 says nothing of its length: durationMs is it.
 func openStream(dl *download, durationMs int64) (stream, error) {
+	if dl.waitFor(12) >= 12 {
+		header := dl.peek(0, 12)
+		if string(header[:4]) == "RIFF" && string(header[8:12]) == "WAVE" {
+			return openWAVStream(dl)
+		}
+	}
 	off := id3Size(dl)
 	if dl.waitFor(off+4) >= off+4 && string(dl.peek(off, 4)) == "fLaC" {
 		return openFLACStream(dl, off)

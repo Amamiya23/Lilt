@@ -27,11 +27,18 @@ func formatLocalSize(n int64) string {
 const (
 	localDownloaded = iota
 	localCached
+	localImported
 )
 
 func (a *app) localTrackData(tab int) ([]localTrack, int64) {
+	if a.mobile && tab != localCached {
+		tab = localDownloaded
+	}
 	if tab == localCached {
 		return a.cachedLocalTracks()
+	}
+	if tab == localImported {
+		return a.importedLocalTracks()
 	}
 	return a.downloadedLocalTracks()
 }
@@ -41,8 +48,8 @@ func (a *app) localPage() {
 		a.mobileLocalPage()
 		return
 	}
-	if a.route.tab != 1 {
-		a.route.tab = 0
+	if a.route.tab < localDownloaded || a.route.tab > localImported {
+		a.route.tab = localDownloaded
 	}
 	rows, size := a.localTrackData(a.route.tab)
 	tracks := localTrackList(rows)
@@ -54,28 +61,48 @@ func (a *app) localPage() {
 func (a *app) localHeader(rows []localTrack, size int64) {
 	p := a.pal
 	tab := a.route.tab
+	scanning := a.localScanning.Load()
 	empty := "暂无下载"
-	if tab == 1 {
+	switch tab {
+	case localCached:
 		empty = "暂无缓存"
+	case localImported:
+		empty = "暂无本地音乐"
 	}
 	ui.Column().Style(s.Gap(14), s.Margin(0, 0, 18, 0)).Children(func() {
 		ui.Row().Style(s.Align(s.Center), s.Gap(16)).Children(func() {
 			ui.Column().Style(s.Gap(4)).Children(func() {
 				ui.Text("本地与下载").Style(s.FontSize(30), s.FontWeight(700), s.LetterSpacing(-0.6))
-				ui.Textf("%d 首 · %s", len(rows), formatLocalSize(size)).Style(s.FontSize(13), s.TextColor(p.muted))
+				ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+					ui.Textf("%d 首 · %s", len(rows), formatLocalSize(size)).Style(s.FontSize(13), s.TextColor(p.muted))
+					ui.Show(func() bool { return tab == localImported && scanning }, func() {
+						ui.Text("正在扫描…").Style(s.FontSize(12), s.TextColor(p.faint))
+					})
+				})
 			})
 			ui.Spacer()
-			segmented(&a.route.tab, a.action(func() {}), "已下载", "已缓存")
+			segmented(&a.route.tab, a.action(func() {}), "已下载", "已缓存", "本地音乐")
 		})
-		ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+		ui.Row().Style(s.Gap(10), s.Align(s.Center), s.Wrap(true)).Children(func() {
 			disabled := len(rows) == 0
 			pillButton(iconPlay, "播放", p.accent, p.onAccent).Disabled(disabled).
 				OnClick(func() { a.playLocal(rows, false) })
 			pillButton(iconShuffle, "随机播放", p.hover.Over(p.bg), p.text).Disabled(disabled).
 				OnClick(func() { a.playLocal(rows, true) })
+			if tab == localImported {
+				pillButton(iconPlus, "导入文件", p.hover.Over(p.bg), p.text).Disabled(scanning).
+					OnClick(a.action(a.importLocalFiles))
+				pillButton(iconPlus, "导入文件夹", p.hover.Over(p.bg), p.text).Disabled(scanning).
+					OnClick(a.action(a.importLocalFolder))
+				pillButton(iconReload, "重新扫描", p.hover.Over(p.bg), p.text).Disabled(scanning || !a.localMusicCanScan()).
+					OnClick(a.action(a.rescanLocalMusic))
+				pillButton(iconTrash, "清空", p.hover.Over(p.bg), p.text).Disabled(disabled || scanning).
+					OnClick(a.action(a.clearLocalMusic))
+				return
+			}
 			pillButton(iconTrash, "清空", p.hover.Over(p.bg), p.text).Disabled(disabled).
 				OnClick(a.action(func() {
-					if a.route.tab == 1 {
+					if a.route.tab == localCached {
 						a.clearCachedTracks()
 					} else {
 						a.clearDownloads()
@@ -84,6 +111,9 @@ func (a *app) localHeader(rows []localTrack, size int64) {
 		})
 		if len(rows) == 0 {
 			a.empty(empty)
+			if tab == localImported {
+				ui.Text("导入文件或文件夹开始播放").Style(s.FontSize(12.5), s.TextColor(p.faint), s.Padding(0, 0, 36, 0), s.AlignSelf(s.Center))
+			}
 		}
 	})
 }

@@ -274,7 +274,11 @@ func (a *app) nowPlayingView() {
 		if tr == nil {
 			return composition{}
 		}
-		return composition{tr, a.art.get(qqmusic.Sized(tr.Album.PicURL, 600), artBackdrop), a.npPane}
+		pane := a.npPane
+		if isLocalTrack(*tr) && pane == paneComments {
+			pane = paneLyrics
+		}
+		return composition{tr, a.art.get(qqmusic.Sized(tr.Album.PicURL, 600), artBackdrop), pane}
 	})
 	track := func() *qqmusic.Track { return content.Get().track }
 	pane := func() int { return content.Get().pane }
@@ -657,6 +661,16 @@ var npTabs = [...]npTab{
 
 func (a *app) paneTabs() {
 	for _, t := range npTabs {
+		if t.pane == paneComments {
+			ui.Show(func() bool {
+				a.viewRevision()
+				tr := a.pl.Current()
+				return tr == nil || !isLocalTrack(*tr)
+			}, func() {
+				a.paneTab(t.pane, t.label)
+			})
+			continue
+		}
 		a.paneTab(t.pane, t.label)
 	}
 }
@@ -664,6 +678,9 @@ func (a *app) paneTabs() {
 // choosePane shows pane i in Now Playing, remembering lyrics or the stage,
 // whichever was chosen, for the next song.
 func (a *app) choosePane(i int) {
+	if tr := a.pl.Current(); tr != nil && isLocalTrack(*tr) && i == paneComments {
+		return
+	}
 	a.npPane = i
 	if i != paneLyrics {
 		a.lyricsSizeOpen = false

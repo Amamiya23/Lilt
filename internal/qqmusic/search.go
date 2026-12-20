@@ -59,6 +59,12 @@ func SearchPage(query string, kind SearchType, limit, offset int) (SearchResult,
 	return SearchPageSource(query, kind, limit, offset, SearchAuto)
 }
 
+// SearchContext searches songs with the caller's cancellation scope.
+func SearchContext(ctx context.Context, query string, limit int) ([]Track, error) {
+	result, err := SearchPageContext(ctx, query, SearchSongs, limit, 0, SearchAuto)
+	return result.Songs, err
+}
+
 // SearchPageSource keeps a later page on the same source, even if that source is cooling down.
 func SearchPageSource(query string, kind SearchType, limit, offset int, source SearchSource) (SearchResult, error) {
 	return SearchPageContext(context.Background(), query, kind, limit, offset, source)

@@ -247,6 +247,8 @@ type app struct {
 	cacheMoveTimer                *time.Timer
 	update                        appUpdate
 	downloads                     *downloadManager
+	localMusic                    *localMusicLibrary
+	localScanning                 atomic.Bool
 	cachedTracks                  *cachedTrackStore
 	cachedTrackKey                string
 

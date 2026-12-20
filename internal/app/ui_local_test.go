@@ -8,8 +8,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"lilt/internal/localmusic"
 	"lilt/internal/qqmusic"
 )
 
@@ -419,5 +421,100 @@ func TestLocalMobileSongSheetDownload(t *testing.T) {
 	}
 	if _, ok := tt.Find("删除下载"); !ok {
 		t.Fatal("mobile song sheet did not switch to delete download")
+	}
+}
+
+// The desktop Local Music tab imports files, plays them, reveals them, and clears only the list.
+func TestLocalPageImportPlayAndClear(t *testing.T) {
+	a, _ := localTestApp(t)
+	stubPlayerLoads(a)
+	posted := make(chan func(), 32)
+	a.postFn = func(fn func()) { posted <- fn }
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "imported.wav")
+	writeLocalTestWAV(t, path, "导入的本地歌", "本地歌手", 1, true, true)
+	id := localmusic.TrackID(path)
+
+	originalPicker, originalReveal := pickLocalAudio, revealLocalFile
+	t.Cleanup(func() { pickLocalAudio, revealLocalFile = originalPicker, originalReveal })
+	pickLocalAudio = func(mygo.OpenDialogOptions) ([]string, error) {
+		return []string{path}, nil
+	}
+	revealed := ""
+	revealLocalFile = func(got string) error {
+		revealed = got
+		return nil
+	}
+
+	a.route = route{page: pageHome}
+	tt := ui.NewTester(a.view, 1180, 800)
+	defer tt.Close()
+	tt.Frame()
+	if err := tt.Click("本地与下载"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("本地音乐"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.route.tab != localImported {
+		t.Fatalf("local tab = %d, want %d", a.route.tab, localImported)
+	}
+	if _, ok := tt.Find("暂无本地音乐"); !ok {
+		t.Fatal("empty Local Music state missing")
+	}
+
+	if err := tt.Click("导入文件"); err != nil {
+		t.Fatal(err)
+	}
+	pumpPosts(t, posted, func() bool {
+		return !a.localScanning.Load() && a.localMusic.Has(id)
+	})
+	tt.Frame()
+	tt.Advance(250 * time.Millisecond)
+	if _, ok := tt.Find("已导入 1 首本地音乐"); !ok {
+		t.Fatal("local import completion toast missing")
+	}
+	tt.Frame()
+	if _, ok := tt.Find("导入的本地歌"); !ok {
+		t.Fatal("imported track row missing")
+	}
+
+	if err := tt.RightClick("导入的本地歌"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.ChooseMenuItem("打开文件所在位置"); err != nil {
+		t.Fatal(err)
+	}
+	if revealed != path {
+		t.Fatalf("revealed path = %q, want %q", revealed, path)
+	}
+	tt.Frame()
+
+	if err := tt.Click("导入的本地歌"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.pl.Current() == nil || a.pl.Current().ID != id || len(a.pl.Queue()) != 1 {
+		t.Fatalf("local playback: current=%v, queue=%d", a.pl.Current(), len(a.pl.Queue()))
+	}
+	if got, ok := a.pl.Offline(id); !ok || got != path {
+		t.Fatalf("local offline path = %q, %v", got, ok)
+	}
+
+	if err := tt.Click("清空"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if len(a.localMusic.List()) != 0 {
+		t.Fatal("clearing Local Music left entries")
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("clearing Local Music deleted the source file: %v", err)
+	}
+	if _, ok := tt.Find("暂无本地音乐"); !ok {
+		t.Fatal("empty Local Music state missing after clear")
 	}
 }

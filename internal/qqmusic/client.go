@@ -418,6 +418,9 @@ func Sized(pic string, n int) string {
 	if pic == "" {
 		return ""
 	}
+	if strings.HasPrefix(pic, "local-embedded://") || strings.HasPrefix(pic, "local-file://") {
+		return pic
+	}
 	// QQ serves fixed thumbnail sizes; arbitrary UI sizes such as 96 or 600
 	// return 404. Round up to retain detail, capped at the largest supported size.
 	want := "R800x800M000"

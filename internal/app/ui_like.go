@@ -323,6 +323,9 @@ func (a *app) loadLiked(uid int64) {
 // toggleLike updates the song's heart immediately and rolls it back if
 // the request fails. Signed out, it asks the listener to sign in.
 func (a *app) toggleLike(tr *qqmusic.Track) {
+	if tr == nil || isLocalTrack(*tr) {
+		return
+	}
 	if a.profile == nil {
 		a.showMain()
 		a.openLogin()
@@ -381,13 +384,16 @@ func (a *app) toggleLike(tr *qqmusic.Track) {
 
 // isLiked reports whether the listener likes the song.
 func (a *app) isLiked(tr *qqmusic.Track) bool {
+	if tr == nil || isLocalTrack(*tr) {
+		return false
+	}
 	return a.liked[tr.ID]
 }
 
 // likeCurrent toggles the current song's like from the keyboard (⌘D).
 func (a *app) likeCurrent() {
 	tr := a.pl.Current()
-	if tr == nil {
+	if tr == nil || isLocalTrack(*tr) {
 		return
 	}
 	a.toggleLike(tr)
@@ -414,6 +420,10 @@ func (a *app) setLiked(id int64, like bool) {
 
 // rowLikeButton keeps the liked heart visible and fades in the others on dwell.
 func (a *app) rowLikeButton(tr *qqmusic.Track, size float32, color s.Color, revealed func() bool) {
+	if isLocalTrack(*tr) {
+		ui.Box().Style(s.Width(32), s.Height(32))
+		return
+	}
 	visible := func() bool {
 		a.viewRevision()
 		return a.isLiked(tr) || revealed()
@@ -432,6 +442,9 @@ func (a *app) rowLikeButton(tr *qqmusic.Track, size float32, color s.Color, reve
 // pops it in on a spring while a ring swells around it and confetti flies
 // out; unliking lets it give a little.
 func (a *app) likeButton(tr *qqmusic.Track, size float32, color s.Color, surface ...buttonSurface) ui.Element {
+	if tr == nil || isLocalTrack(*tr) {
+		return ui.Box().Style(s.Width(size+16), s.Height(size+16), s.NoShrink(true))
+	}
 	c := ui.Current()
 	liked := func() bool {
 		a.viewRevision()

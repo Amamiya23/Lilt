@@ -19,6 +19,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	_ "golang.org/x/image/webp"
 
+	"lilt/internal/localmusic"
 	"lilt/internal/qqmusic"
 )
 
@@ -311,20 +312,29 @@ func (c *artCache) start(request *artRequest) {
 		var result *artwork
 		var err error
 		if a == nil {
-			if disk != nil {
-				if cached, ok := disk.LookupCover(url); ok {
-					result, err = decodeArt(cached, artNeeds(request.want.Load()))
-					if err != nil {
-						disk.DropCover(url)
+			if _, _, local := localmusic.ParseLocalCoverURL(url); local {
+				localData, readErr := localmusic.ReadLocalCoverURL(url)
+				if readErr == nil {
+					result, err = decodeArt(localData, artNeeds(request.want.Load()))
+				} else {
+					err = readErr
+				}
+			} else {
+				if disk != nil {
+					if cached, ok := disk.LookupCover(url); ok {
+						result, err = decodeArt(cached, artNeeds(request.want.Load()))
+						if err != nil {
+							disk.DropCover(url)
+						}
 					}
 				}
-			}
-			if result == nil {
-				data, err = fetch(url)
-				if err == nil {
-					result, err = decodeArt(data, artNeeds(request.want.Load()))
+				if result == nil {
+					data, err = fetch(url)
 					if err == nil {
-						c.persist(disk, url, result.data)
+						result, err = decodeArt(data, artNeeds(request.want.Load()))
+						if err == nil {
+							c.persist(disk, url, result.data)
+						}
 					}
 				}
 			}

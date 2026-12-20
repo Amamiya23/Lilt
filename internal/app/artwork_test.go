@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"image"
 	"image/color"
@@ -22,6 +23,7 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"lilt/internal/localmusic"
 	"lilt/internal/player"
 	"lilt/internal/qqmusic"
 )
@@ -814,6 +816,89 @@ func TestDecodeArtCapsOversizedAndRestores(t *testing.T) {
 			px := tt.Image().RGBAAt(32, 32)
 			if px.B < 180 || px.A != 255 {
 				t.Fatalf("released oversized cover failed to restore pixels: %v", px)
+			}
+		})
+	}
+}
+
+type localCoverDiskProbe struct {
+	lookups int
+	keeps   int
+}
+
+func (d *localCoverDiskProbe) LookupCover(string) ([]byte, bool) {
+	d.lookups++
+	return nil, false
+}
+
+func (d *localCoverDiskProbe) KeepCover(string, []byte) bool {
+	d.keeps++
+	return false
+}
+
+func (d *localCoverDiskProbe) DropCover(string) {}
+
+func embeddedLocalCoverMP3(data []byte) []byte {
+	payload := append([]byte{0}, []byte("image/png")...)
+	payload = append(payload, 0, 3, 0)
+	payload = append(payload, data...)
+	frame := make([]byte, 10)
+	copy(frame, "APIC")
+	binary.BigEndian.PutUint32(frame[4:8], uint32(len(payload)))
+	body := append(frame, payload...)
+	header := []byte{'I', 'D', '3', 3, 0, 0, 0, 0, 0, 0}
+	size := len(body)
+	header[6] = byte(size>>21) & 0x7f
+	header[7] = byte(size>>14) & 0x7f
+	header[8] = byte(size>>7) & 0x7f
+	header[9] = byte(size) & 0x7f
+	audio := make([]byte, 417)
+	copy(audio, []byte{0xFF, 0xFB, 0x90, 0x00})
+	return append(append(header, body...), audio...)
+}
+
+// Local embedded and sidecar covers load directly and never touch HTTP or the cover disk cache.
+func TestArtCacheLocalCoversSkipNetworkAndDisk(t *testing.T) {
+	dir := t.TempDir()
+	embeddedPath := filepath.Join(dir, "embedded.mp3")
+	if err := os.WriteFile(embeddedPath, embeddedLocalCoverMP3(coverData(t)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	filePath := filepath.Join(dir, "sidecar.png")
+	if err := os.WriteFile(filePath, coverData(t), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		url  string
+	}{
+		{"embedded", localmusic.EmbeddedCoverURL(embeddedPath)},
+		{"file", localmusic.FileCoverURL(filePath)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			posted := make(chan func(), 1)
+			c := newArtCache(func(fn func()) { posted <- fn })
+			c.release = func(*ui.Bitmap) {}
+			fetches := 0
+			c.fetch = func(string) ([]byte, error) {
+				fetches++
+				return nil, errors.New("local cover should not fetch")
+			}
+			disk := &localCoverDiskProbe{}
+			c.disk = disk
+			c.get(tc.url, artCover)
+			select {
+			case fn := <-posted:
+				fn()
+			case <-time.After(2 * time.Second):
+				t.Fatal("local cover did not load")
+			}
+			art := c.get(tc.url, artCover)
+			if art == nil || art.failed || art.bmp == nil {
+				t.Fatalf("local cover = %+v", art)
+			}
+			if fetches != 0 || disk.lookups != 0 || disk.keeps != 0 {
+				t.Fatalf("local cover touched HTTP or disk cache: fetches=%d lookups=%d keeps=%d", fetches, disk.lookups, disk.keeps)
 			}
 		})
 	}

@@ -51,6 +51,12 @@ func (a *app) deferCommentsFor(tr *qqmusic.Track) *commentState {
 // pane's tab.
 func (a *app) commentsFor(tr *qqmusic.Track) *commentState {
 	cs := &a.comments
+	if isLocalTrack(*tr) {
+		if cs.track != tr.ID {
+			*cs = commentState{track: tr.ID}
+		}
+		return cs
+	}
 	if cs.track != tr.ID {
 		*cs = commentState{track: tr.ID}
 		a.loadComments()
@@ -64,7 +70,7 @@ func (a *app) commentsFor(tr *qqmusic.Track) *commentState {
 // loadComments loads the next page of comments.
 func (a *app) loadComments() {
 	cs := &a.comments
-	if cs.loading {
+	if cs.loading || cs.track <= 0 {
 		return
 	}
 	track, offset := cs.track, max(cs.offset, len(cs.latest))
