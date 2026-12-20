@@ -1013,6 +1013,33 @@ func TestArtistSongsByLatest(t *testing.T) {
 	}
 }
 
+// Switching artist tabs keeps the segmented capsule sliding after the page rebuilds.
+func TestArtistTabsKeepSegmentedSlide(t *testing.T) {
+	a := catalogApp()
+	a.open(route{page: pageArtist, id: 7})
+	tt := ui.NewTester(a.view, 1200, 800)
+	tt.Advance(time.Second)
+	tt.Frame()
+
+	if err := tt.Click("专辑"); err != nil {
+		t.Fatal(err)
+	}
+	if a.artistTab != artistAlbums {
+		t.Fatalf("artist tab = %d, want albums", a.artistTab)
+	}
+	slide := a.segmentSlides[segmentArtist]
+	if slide == nil || !slide.pending || slide.to != artistAlbums || slide.from >= float32(artistAlbums) {
+		t.Fatalf("artist segmented selection did not keep sliding: %+v", slide)
+	}
+	if !tt.Animating() {
+		t.Fatal("artist segmented selection snapped instead of sliding")
+	}
+	tt.Advance(450 * time.Millisecond)
+	if tt.Animating() || tt.FrameRequested() {
+		t.Fatal("artist segmented slide did not settle")
+	}
+}
+
 // The count on the comments' tab holds the last song's while the next
 // one's loads, for it to roll from one to the other, and goes once the
 // next song turns out to have none.

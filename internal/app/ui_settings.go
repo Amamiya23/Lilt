@@ -141,7 +141,7 @@ func (a *app) settingsContent(dark bool) {
 					i = k
 				}
 			}
-			settingSegmentsSlide(&i, &a.appearanceSlide, func() {
+			a.segments(segmentAppearance, &i, func() {
 				s.Appearance = modes[i]
 				a.changed()
 			}, "跟随系统", "浅色", "深色")
@@ -160,7 +160,7 @@ func (a *app) settingsContent(dark bool) {
 						i = k
 					}
 				}
-				settingSegments(&i, func() {
+				a.segments(segmentSidebarMaterial, &i, func() {
 					s.SidebarMaterial = modes[i]
 					if a.win != nil {
 						a.win.SetVibrancy(s.sidebarVibrancy())
@@ -340,7 +340,7 @@ func (a *app) settingsContent(dark bool) {
 				if s.lyricsMode() == lyricsTaskbar {
 					i = 1
 				}
-				settingSegments(&i, func() {
+				a.segments(segmentLyricsMode, &i, func() {
 					mode := lyricsDesktop
 					if i == 1 {
 						mode = lyricsTaskbar
@@ -358,7 +358,7 @@ func (a *app) settingsContent(dark bool) {
 				if s.DesktopLyricsDoubleLine {
 					i = 1
 				}
-				settingSegments(&i, func() {
+				a.segments(segmentDesktopLyricsLines, &i, func() {
 					s.DesktopLyricsDoubleLine = i == 1
 					s.save()
 					a.redraw()
@@ -377,7 +377,7 @@ func (a *app) settingsContent(dark bool) {
 				if s.TaskbarLyricsMaterial == taskbarMaterialWhite {
 					i = 1
 				}
-				settingSegments(&i, func() {
+				a.segments(segmentTaskbarMaterial, &i, func() {
 					a.setTaskbarLyricsMaterial([]string{taskbarMaterialAcrylic, taskbarMaterialWhite}[i])
 				}, "亚克力", "白色")
 			})

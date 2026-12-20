@@ -231,7 +231,7 @@ func (a *app) mobileAlbumHeader(al *qqmusic.AlbumProfile) {
 func (a *app) mobileArtistHeader(ar *qqmusic.ArtistProfile, songs []qqmusic.Track) {
 	a.mobileCollection("歌手", ar.Name, "", ar.PicURL, songs)
 	ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center), s.Margin(0, 0, 14, 0)).Children(func() {
-		segmented(&a.artistTab, a.action(func() { a.loadArtist(ar.ID) }), "热门", "最新", "专辑")
+		a.segments(segmentArtist, &a.artistTab, a.action(func() { a.loadArtist(ar.ID) }), "热门", "最新", "专辑")
 	})
 }
 

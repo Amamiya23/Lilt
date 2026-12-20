@@ -223,7 +223,7 @@ type app struct {
 
 	rowBars          barState
 	activePageScroll *ui.Signal[*ui.ScrollState]
-	collectionTabs   *ui.Animated
+	segmentSlides    map[segmentKey]*segmentSlide
 	barScrub         scrubState
 	npScrub          scrubState
 	backdropCache    backdropCache // the backdrop of Now Playing, as last painted
@@ -236,8 +236,6 @@ type app struct {
 	settings                      settings
 	settingsWin                   *mygo.Window
 	settingsPane                  ui.Element
-	appearanceSlide               segmentSlide
-	localTabSlide                 segmentSlide
 	cacheUsed                     int64  // the bytes the song cache takes, -1 until measured
 	cacheDirError                 string // a directory selection that could not be applied
 	cacheMoving                   bool

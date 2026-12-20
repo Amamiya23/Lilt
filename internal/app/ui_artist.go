@@ -409,7 +409,7 @@ func (a *app) artistHeader(d *artistData) {
 	ui.Row().Style(style.Align(style.Center), style.Margin(34, 0, 14, 0)).Children(func() {
 		ui.Text(artistTabTitles[a.artistTab]).Style(style.FontSize(19), style.FontWeight(700), style.LetterSpacing(-0.3))
 		ui.Spacer()
-		segmented(&a.artistTab, a.action(func() {
+		a.segments(segmentArtist, &a.artistTab, a.action(func() {
 			a.loadArtist(ar.ID)
 		}), "热门", "最新", "专辑")
 	})

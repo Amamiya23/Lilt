@@ -29,7 +29,7 @@ func (a *app) mobileLocalHeader(rows []localTrack, size int64) {
 	p := a.pal
 	tab := a.route.tab
 	ui.Column().Style(s.Width(s.Fill), s.Gap(12), s.Padding(0, 0, 4, 0)).Children(func() {
-		a.mobileSegmented(&tab, func() {
+		a.fillSegments(segmentMobileLocal, &tab, func() {
 			r := a.route
 			r.tab = tab
 			a.show(r)

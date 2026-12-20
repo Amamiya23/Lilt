@@ -431,7 +431,7 @@ func (a *app) loginDialog() {
 				if l.wechat {
 					kind = 1
 				}
-				segmented(&kind, func() {
+				a.segments(segmentLoginChannel, &kind, func() {
 					a.openLoginChannel(kind == 1)
 				}, "QQ", "微信")
 			}

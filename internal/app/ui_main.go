@@ -45,18 +45,6 @@ func (a *app) mainView() {
 		a.viewRevision()
 		return a.pal.dark
 	}
-	tabs := ui.NewAnimated(float32(a.route.tab), segmentMotion)
-	a.collectionTabs = tabs
-	ui.Watch(func() route {
-		a.viewRevision()
-		return a.route
-	}, func(next, prev route) {
-		if next.page == prev.page && next.id == prev.id {
-			tabs.Set(float32(next.tab))
-		} else {
-			tabs.Jump(float32(next.tab))
-		}
-	})
 	a.shortcuts()
 	ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Hidden(func() bool {
@@ -246,6 +234,11 @@ func (a *app) show(r route) {
 	a.queueOpen = false
 	if a.route.page == pageSquare && r.page != pageSquare {
 		a.square.tagsOpen = false
+	}
+	if a.route.page != r.page || a.route.id != r.id {
+		for _, slide := range a.segmentSlides {
+			slide.pending = false
+		}
 	}
 	enteringHome := a.route.page != pageHome && r.page == pageHome
 	a.route = r

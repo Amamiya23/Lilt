@@ -388,11 +388,11 @@ func (a *app) purchasedHeader(d *purchasedData) {
 	a.heading("已购音乐", "")
 	ui.Row().Style(s.Align(s.Center), s.Gap(12), s.Margin(0, 0, 18, 0)).Children(func() {
 		tab := a.route.tab
-		segmentedWithPosition(&tab, func() {
+		a.segments(segmentPurchased, &tab, func() {
 			r := a.route
 			r.tab = tab
 			a.show(r)
-		}, a.collectionTabs, "专辑", "单曲")
+		}, "专辑", "单曲")
 		ui.Box().Style(s.Grow(1))
 		if len(d.songs) > 0 {
 			pillButton(iconPlay, "播放", a.pal.accent, a.pal.onAccent).OnClick(func() {

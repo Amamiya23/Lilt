@@ -80,11 +80,11 @@ func (a *app) likedPlaylistPage(id int64) {
 		a.likedCollectionHeader(id)
 		ui.Row().Style(s.Align(s.Center), s.Gap(12), s.Margin(0, 0, 18, 0)).Children(func() {
 			tab := a.route.tab
-			segmentedWithPosition(&tab, func() {
+			a.segments(segmentLiked, &tab, func() {
 				r := a.route
 				r.tab = tab
 				a.show(r)
-			}, a.collectionTabs, "单曲", "专辑")
+			}, "单曲", "专辑")
 		})
 	}
 	if a.route.tab == 1 {

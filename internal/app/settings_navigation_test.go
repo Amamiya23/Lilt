@@ -204,8 +204,9 @@ func TestSettingsAppearanceSlideAcrossTheme(t *testing.T) {
 	if err := tt.Click("浅色"); err != nil {
 		t.Fatal(err)
 	}
-	if a.appearanceSlide.from <= 1 || a.appearanceSlide.from >= 2 {
-		t.Fatalf("mid-slide rebuild started from %v, want an intermediate position in (1, 2)", a.appearanceSlide.from)
+	slide := a.segmentSlides[segmentAppearance]
+	if slide == nil || slide.from <= 1 || slide.from >= 2 {
+		t.Fatalf("mid-slide rebuild started from %+v, want an intermediate position in (1, 2)", slide)
 	}
 	tt.SetDark(false)
 	tt.Frame()

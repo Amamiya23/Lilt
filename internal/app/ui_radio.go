@@ -235,7 +235,7 @@ func (a *app) fmPage() {
 					}
 					return a.fmMode
 				}, func(mode int) {
-					segmented(&mode, a.action(func() {
+					a.segments(segmentFMMode, &mode, a.action(func() {
 						a.fmMode = mode
 						if strings.HasPrefix(a.pl.Radio(), "fm:") {
 							a.playFM()
