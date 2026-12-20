@@ -39,7 +39,7 @@ func RecommendedPlaylists() ([]Playlist, error) {
 		return nil, fmt.Errorf("qqmusic: missing home feed status")
 	}
 	if *data.Retcode != 0 {
-		return nil, &ProtocolError{0, *data.Retcode, module, method}
+		return nil, &ProtocolError{GlobalCode: 0, Code: *data.Retcode, Module: module, Method: method}
 	}
 	if data.Shelves == nil {
 		return nil, fmt.Errorf("qqmusic: missing home feed shelves")

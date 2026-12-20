@@ -274,7 +274,7 @@ func playlistSongEntries(data object, module, method string) ([]object, error) {
 				return nil, fmt.Errorf("qqmusic: invalid playlist %s", key)
 			}
 			if code != 0 {
-				return nil, &ProtocolError{0, int(code), module, method}
+				return nil, &ProtocolError{GlobalCode: 0, Code: int(code), Module: module, Method: method}
 			}
 		}
 	}
@@ -551,7 +551,7 @@ func searchMusicu(ctx context.Context, source SearchSource, query string, kind S
 			return SearchResult{}, fmt.Errorf("qqmusic: invalid search status")
 		}
 		if code != 0 {
-			return SearchResult{}, &ProtocolError{0, code, "music.search.SearchCgiService", method}
+			return SearchResult{}, &ProtocolError{GlobalCode: 0, Code: code, Module: "music.search.SearchCgiService", Method: method}
 		}
 	}
 	body := obj(data["body"])

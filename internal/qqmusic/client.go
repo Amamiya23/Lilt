@@ -211,6 +211,7 @@ type ProtocolError struct {
 	Code       int
 	Module     string
 	Method     string
+	Data       map[string]any
 }
 
 func (e *ProtocolError) Error() string {
@@ -297,7 +298,11 @@ func rpcWithSession(ctx context.Context, s Session, module, method string, param
 		if code == 0 {
 			code = subcode
 		}
-		return &ProtocolError{int(gateway), int(code), module, method}
+		var data map[string]any
+		if len(body.Req.Data) > 0 {
+			_ = json.Unmarshal(body.Req.Data, &data)
+		}
+		return &ProtocolError{GlobalCode: int(gateway), Code: int(code), Module: module, Method: method, Data: data}
 	}
 	if out == nil {
 		return nil
@@ -382,7 +387,7 @@ func cgiContext(ctx context.Context, path string, q url.Values, out any) error {
 		if code == 0 {
 			code = subcode
 		}
-		return &ProtocolError{0, int(code), "cgi", path}
+		return &ProtocolError{GlobalCode: 0, Code: int(code), Module: "cgi", Method: path}
 	}
 	return json.Unmarshal(b, out)
 }

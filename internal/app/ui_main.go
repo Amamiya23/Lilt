@@ -152,7 +152,7 @@ func (a *app) shortcuts() {
 		})
 	}))
 	ui.Shortcut(0, ui.KeySpace, func() {
-		if !a.cacheMoving && !a.searchBox.Focused() && !a.settingsPane.FocusWithin() &&
+		if !a.cacheMoving && !a.login.open && !a.searchBox.Focused() && !a.settingsPane.FocusWithin() &&
 			!a.lyricsSizeOpen && !a.lyricsSizeTrigger.Focused() && !a.square.tagsOpen && !a.square.tagsTrigger.Focused() {
 			a.pl.TogglePlay()
 		}

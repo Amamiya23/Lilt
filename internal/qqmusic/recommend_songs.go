@@ -159,7 +159,7 @@ func readSongFeedBatch(comm map[string]any, page, shelfCount int) (songFeedBatch
 		return data, fmt.Errorf("qqmusic: missing song feed status")
 	}
 	if *data.Retcode != 0 {
-		return data, &ProtocolError{0, *data.Retcode, module, method}
+		return data, &ProtocolError{GlobalCode: 0, Code: *data.Retcode, Module: module, Method: method}
 	}
 	if data.Shelves == nil {
 		return data, fmt.Errorf("qqmusic: missing song feed shelves")

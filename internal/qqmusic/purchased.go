@@ -40,7 +40,7 @@ func purchasedPage(kind, list string, limit, offset int) ([]object, bool, error)
 				return nil, false, fmt.Errorf("qqmusic: invalid purchased music %s", key)
 			}
 			if code != 0 {
-				return nil, false, &ProtocolError{0, code, "cgi", purchasedPath}
+				return nil, false, &ProtocolError{GlobalCode: 0, Code: code, Module: "cgi", Method: purchasedPath}
 			}
 		}
 	}

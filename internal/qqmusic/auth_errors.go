@@ -71,7 +71,12 @@ func LoginErrorMessage(err error) string {
 	if errors.As(err, &response) {
 		return response.message()
 	}
+	var phoneErr *phoneAuthError
+	if errors.As(err, &phoneErr) {
+		return phoneErr.msg
+	}
 	stage := "登录"
+	retryHint := "刷新二维码重试"
 	var failure *LoginError
 	if errors.As(err, &failure) {
 		switch failure.Step {
@@ -91,14 +96,23 @@ func LoginErrorMessage(err error) string {
 			stage = "QQ 授权确认"
 		case "qq-login":
 			stage = "QQ 音乐登录"
+		case "phone-sms":
+			stage = "验证码发送"
+			retryHint = "重试"
+		case "phone-login":
+			stage = "手机号登录"
+			retryHint = "重试"
 		}
 	}
 	var status loginHTTPError
 	if errors.As(err, &status) {
-		return fmt.Sprintf("%s服务返回 HTTP %d，请刷新二维码重试", stage, int(status))
+		return fmt.Sprintf("%s服务返回 HTTP %d，请%s", stage, int(status), retryHint)
 	}
 	var dns *net.DNSError
 	if errors.As(err, &dns) {
+		if retryHint == "重试" {
+			return stage + "服务无法连接，请检查网络后重试"
+		}
 		return stage + "服务无法连接，请检查网络后刷新二维码"
 	}
 	var certificate x509.UnknownAuthorityError
@@ -109,17 +123,17 @@ func LoginErrorMessage(err error) string {
 	var network net.Error
 	if errors.As(err, &network) {
 		if network.Timeout() {
-			return stage + "超时，请刷新二维码重试"
+			return stage + "超时，请" + retryHint
 		}
 		if !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
 			return stage + "连接失败（N201），请检查网络后重试"
 		}
 	}
 	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-		return stage + "连接被中断，请刷新二维码重试"
+		return stage + "连接被中断，请" + retryHint
 	}
 	if failure != nil && failure.Step == "qq-login" {
 		return "QQ 音乐登录响应异常（L200）"
 	}
-	return stage + "失败，请刷新二维码重试"
+	return stage + "失败，请" + retryHint
 }
