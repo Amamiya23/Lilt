@@ -32,6 +32,14 @@ type downloadedTrack struct {
 	DownloadedAt time.Time     `json:"downloadedAt"`
 	Format       string        `json:"format"`
 	Ext          string        `json:"ext"`
+
+	CoverPath   string            `json:"coverPath,omitempty"`
+	CoverURL    string            `json:"coverUrl,omitempty"`
+	LyricsSaved bool              `json:"lyricsSaved,omitempty"`
+	LyricsLRC   string            `json:"lyricsLrc,omitempty"`
+	LyricsTrans string            `json:"lyricsTrans,omitempty"`
+	LyricsTimed string            `json:"lyricsTimed,omitempty"`
+	Loudness    *qqmusic.Loudness `json:"loudness,omitempty"`
 }
 
 type downloadsIndex struct {
@@ -123,6 +131,16 @@ func (m *downloadManager) cleanLocked(e downloadedTrack) (downloadedTrack, bool)
 	e.Size = info.Size()
 	e.Format = format
 	e.Ext = ext
+	if e.CoverPath != "" {
+		coverPath, ok := m.inside(e.CoverPath)
+		if !ok {
+			e.CoverPath = ""
+		} else if cover, err := os.Stat(coverPath); err != nil || !cover.Mode().IsRegular() || cover.Size() <= 0 {
+			e.CoverPath = ""
+		} else {
+			e.CoverPath = coverPath
+		}
+	}
 	return e, true
 }
 
@@ -133,7 +151,21 @@ func sameDownloadedTrack(a, b downloadedTrack) bool {
 		a.Size == b.Size &&
 		a.DownloadedAt.Equal(b.DownloadedAt) &&
 		a.Format == b.Format &&
-		a.Ext == b.Ext
+		a.Ext == b.Ext &&
+		a.CoverPath == b.CoverPath &&
+		a.CoverURL == b.CoverURL &&
+		a.LyricsSaved == b.LyricsSaved &&
+		a.LyricsLRC == b.LyricsLRC &&
+		a.LyricsTrans == b.LyricsTrans &&
+		a.LyricsTimed == b.LyricsTimed &&
+		sameLoudness(a.Loudness, b.Loudness)
+}
+
+func sameLoudness(a, b *qqmusic.Loudness) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }
 
 func (m *downloadManager) reconcileLocked() bool {
@@ -199,6 +231,91 @@ func (m *downloadManager) Lookup(id int64) (string, bool) {
 	return entry.FilePath, true
 }
 
+func (m *downloadManager) LookupCoverByID(id int64) ([]byte, bool) {
+	entry, ok := m.Get(id)
+	if !ok || entry.CoverPath == "" {
+		return nil, false
+	}
+	path, ok := m.inside(entry.CoverPath)
+	if !ok {
+		return nil, false
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || len(data) == 0 {
+		return nil, false
+	}
+	return data, true
+}
+
+func (m *downloadManager) LookupCoverByURL(url string) ([]byte, bool) {
+	if m == nil || url == "" {
+		return nil, false
+	}
+	key := coverURLKey(url)
+	m.mu.RLock()
+	var exact, variant string
+	for _, entry := range m.entries {
+		if entry.CoverPath == "" {
+			continue
+		}
+		entryURL := entry.CoverURL
+		if entryURL == "" {
+			entryURL = entry.Track.Album.PicURL
+		}
+		if entryURL == "" {
+			continue
+		}
+		if exact == "" && entryURL == url {
+			exact = entry.CoverPath
+		}
+		if variant == "" && key != "" && coverURLKey(entryURL) == key {
+			variant = entry.CoverPath
+		}
+		if exact != "" && variant != "" {
+			break
+		}
+	}
+	m.mu.RUnlock()
+	for _, candidate := range [2]string{exact, variant} {
+		if candidate == "" {
+			continue
+		}
+		path, ok := m.inside(candidate)
+		if !ok {
+			continue
+		}
+		if data, err := os.ReadFile(path); err == nil && len(data) > 0 {
+			return data, true
+		}
+	}
+	return nil, false
+}
+
+func (m *downloadManager) LookupLyrics(id int64) (lrc, trans, timed string, ok bool) {
+	entry, ok := m.Get(id)
+	if !ok || !entry.LyricsSaved {
+		return "", "", "", false
+	}
+	return entry.LyricsLRC, entry.LyricsTrans, entry.LyricsTimed, true
+}
+
+func (m *downloadManager) LookupLoudness(id int64) (qqmusic.Loudness, bool) {
+	entry, ok := m.Get(id)
+	if !ok || entry.Loudness == nil {
+		return qqmusic.Loudness{}, false
+	}
+	return *entry.Loudness, true
+}
+
+func (m *downloadManager) removeCoverLocked(coverPath string) {
+	if coverPath == "" {
+		return
+	}
+	if path, ok := m.inside(coverPath); ok {
+		_ = os.Remove(path)
+	}
+}
+
 func (m *downloadManager) Put(entry downloadedTrack) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -206,13 +323,16 @@ func (m *downloadManager) Put(entry downloadedTrack) error {
 	if !ok {
 		return errors.New("app: downloaded audio is missing or invalid")
 	}
-	var oldPath string
+	var oldPath, oldCoverPath string
 	out := make([]downloadedTrack, 0, len(m.entries)+1)
 	out = append(out, clean)
 	for _, existing := range m.entries {
 		if existing.Track.ID == clean.Track.ID {
 			if existing.FilePath != clean.FilePath {
 				oldPath = existing.FilePath
+			}
+			if existing.CoverPath != clean.CoverPath {
+				oldCoverPath = existing.CoverPath
 			}
 			continue
 		}
@@ -223,6 +343,7 @@ func (m *downloadManager) Put(entry downloadedTrack) error {
 	if oldPath != "" {
 		_ = os.Remove(oldPath)
 	}
+	m.removeCoverLocked(oldCoverPath)
 	return err
 }
 
@@ -236,6 +357,7 @@ func (m *downloadManager) Remove(id int64) (bool, error) {
 		if err := os.Remove(entry.FilePath); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return false, err
 		}
+		m.removeCoverLocked(entry.CoverPath)
 		m.entries = slices.Delete(m.entries, i, i+1)
 		return true, m.saveLocked()
 	}
@@ -253,7 +375,9 @@ func (m *downloadManager) Clear() error {
 			if firstErr == nil {
 				firstErr = err
 			}
+			continue
 		}
+		m.removeCoverLocked(entry.CoverPath)
 	}
 	m.entries = remaining
 	if err := m.saveLocked(); err != nil && firstErr == nil {
@@ -305,7 +429,13 @@ func (a *app) initLocalLibrary() {
 			a.pl.Cache.OnKeep = a.cachedSongKept
 		}
 		a.pl.Offline = a.offlinePath
+		a.pl.OfflineCover = a.offlineTrackCover
+		a.pl.OfflineLyrics = a.offlineTrackLyrics
+		a.pl.OfflineLoudness = a.offlineTrackLoudness
 		a.pl.LocalLyrics = a.localTrackLyrics
+	}
+	if a.art != nil {
+		a.art.offlineCover = a.offlineCoverURL
 	}
 }
 
@@ -314,6 +444,34 @@ func (a *app) downloadedPath(id int64) (string, bool) {
 		return "", false
 	}
 	return a.downloads.Lookup(id)
+}
+
+func (a *app) offlineTrackCover(t qqmusic.Track) ([]byte, bool) {
+	if a.downloads == nil || t.ID <= 0 {
+		return nil, false
+	}
+	return a.downloads.LookupCoverByID(t.ID)
+}
+
+func (a *app) offlineTrackLyrics(id int64) (lrc, trans, timed string, ok bool) {
+	if a.downloads == nil || id <= 0 {
+		return "", "", "", false
+	}
+	return a.downloads.LookupLyrics(id)
+}
+
+func (a *app) offlineTrackLoudness(id int64) (qqmusic.Loudness, bool) {
+	if a.downloads == nil || id <= 0 {
+		return qqmusic.Loudness{}, false
+	}
+	return a.downloads.LookupLoudness(id)
+}
+
+func (a *app) offlineCoverURL(url string) ([]byte, bool) {
+	if a.downloads == nil || url == "" {
+		return nil, false
+	}
+	return a.downloads.LookupCoverByURL(url)
 }
 
 func (a *app) downloadedTrack(id int64) (downloadedTrack, bool) {
@@ -328,8 +486,11 @@ func (a *app) isDownloading(id int64) bool {
 }
 
 var (
-	resolveDownloadURL = qqmusic.SongURLContext
-	downloadAudio      = player.DownloadFile
+	resolveDownloadURL    = qqmusic.SongURLContext
+	downloadAudio         = player.DownloadFile
+	fetchDownloadCover    = qqmusic.FetchContext
+	fetchDownloadLyrics   = qqmusic.LyricsContext
+	fetchDownloadLoudness = qqmusic.SongLoudnessContext
 )
 
 func downloadQuality(level string) string {
@@ -379,6 +540,15 @@ func (a *app) downloadTrack(tr qqmusic.Track) {
 }
 
 func fetchDownload(ctx context.Context, dir string, cache *player.Cache, tr qqmusic.Track, quality string) (downloadedTrack, error) {
+	entry, err := obtainDownloadAudio(ctx, dir, cache, tr, quality)
+	if err != nil {
+		return downloadedTrack{}, err
+	}
+	saveDownloadCompanions(ctx, dir, cache, tr, &entry)
+	return entry, nil
+}
+
+func obtainDownloadAudio(ctx context.Context, dir string, cache *player.Cache, tr qqmusic.Track, quality string) (downloadedTrack, error) {
 	if cache != nil {
 		if song, f, ok := cache.OpenSong(tr.ID, quality); ok {
 			defer f.Close()
@@ -390,6 +560,68 @@ func fetchDownload(ctx context.Context, dir string, cache *player.Cache, tr qqmu
 		return downloadedTrack{}, err
 	}
 	return saveStreamDownload(ctx, dir, tr, quality, st)
+}
+
+// saveDownloadCompanions keeps the cover, lyrics and loudness beside the
+// audio so a downloaded track plays without the playback cache or network.
+// Each asset is best effort and never fails the audio download.
+func saveDownloadCompanions(ctx context.Context, dir string, cache *player.Cache, tr qqmusic.Track, entry *downloadedTrack) {
+	coverURL := qqmusic.Sized(tr.Album.PicURL, 600)
+	if coverURL != "" {
+		var cover []byte
+		var ok bool
+		if cache != nil {
+			cover, ok = cache.LookupCover(coverURL)
+		}
+		if !ok {
+			cover, _ = fetchDownloadCover(ctx, coverURL)
+		}
+		if len(cover) > 0 {
+			if path, err := saveDownloadCover(dir, tr.ID, cover); err == nil {
+				entry.CoverPath = path
+				entry.CoverURL = coverURL
+			}
+		}
+	}
+
+	var lrc, trans, timed string
+	lyricsSaved := false
+	if cache != nil {
+		if cached, ok := cache.LookupLyrics(tr.ID); ok {
+			lrc, trans, timed = cached.LRC, cached.Translation, cached.Timed
+			lyricsSaved = true
+		}
+	}
+	if !lyricsSaved {
+		if gotLRC, gotTrans, gotTimed, err := fetchDownloadLyrics(ctx, tr.ID); err == nil {
+			lrc, trans, timed = gotLRC, gotTrans, gotTimed
+			lyricsSaved = true
+		}
+	}
+	if lyricsSaved {
+		entry.LyricsSaved = true
+		entry.LyricsLRC = lrc
+		entry.LyricsTrans = trans
+		entry.LyricsTimed = timed
+	}
+
+	if tr.Volume != nil {
+		v := *tr.Volume
+		entry.Loudness = &v
+	} else if v, err := fetchDownloadLoudness(ctx, tr); err == nil {
+		entry.Loudness = &v
+	}
+}
+
+func saveDownloadCover(dir string, id int64, data []byte) (string, error) {
+	if len(data) == 0 {
+		return "", errors.New("app: download cover is empty")
+	}
+	path := filepath.Join(dir, fmt.Sprintf("%d-cover.img", id))
+	if err := writeFileAtomic(path, data); err != nil {
+		return "", err
+	}
+	return path, nil
 }
 
 func saveCachedDownload(dir string, tr qqmusic.Track, song player.CachedSong, src *os.File) (downloadedTrack, error) {
@@ -492,6 +724,10 @@ func writeJSONAtomic(path string, value any) error {
 	if err != nil {
 		return err
 	}
+	return writeFileAtomic(path, b)
+}
+
+func writeFileAtomic(path string, data []byte) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
@@ -508,7 +744,7 @@ func writeJSONAtomic(path string, value any) error {
 			_ = os.Remove(tmpPath)
 		}
 	}()
-	if _, err := tmp.Write(b); err != nil {
+	if _, err := tmp.Write(data); err != nil {
 		return err
 	}
 	if err := tmp.Close(); err != nil {
@@ -519,6 +755,68 @@ func writeJSONAtomic(path string, value any) error {
 	}
 	cleanup = false
 	return nil
+}
+
+// coverURLKey identifies a QQ cover independently of its resizable
+// R<w>x<h>M000 segment and cache-busting query, so playlist thumbnails,
+// Now Playing and system media controls all find a downloaded cover.
+func coverURLKey(rawURL string) string {
+	s := strings.TrimSpace(rawURL)
+	if s == "" {
+		return ""
+	}
+	if strings.HasPrefix(s, "http://") {
+		s = "https://" + s[len("http://"):]
+	}
+	var out strings.Builder
+	scan, copied := 0, 0
+	found := false
+	for {
+		idx := strings.Index(s[scan:], "T00")
+		if idx < 0 {
+			break
+		}
+		i := scan + idx
+		if i+5 >= len(s) || s[i+3] < '0' || s[i+3] > '9' || s[i+4] != 'R' {
+			scan = i + 3
+			continue
+		}
+		j := i + 5
+		first := j
+		for j < len(s) && s[j] >= '0' && s[j] <= '9' {
+			j++
+		}
+		if j == first || j >= len(s) || s[j] != 'x' {
+			scan = i + 4
+			continue
+		}
+		j++
+		second := j
+		for j < len(s) && s[j] >= '0' && s[j] <= '9' {
+			j++
+		}
+		if j == second || j+4 > len(s) || s[j:j+4] != "M000" {
+			scan = i + 4
+			continue
+		}
+		end := j + 4
+		if !found {
+			out.Grow(len(s))
+			found = true
+		}
+		out.WriteString(s[copied : i+4])
+		out.WriteString("R0x0M000")
+		scan, copied = end, end
+	}
+	if !found {
+		return s
+	}
+	out.WriteString(s[copied:])
+	key := out.String()
+	if i := strings.IndexAny(key, "?#"); i >= 0 {
+		key = key[:i]
+	}
+	return key
 }
 
 func (a *app) removeDownload(id int64) {

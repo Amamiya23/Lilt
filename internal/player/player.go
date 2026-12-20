@@ -52,6 +52,15 @@ type Player struct {
 	// Offline returns a downloaded file for a track, preferred over the
 	// song cache and network stream.
 	Offline func(id int64) (path string, ok bool)
+	// OfflineCover returns a downloaded cover for a track, preferred over
+	// the cover cache and network.
+	OfflineCover func(t qqmusic.Track) (cover []byte, ok bool)
+	// OfflineLyrics returns downloaded lyrics for a track, preferred over
+	// the lyrics cache and network.
+	OfflineLyrics func(id int64) (lrc, trans, timed string, ok bool)
+	// OfflineLoudness returns downloaded loudness for a track, preferred
+	// over the network.
+	OfflineLoudness func(id int64) (qqmusic.Loudness, bool)
 	// LocalLyrics returns lyrics for an imported local track.
 	LocalLyrics func(ctx context.Context, t qqmusic.Track) (lrc, trans, timed string, ok bool)
 	// Changed, if set, hears that what plays, where it is or whether it
@@ -785,6 +794,20 @@ func (p *Player) RefreshGain() {
 	if p.Normalize == nil || p.Normalize() == NormalizeOff || p.info == nil || p.track == nil || p.track.ID < 0 {
 		return
 	}
+	if t := p.track; t.ID > 0 {
+		if t.Volume != nil {
+			p.info = withLoudness(p.info, *t.Volume)
+			p.applyGain()
+			return
+		}
+		if p.OfflineLoudness != nil {
+			if v, ok := p.OfflineLoudness(t.ID); ok {
+				p.info = withLoudness(p.info, v)
+				p.applyGain()
+				return
+			}
+		}
+	}
 	// Enabling mid-song fetches measurements without restarting playback.
 	t, gen := *p.track, p.gen
 	ctx := p.trackCtx
@@ -944,6 +967,8 @@ func (p *Player) loadSkipping(at, skipped int, play bool, from time.Duration) {
 	}
 
 	cache := p.Cache
+	offlineCover := p.OfflineCover
+	offlineLyrics := p.OfflineLyrics
 	coverURL := qqmusic.Sized(t.Album.PicURL, 600)
 	if coverURL != "" {
 		if _, _, local := localmusic.ParseLocalCoverURL(coverURL); local {
@@ -962,17 +987,24 @@ func (p *Player) loadSkipping(at, skipped int, play bool, from time.Duration) {
 			go func() {
 				var cover []byte
 				var err error
-				if cache != nil {
-					if cached, ok := cache.LookupCover(coverURL); ok {
-						cover = cached
+				if t.ID > 0 && offlineCover != nil {
+					if saved, ok := offlineCover(t); ok && len(saved) > 0 {
+						cover = saved
+					}
+				}
+				if len(cover) == 0 {
+					if cache != nil {
+						if cached, ok := cache.LookupCover(coverURL); ok {
+							cover = cached
+						} else {
+							cover, err = fetch(trackCtx, coverURL)
+							if err == nil && trackCtx.Err() == nil {
+								cache.KeepCover(coverURL, cover)
+							}
+						}
 					} else {
 						cover, err = fetch(trackCtx, coverURL)
-						if err == nil && trackCtx.Err() == nil {
-							cache.KeepCover(coverURL, cover)
-						}
 					}
-				} else {
-					cover, err = fetch(trackCtx, coverURL)
 				}
 				if err == nil && len(cover) > 0 {
 					p.post(func() {
@@ -983,6 +1015,16 @@ func (p *Player) loadSkipping(at, skipped int, play bool, from time.Duration) {
 				}
 			}()
 		}
+	} else if t.ID > 0 && offlineCover != nil {
+		go func() {
+			if cover, ok := offlineCover(t); ok && len(cover) > 0 {
+				p.post(func() {
+					if trackCtx.Err() == nil && gen == p.gen {
+						p.announce(&t, cover)
+					}
+				})
+			}
+		}()
 	}
 
 	lyricsForTrack := songLyrics
@@ -990,6 +1032,13 @@ func (p *Player) loadSkipping(at, skipped int, play bool, from time.Duration) {
 	go func() {
 		var lrc, trans, timed string
 		var err error
+		offline := false
+		if t.ID > 0 && offlineLyrics != nil {
+			if gotLRC, gotTrans, gotTimed, ok := offlineLyrics(t.ID); ok {
+				lrc, trans, timed = gotLRC, gotTrans, gotTimed
+				offline = true
+			}
+		}
 		if t.ID < 0 {
 			if localLyrics != nil {
 				var ok bool
@@ -998,6 +1047,8 @@ func (p *Player) loadSkipping(at, skipped int, play bool, from time.Duration) {
 					lrc, trans, timed = "", "", ""
 				}
 			}
+		} else if offline {
+			// Downloaded lyrics need neither the playback cache nor the network.
 		} else if cached, ok := cache.LookupLyrics(t.ID); ok {
 			lrc, trans, timed = cached.LRC, cached.Translation, cached.Timed
 		} else {
@@ -1029,7 +1080,7 @@ func (p *Player) loadSkipping(at, skipped int, play bool, from time.Duration) {
 	normalize := p.Normalize != nil && p.Normalize() != NormalizeOff
 	ctx, cancel := context.WithCancel(trackCtx)
 	go func() {
-		info, s, loudness, err := openTrackWithOffline(ctx, cache, p.Offline, t, level, normalize)
+		info, s, loudness, err := openTrackWithOffline(ctx, cache, p.Offline, p.OfflineLoudness, t, level, normalize)
 		p.post(func() {
 			if ctx.Err() != nil {
 				if s != nil {
@@ -1109,30 +1160,47 @@ const loudnessWait = 50 * time.Millisecond
 // openTrack opens track t's audio at level: kept in the cache, or else
 // streamed into it, and kept once it has all come in.
 func openTrack(ctx context.Context, cache *Cache, t qqmusic.Track, level string, normalize bool) (*qqmusic.Stream, stream, <-chan *qqmusic.Loudness, error) {
-	return openTrackWithOffline(ctx, cache, nil, t, level, normalize)
+	return openTrackWithOffline(ctx, cache, nil, nil, t, level, normalize)
 }
 
-func openTrackWithOffline(ctx context.Context, cache *Cache, offline func(int64) (string, bool), t qqmusic.Track, level string, normalize bool) (*qqmusic.Stream, stream, <-chan *qqmusic.Loudness, error) {
+func openTrackWithOffline(ctx context.Context, cache *Cache, offline func(int64) (string, bool), offlineLoudness func(int64) (qqmusic.Loudness, bool), t qqmusic.Track, level string, normalize bool) (*qqmusic.Stream, stream, <-chan *qqmusic.Loudness, error) {
 	if t.ID < 0 {
 		return openLocalTrack(ctx, offline, t, level)
 	}
 	// Resolve loudness while the audio opens, including for songs already on
-	// disk. A failed metadata request leaves the stream's gain unchanged.
+	// disk. Downloaded measurements avoid the metadata request; a failed
+	// metadata request leaves the stream's gain unchanged.
+	var localLoudness *qqmusic.Loudness
 	var loudness <-chan *qqmusic.Loudness
 	if normalize {
-		result := make(chan *qqmusic.Loudness, 1)
-		loudness = result
-		fetch := songLoudness
-		go func() {
-			v, err := fetch(ctx, t)
-			if err != nil {
-				result <- nil
-				return
+		if t.ID > 0 {
+			if t.Volume != nil {
+				v := *t.Volume
+				localLoudness = &v
+			} else if offlineLoudness != nil {
+				if v, ok := offlineLoudness(t.ID); ok {
+					localLoudness = &v
+				}
 			}
-			result <- &v
-		}()
+		}
+		if localLoudness == nil {
+			result := make(chan *qqmusic.Loudness, 1)
+			loudness = result
+			fetch := songLoudness
+			go func() {
+				v, err := fetch(ctx, t)
+				if err != nil {
+					result <- nil
+					return
+				}
+				result <- &v
+			}()
+		}
 	}
 	finish := func(dl *download, info *qqmusic.Stream) (*qqmusic.Stream, stream, <-chan *qqmusic.Loudness, error) {
+		if localLoudness != nil {
+			info = withLoudness(info, *localLoudness)
+		}
 		s, err := openStream(dl, t.Duration)
 		if err != nil {
 			dl.Close()

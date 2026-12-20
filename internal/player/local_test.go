@@ -33,7 +33,7 @@ func TestOpenLocalTrackBypassesQQPaths(t *testing.T) {
 	}
 	offline := func(id int64) (string, bool) { return path, id == -7 }
 	track := qqmusic.Track{ID: -7, Duration: 20}
-	info, stream, loudness, err := openTrackWithOffline(context.Background(), nil, offline, track, "standard", true)
+	info, stream, loudness, err := openTrackWithOffline(context.Background(), nil, offline, nil, track, "standard", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,14 +48,14 @@ func TestOpenLocalTrackBypassesQQPaths(t *testing.T) {
 		t.Fatalf("QQ calls: URL %d, loudness %d", urlCalls.Load(), loudnessCalls.Load())
 	}
 
-	if _, _, _, err := openTrackWithOffline(context.Background(), nil, nil, track, "standard", false); err == nil || err.Error() != "找不到本地音频文件" {
+	if _, _, _, err := openTrackWithOffline(context.Background(), nil, nil, nil, track, "standard", false); err == nil || err.Error() != "找不到本地音频文件" {
 		t.Fatalf("missing local track error = %v", err)
 	}
 	bad := filepath.Join(t.TempDir(), "broken.wav")
 	if err := os.WriteFile(bad, []byte("not audio"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, err := openTrackWithOffline(context.Background(), nil, func(int64) (string, bool) { return bad, true }, track, "standard", false); err == nil || err.Error() != "无法读取本地音频文件" {
+	if _, _, _, err := openTrackWithOffline(context.Background(), nil, func(int64) (string, bool) { return bad, true }, nil, track, "standard", false); err == nil || err.Error() != "无法读取本地音频文件" {
 		t.Fatalf("unreadable local track error = %v", err)
 	}
 }

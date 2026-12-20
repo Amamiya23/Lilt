@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 
 	"lilt/internal/player"
 	"lilt/internal/qqmusic"
@@ -94,6 +95,35 @@ func writeDownloadFixture(t *testing.T, manager *downloadManager, id int64, data
 		t.Fatal(err)
 	}
 	return entry
+}
+
+func writeDownloadCover(t *testing.T, manager *downloadManager, id int64, data []byte) string {
+	t.Helper()
+	if err := os.MkdirAll(manager.Directory(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(manager.Directory(), formatCacheID(id)+"-cover.img")
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func stubDownloadCompanions(t *testing.T) {
+	t.Helper()
+	originalCover, originalLyrics, originalLoudness := fetchDownloadCover, fetchDownloadLyrics, fetchDownloadLoudness
+	t.Cleanup(func() {
+		fetchDownloadCover, fetchDownloadLyrics, fetchDownloadLoudness = originalCover, originalLyrics, originalLoudness
+	})
+	fetchDownloadCover = func(context.Context, string) ([]byte, error) {
+		return nil, errors.New("unexpected cover request")
+	}
+	fetchDownloadLyrics = func(context.Context, int64) (string, string, string, error) {
+		return "", "", "", errors.New("unexpected lyrics request")
+	}
+	fetchDownloadLoudness = func(context.Context, qqmusic.Track) (qqmusic.Loudness, error) {
+		return qqmusic.Loudness{}, errors.New("unexpected loudness request")
+	}
 }
 
 // The downloads index persists entries, keeps one entry per track, and removes
@@ -176,6 +206,7 @@ func TestDownloadManagerReconcilesMissingFiles(t *testing.T) {
 // and stays available after the playback cache is cleared.
 func TestDownloadTrackPromotesCachedFileAndEnablesOfflineLookup(t *testing.T) {
 	a, _ := localTestApp(t)
+	stubDownloadCompanions(t)
 	track := qqmusic.Track{ID: 11, Name: "缓存歌曲", Artists: []qqmusic.Artist{{Name: "歌手"}}}
 	audio := []byte("cached-audio")
 	seedAppCache(t, a.pl.Cache, track.ID, "exhigh", audio)
@@ -231,6 +262,7 @@ func TestDownloadTrackPromotesCachedFileAndEnablesOfflineLookup(t *testing.T) {
 // failure removes the active state and reports failure.
 func TestDownloadTrackNetworkFlowAndFailureFeedback(t *testing.T) {
 	a, _ := localTestApp(t)
+	stubDownloadCompanions(t)
 	payload := bytes.Repeat([]byte("network-audio-"), 256)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write(payload)
@@ -276,6 +308,7 @@ func TestDownloadTrackNetworkFlowAndFailureFeedback(t *testing.T) {
 // the first is still running.
 func TestDownloadTrackPreventsConcurrentDuplicates(t *testing.T) {
 	a, _ := localTestApp(t)
+	stubDownloadCompanions(t)
 	originalResolve, originalDownload := resolveDownloadURL, downloadAudio
 	t.Cleanup(func() { resolveDownloadURL, downloadAudio = originalResolve, originalDownload })
 	data := []byte("blocked-audio")
@@ -360,5 +393,441 @@ func TestCachedTrackStoreReconcilesAndRemoves(t *testing.T) {
 	}
 	if rows, _ := a.cachedLocalTracks(); len(rows) != 0 {
 		t.Fatalf("cache rows after removal = %+v", rows)
+	}
+}
+
+// A downloaded track persists its audio, cover, lyrics and loudness so the
+// complete entry survives reloads and cleared playback caches.
+func TestFetchDownloadPersistsCompanionsAndReloads(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "downloads")
+	manager := newDownloadManager(dir)
+	audio := []byte("companion-audio")
+	cover := coverData(t)
+	track := qqmusic.Track{
+		ID:       71,
+		Name:     "离线下载",
+		Duration: 240000,
+		Album:    qqmusic.Album{PicURL: "https://y.gtimg.cn/music/photo_new/T002R500x500M000offline71.jpg?max_age=2592000"},
+	}
+
+	originalResolve, originalDownload := resolveDownloadURL, downloadAudio
+	originalCover, originalLyrics, originalLoudness := fetchDownloadCover, fetchDownloadLyrics, fetchDownloadLoudness
+	t.Cleanup(func() {
+		resolveDownloadURL, downloadAudio = originalResolve, originalDownload
+		fetchDownloadCover, fetchDownloadLyrics, fetchDownloadLoudness = originalCover, originalLyrics, originalLoudness
+	})
+	resolveDownloadURL = func(context.Context, int64, string) (*qqmusic.Stream, error) {
+		return &qqmusic.Stream{URL: "https://audio.test/song", Size: int64(len(audio)), Level: "exhigh", Type: "mp3"}, nil
+	}
+	downloadAudio = func(_ context.Context, _ *qqmusic.Stream, path string) error {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			return err
+		}
+		return os.WriteFile(path, audio, 0o600)
+	}
+	coverURL := qqmusic.Sized(track.Album.PicURL, 600)
+	fetchDownloadCover = func(_ context.Context, url string) ([]byte, error) {
+		if url != coverURL {
+			t.Errorf("cover request = %q, want %q", url, coverURL)
+		}
+		return cover, nil
+	}
+	fetchDownloadLyrics = func(_ context.Context, id int64) (string, string, string, error) {
+		if id != track.ID {
+			t.Errorf("lyrics request ID = %d, want %d", id, track.ID)
+		}
+		return "[00:01.00]离线歌词", "[00:01.00]offline lyric", "timed-offline", nil
+	}
+	wantLoudness := qqmusic.Loudness{Gain: -7.603, Peak: 0.946, LRA: 6.2}
+	fetchDownloadLoudness = func(_ context.Context, tr qqmusic.Track) (qqmusic.Loudness, error) {
+		if tr.ID != track.ID {
+			t.Errorf("loudness request ID = %d, want %d", tr.ID, track.ID)
+		}
+		return wantLoudness, nil
+	}
+
+	entry, err := fetchDownload(context.Background(), dir, nil, track, "exhigh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Put(entry); err != nil {
+		t.Fatal(err)
+	}
+	if entry.CoverPath != filepath.Join(dir, "71-cover.img") || entry.CoverURL != coverURL {
+		t.Fatalf("cover fields = %q, %q, want %q", entry.CoverPath, entry.CoverURL, coverURL)
+	}
+	if got, err := os.ReadFile(entry.CoverPath); err != nil || !bytes.Equal(got, cover) {
+		t.Fatalf("saved cover = %d bytes, %v", len(got), err)
+	}
+	if !entry.LyricsSaved || entry.LyricsLRC != "[00:01.00]离线歌词" || entry.LyricsTrans != "[00:01.00]offline lyric" || entry.LyricsTimed != "timed-offline" {
+		t.Fatalf("saved lyrics = %+v", entry)
+	}
+	if entry.Loudness == nil || *entry.Loudness != wantLoudness {
+		t.Fatalf("saved loudness = %+v", entry.Loudness)
+	}
+	if parts, _ := filepath.Glob(filepath.Join(dir, "*.part")); len(parts) != 0 {
+		t.Fatalf("download left partial files: %v", parts)
+	}
+
+	raw, err := os.ReadFile(filepath.Join(dir, "downloads.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var index downloadsIndex
+	if err := json.Unmarshal(raw, &index); err != nil || len(index.Downloads) != 1 {
+		t.Fatalf("downloads.json = %s, %v", raw, err)
+	}
+	persisted := index.Downloads[0]
+	if persisted.CoverPath != entry.CoverPath || persisted.CoverURL != entry.CoverURL || !persisted.LyricsSaved || persisted.LyricsLRC != entry.LyricsLRC || persisted.Loudness == nil || *persisted.Loudness != wantLoudness {
+		t.Fatalf("persisted entry = %+v", persisted)
+	}
+
+	// A fresh manager and an empty playback cache see everything from downloads/.
+	reloaded := newDownloadManager(dir)
+	got, ok := reloaded.Get(track.ID)
+	if !ok || got.CoverPath != entry.CoverPath || got.CoverURL != entry.CoverURL || !got.LyricsSaved || got.LyricsLRC != entry.LyricsLRC || got.LyricsTrans != entry.LyricsTrans || got.LyricsTimed != entry.LyricsTimed || got.Loudness == nil || *got.Loudness != wantLoudness {
+		t.Fatalf("reloaded entry = %+v, %v", got, ok)
+	}
+	if gotCover, ok := reloaded.LookupCoverByID(track.ID); !ok || !bytes.Equal(gotCover, cover) {
+		t.Fatalf("reloaded cover lookup = %d bytes, %v", len(gotCover), ok)
+	}
+	for _, size := range []int{120, 300, 500, 800} {
+		url := qqmusic.Sized(track.Album.PicURL, size)
+		if gotCover, ok := reloaded.LookupCoverByURL(url); !ok || !bytes.Equal(gotCover, cover) {
+			t.Fatalf("cover lookup for %q = %d bytes, %v", url, len(gotCover), ok)
+		}
+	}
+	if lrc, trans, timed, ok := reloaded.LookupLyrics(track.ID); !ok || lrc != "[00:01.00]离线歌词" || trans != "[00:01.00]offline lyric" || timed != "timed-offline" {
+		t.Fatalf("reloaded lyrics = %q, %q, %q, %v", lrc, trans, timed, ok)
+	}
+	if gotLoudness, ok := reloaded.LookupLoudness(track.ID); !ok || gotLoudness != wantLoudness {
+		t.Fatalf("reloaded loudness = %+v, %v", gotLoudness, ok)
+	}
+}
+
+// Downloading reuses the cache's cover and lyrics and a track's own loudness
+// instead of requesting them over the network.
+func TestFetchDownloadReusesCachedCompanions(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "downloads")
+	cache := player.NewCache(filepath.Join(t.TempDir(), "cache"), 10<<20)
+	cover := coverData(t)
+	track := qqmusic.Track{
+		ID:     72,
+		Name:   "缓存伴随",
+		Album:  qqmusic.Album{PicURL: "https://y.gtimg.cn/music/photo_new/T002R300x300M000cached72.jpg"},
+		Volume: &qqmusic.Loudness{Gain: -4.5, Peak: 0.8},
+	}
+	audio := []byte("cached-companion-audio")
+	seedAppCache(t, cache, track.ID, "exhigh", audio)
+	coverURL := qqmusic.Sized(track.Album.PicURL, 600)
+	if !cache.KeepCover(coverURL, cover) || !cache.KeepLyrics(track.ID, "[00:02.00]缓存歌词", "[00:02.00]cached lyric", "") {
+		t.Fatal("failed to seed companion cache")
+	}
+
+	originalCover, originalLyrics, originalLoudness := fetchDownloadCover, fetchDownloadLyrics, fetchDownloadLoudness
+	t.Cleanup(func() {
+		fetchDownloadCover, fetchDownloadLyrics, fetchDownloadLoudness = originalCover, originalLyrics, originalLoudness
+	})
+	fetchDownloadCover = func(context.Context, string) ([]byte, error) {
+		t.Error("cover should come from the cache")
+		return nil, errors.New("unexpected cover request")
+	}
+	fetchDownloadLyrics = func(context.Context, int64) (string, string, string, error) {
+		t.Error("lyrics should come from the cache")
+		return "", "", "", errors.New("unexpected lyrics request")
+	}
+	fetchDownloadLoudness = func(context.Context, qqmusic.Track) (qqmusic.Loudness, error) {
+		t.Error("loudness should come from the track")
+		return qqmusic.Loudness{}, errors.New("unexpected loudness request")
+	}
+
+	entry, err := fetchDownload(context.Background(), dir, cache, track, "exhigh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if entry.CoverPath == "" || !entry.LyricsSaved || entry.Loudness == nil || *entry.Loudness != *track.Volume {
+		t.Fatalf("cached companions = %+v", entry)
+	}
+	if got, err := os.ReadFile(entry.CoverPath); err != nil || !bytes.Equal(got, cover) {
+		t.Fatalf("promoted cover = %d bytes, %v", len(got), err)
+	}
+	if entry.LyricsLRC != "[00:02.00]缓存歌词" || entry.LyricsTrans != "[00:02.00]cached lyric" {
+		t.Fatalf("promoted lyrics = %+v", entry)
+	}
+}
+
+// Cover lookups match the same QQ album across the thumbnail sizes used by
+// playlists, Now Playing, the player bar and system media controls.
+func TestDownloadLookupCoverByURLMatchesQQSizeVariants(t *testing.T) {
+	manager := newDownloadManager(filepath.Join(t.TempDir(), "downloads"))
+	cover := coverData(t)
+	entry := writeDownloadFixture(t, manager, 73, []byte("size-audio"))
+	entry.CoverPath = writeDownloadCover(t, manager, 73, cover)
+	entry.CoverURL = "https://y.gtimg.cn/music/photo_new/T002R800x800M000variant73.jpg?max_age=2592000"
+	if err := manager.Put(entry); err != nil {
+		t.Fatal(err)
+	}
+	for _, url := range []string{
+		"https://y.gtimg.cn/music/photo_new/T002R800x800M000variant73.jpg?max_age=2592000",
+		"https://y.gtimg.cn/music/photo_new/T002R300x300M000variant73.jpg?max_age=2592000",
+		"https://y.gtimg.cn/music/photo_new/T002R500x500M000variant73.jpg?max_age=2592000",
+		"https://y.gtimg.cn/music/photo_new/T002R120x120M000variant73.jpg",
+		"http://y.gtimg.cn/music/photo_new/T002R300x300M000variant73.jpg",
+	} {
+		if got, ok := manager.LookupCoverByURL(url); !ok || !bytes.Equal(got, cover) {
+			t.Errorf("LookupCoverByURL(%q) = %d bytes, %v", url, len(got), ok)
+		}
+	}
+	if _, ok := manager.LookupCoverByURL("https://y.gtimg.cn/music/photo_new/T002R300x300M000other.jpg"); ok {
+		t.Error("a different QQ cover matched the downloaded album")
+	}
+}
+
+// Legacy downloads.json entries without companion metadata remain valid, and a
+// stale cover path is cleared without dropping the audio download.
+func TestDownloadManagerKeepsLegacyEntriesAndClearsMissingCovers(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "downloads")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	legacyAudio := filepath.Join(dir, "74-exhigh.mp3")
+	missingCoverAudio := filepath.Join(dir, "75-exhigh.mp3")
+	if err := os.WriteFile(legacyAudio, []byte("legacy-audio"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(missingCoverAudio, []byte("missing-cover-audio"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	missingCover := filepath.Join(dir, "75-cover.img")
+	type legacyEntry struct {
+		Track        qqmusic.Track `json:"track"`
+		Quality      string        `json:"quality"`
+		FilePath     string        `json:"filePath"`
+		Size         int64         `json:"size"`
+		DownloadedAt time.Time     `json:"downloadedAt"`
+		Format       string        `json:"format"`
+		Ext          string        `json:"ext"`
+		CoverPath    string        `json:"coverPath,omitempty"`
+	}
+	raw, err := json.Marshal(struct {
+		Version   int           `json:"version"`
+		Downloads []legacyEntry `json:"downloads"`
+	}{
+		Version: 1,
+		Downloads: []legacyEntry{
+			{
+				Track:        qqmusic.Track{ID: 74, Name: "旧下载"},
+				Quality:      "exhigh",
+				FilePath:     legacyAudio,
+				Size:         int64(len("legacy-audio")),
+				DownloadedAt: time.Now(),
+				Format:       "mp3",
+				Ext:          ".mp3",
+			},
+			{
+				Track:        qqmusic.Track{ID: 75, Name: "封面缺失"},
+				Quality:      "exhigh",
+				FilePath:     missingCoverAudio,
+				Size:         int64(len("missing-cover-audio")),
+				DownloadedAt: time.Now(),
+				Format:       "mp3",
+				Ext:          ".mp3",
+				CoverPath:    missingCover,
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "downloads.json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	manager := newDownloadManager(dir)
+	entries := manager.List()
+	if len(entries) != 2 || entries[0].Track.ID != 74 || entries[1].Track.ID != 75 {
+		t.Fatalf("legacy entries = %+v", entries)
+	}
+	if entries[0].CoverPath != "" || entries[0].CoverURL != "" || entries[0].LyricsSaved || entries[0].Loudness != nil {
+		t.Fatalf("legacy entry gained companions: %+v", entries[0])
+	}
+	if entries[1].CoverPath != "" || entries[1].LyricsSaved || entries[1].Loudness != nil {
+		t.Fatalf("missing cover was not cleared: %+v", entries[1])
+	}
+	if _, ok := manager.LookupCoverByID(74); ok {
+		t.Fatal("legacy entry resolved a cover")
+	}
+	if _, _, _, ok := manager.LookupLyrics(74); ok {
+		t.Fatal("legacy entry resolved lyrics")
+	}
+	if _, ok := manager.LookupLoudness(74); ok {
+		t.Fatal("legacy entry resolved loudness")
+	}
+	if path, ok := manager.Lookup(75); !ok || path != missingCoverAudio {
+		t.Fatalf("download with missing cover = %q, %v", path, ok)
+	}
+	if _, ok := manager.LookupCoverByID(75); ok {
+		t.Fatal("entry with missing cover resolved one")
+	}
+
+	persisted, err := os.ReadFile(filepath.Join(dir, "downloads.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var index downloadsIndex
+	if err := json.Unmarshal(persisted, &index); err != nil || len(index.Downloads) != 2 {
+		t.Fatalf("reconciled downloads.json = %s, %v", persisted, err)
+	}
+	if index.Downloads[1].CoverPath != "" {
+		t.Fatalf("missing cover path was not persisted as cleared: %+v", index.Downloads[1])
+	}
+}
+
+// Replacing, removing and clearing downloads deletes their cover files inside
+// downloads/, while cover paths pointing outside are never read or removed.
+func TestDownloadManagerCleansUpCoverFiles(t *testing.T) {
+	manager := newDownloadManager(filepath.Join(t.TempDir(), "downloads"))
+	coverOne, coverTwo := coverData(t), coverData(t)
+	first := writeDownloadFixture(t, manager, 76, []byte("audio-one"))
+	first.CoverPath = writeDownloadCover(t, manager, 76, coverOne)
+	first.CoverURL = "https://y.gtimg.cn/music/photo_new/T002R300x300M000cover76.jpg"
+	if err := manager.Put(first); err != nil {
+		t.Fatal(err)
+	}
+
+	replacementAudio := filepath.Join(manager.Directory(), "76-standard.flac")
+	if err := os.WriteFile(replacementAudio, []byte("audio-one-new"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	replacementCover := filepath.Join(manager.Directory(), "76-cover-new.img")
+	if err := os.WriteFile(replacementCover, coverTwo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	replacement := first
+	replacement.FilePath = replacementAudio
+	replacement.Size = int64(len("audio-one-new"))
+	replacement.Format = "flac"
+	replacement.Ext = ".flac"
+	replacement.CoverPath = replacementCover
+	if err := manager.Put(replacement); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{first.FilePath, first.CoverPath} {
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("replaced file still exists: %s, %v", path, err)
+		}
+	}
+	if removed, err := manager.Remove(76); err != nil || !removed {
+		t.Fatalf("Remove(76) = %v, %v", removed, err)
+	}
+	for _, path := range []string{replacementAudio, replacementCover} {
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("removed file still exists: %s, %v", path, err)
+		}
+	}
+
+	second := writeDownloadFixture(t, manager, 77, []byte("audio-two"))
+	second.CoverPath = writeDownloadCover(t, manager, 77, coverOne)
+	if err := manager.Put(second); err != nil {
+		t.Fatal(err)
+	}
+	third := writeDownloadFixture(t, manager, 78, []byte("audio-three"))
+	third.CoverPath = writeDownloadCover(t, manager, 78, coverTwo)
+	if err := manager.Put(third); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Clear(); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{second.FilePath, second.CoverPath, third.FilePath, third.CoverPath} {
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("cleared file still exists: %s, %v", path, err)
+		}
+	}
+
+	outside := filepath.Join(t.TempDir(), "outside.img")
+	if err := os.WriteFile(outside, coverOne, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	escape := writeDownloadFixture(t, manager, 79, []byte("escape-audio"))
+	escape.CoverPath = outside
+	escape.CoverURL = "https://example.test/outside.jpg"
+	if err := manager.Put(escape); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := manager.LookupCoverByID(79); ok || len(got) != 0 {
+		t.Fatalf("outside cover was read: %d bytes, %v", len(got), ok)
+	}
+	if removed, err := manager.Remove(79); err != nil || !removed {
+		t.Fatalf("Remove(79) = %v, %v", removed, err)
+	}
+	if _, err := os.Stat(outside); err != nil {
+		t.Fatalf("outside cover was removed: %v", err)
+	}
+}
+
+type countingCoverDisk struct {
+	lookups int
+	keeps   int
+}
+
+func (d *countingCoverDisk) LookupCover(string) ([]byte, bool) {
+	d.lookups++
+	return nil, false
+}
+
+func (d *countingCoverDisk) KeepCover(string, []byte) bool {
+	d.keeps++
+	return false
+}
+
+func (d *countingCoverDisk) DropCover(string) {}
+
+// A cleared cover cache still draws a downloaded cover without HTTP requests
+// or writing the downloaded image back to the cache.
+func TestArtCacheServesDownloadedCoverWithoutNetworkOrDisk(t *testing.T) {
+	a, _ := localTestApp(t)
+	track := qqmusic.Track{
+		ID:    80,
+		Name:  "封面离线",
+		Album: qqmusic.Album{PicURL: "https://y.gtimg.cn/music/photo_new/T002R500x500M000art80.jpg?max_age=2592000"},
+	}
+	cover := coverData(t)
+	entry := writeDownloadFixture(t, a.downloads, track.ID, []byte("art-audio"))
+	entry.Track = track
+	entry.CoverPath = writeDownloadCover(t, a.downloads, track.ID, cover)
+	entry.CoverURL = qqmusic.Sized(track.Album.PicURL, 600)
+	if err := a.downloads.Put(entry); err != nil {
+		t.Fatal(err)
+	}
+	if a.art.offlineCover == nil || a.pl.OfflineCover == nil || a.pl.OfflineLyrics == nil || a.pl.OfflineLoudness == nil {
+		t.Fatal("downloads offline hooks were not wired")
+	}
+
+	posted := make(chan func(), 1)
+	a.art.post = func(fn func()) { posted <- fn }
+	a.art.release = func(*ui.Bitmap) {}
+	disk := &countingCoverDisk{}
+	a.art.disk = disk
+	fetches := 0
+	a.art.fetch = func(string) ([]byte, error) {
+		fetches++
+		return nil, errors.New("downloaded cover requested HTTP")
+	}
+
+	url := qqmusic.Sized(track.Album.PicURL, 300)
+	a.art.get(url, artCover)
+	select {
+	case fn := <-posted:
+		fn()
+	case <-time.After(2 * time.Second):
+		t.Fatal("artwork worker did not publish the downloaded cover")
+	}
+	art := a.art.get(url, artCover)
+	if art == nil || art.failed || art.bmp == nil {
+		t.Fatalf("offline cover artwork = %+v", art)
+	}
+	if fetches != 0 || disk.lookups != 0 || disk.keeps != 0 {
+		t.Fatalf("offline cover touched network or cache: fetches=%d lookups=%d keeps=%d", fetches, disk.lookups, disk.keeps)
 	}
 }

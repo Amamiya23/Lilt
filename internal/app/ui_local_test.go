@@ -147,6 +147,7 @@ func TestLocalDesktopPageActions(t *testing.T) {
 // once the file exists.
 func TestLocalDesktopSongMenuDownload(t *testing.T) {
 	a, _ := localTestApp(t)
+	stubDownloadCompanions(t)
 	stubPlayerLoads(a)
 	posted := make(chan func(), 16)
 	a.postFn = func(fn func()) { posted <- fn }
@@ -367,6 +368,7 @@ func TestLocalMobileDownloadClearConfirmation(t *testing.T) {
 // The mobile song sheet starts a download and closes back to the page.
 func TestLocalMobileSongSheetDownload(t *testing.T) {
 	a, _ := localTestApp(t)
+	stubDownloadCompanions(t)
 	a.mobile = true
 	stubPlayerLoads(a)
 	posted := make(chan func(), 16)
