@@ -18,6 +18,7 @@ func (a *app) startMobile() {
 		Content:         ui.View(a.view),
 	})
 	a.boot()
+	a.startUpdateChecks()
 	// Mobile hosts can reclaim a background process without a quit event.
 	mygo.Power.OnSuspend(func() {
 		a.suspendMainWindow()
@@ -27,5 +28,6 @@ func (a *app) startMobile() {
 	mygo.Power.OnResume(func() {
 		a.resumeMainWindow()
 		a.freshenHome()
+		a.resumeMobileUpdate()
 	})
 }

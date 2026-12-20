@@ -197,6 +197,7 @@ func (a *app) mobileView() {
 	a.mobilePlaylistSheet()
 	a.mobileClearConfirmationSheet()
 	ui.DynamicOn(func() bool { a.viewRevision(); return a.pal.dark }, func(bool) {
+		a.mobileUpdateSheet()
 		a.loginDialog()
 		a.signOutDialog()
 		a.playlistNameDialog()

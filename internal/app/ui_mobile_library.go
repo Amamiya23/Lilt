@@ -22,7 +22,20 @@ func (a *app) mobileLibrary() {
 		).Children(func() {
 			ui.Row().Style(s.Align(s.Center), s.Height(40), s.Margin(0, 0, 17, 0), s.Gap(10)).Children(func() {
 				ui.Text("我的").Style(s.FontSize(27), s.FontWeight(750), s.LetterSpacing(-0.5), s.Grow(1), s.MinWidth(0), s.Shrink(1), s.SingleLine(true))
-				a.mobileHeaderAction(iconSettings, "设置", func() { a.open(route{page: pageSettings}) })
+				ui.Box().Style(s.Width(40), s.Height(40), s.NoShrink(true)).Children(func() {
+					a.mobileHeaderAction(iconSettings, "设置", func() { a.open(route{page: pageSettings}) })
+					ui.Show(func() bool {
+						a.viewRevision()
+						return a.update.state != updateIdle && a.update.release != nil
+					}, func() {
+						ui.Box().IgnoreInput(true).Style(
+							s.Position(s.Absolute), s.Top(2), s.Right(2),
+							s.Width(9), s.Height(9), s.Radius(999),
+							s.Background(radixGreen(a.pal.dark, 9)),
+							s.BorderWidth(1.5), s.BorderColor(a.pal.bg),
+						)
+					})
+				})
 			})
 			profile := a.profile
 			if profile == nil {

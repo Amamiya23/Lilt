@@ -1171,21 +1171,34 @@ func TestMobileSettingsClearCache(t *testing.T) {
 	checkDisabled()
 }
 
-// Mobile settings can check for, install, and restart into an update, and open issue feedback.
+// Mobile settings can check for updates into the update sheet, toggle auto-check, and open issue feedback.
 func TestMobileSettingsAbout(t *testing.T) {
-	enabled, check, relaunch := updaterEnabled, updaterCheck, updaterRelaunch
-	t.Cleanup(func() { updaterEnabled, updaterCheck, updaterRelaunch = enabled, check, relaunch })
-	updaterEnabled = func() bool { return true }
+	origCheck, origOS, origVersion, origDownload, origInstall := mobileUpdaterCheck, mobileUpdateOS, mobileUpdateVersion, mobileDownloadAPK, mobileInstallAPK
+	t.Cleanup(func() {
+		mobileUpdaterCheck, mobileUpdateOS, mobileUpdateVersion, mobileDownloadAPK, mobileInstallAPK = origCheck, origOS, origVersion, origDownload, origInstall
+	})
+	mobileUpdateOS = func() string { return "android" }
+	mobileUpdateVersion = func() string { return "0.8.0" }
 	checks := 0
-	updaterCheck = func(context.Context) (*updateRelease, error) {
+	mobileUpdaterCheck = func(context.Context) (*updateRelease, error) {
 		checks++
 		return &updateRelease{
-			Version: "9.9.9",
-			Install: func(context.Context, func(int64, int64)) error { return nil },
+			Version:     "9.9.9",
+			Notes:       "- 新增移动端在线更新体验",
+			ReleaseURL:  "https://github.com/Amamiya23/Lilt/releases/tag/v9.9.9",
+			DownloadURL: "https://github.com/Amamiya23/Lilt/releases/download/v9.9.9/lilt-9.9.9-android-arm64.apk",
+			Size:        18 << 20,
 		}, nil
 	}
-	relaunched := 0
-	updaterRelaunch = func() { relaunched++ }
+	mobileDownloadAPK = func(_ context.Context, _ *updateRelease, progress func(int64, int64)) (string, error) {
+		progress(18<<20, 18<<20)
+		return "/tmp/lilt-9.9.9.apk", nil
+	}
+	installed := 0
+	mobileInstallAPK = func(string) error {
+		installed++
+		return nil
+	}
 
 	a := catalogApp()
 	a.mobile = true
@@ -1206,24 +1219,24 @@ func TestMobileSettingsAbout(t *testing.T) {
 	runUpdatePost(t, posted)
 	tt.Advance(time.Second)
 	tt.Frame()
-	if checks != 1 || a.update.state != updateAvailable || a.update.release == nil || a.update.release.Version != "9.9.9" {
-		t.Fatalf("manual check = %d, state = %v, release = %+v", checks, a.update.state, a.update.release)
+	if checks != 1 || a.update.state != updateAvailable || a.update.release == nil || a.update.release.Version != "9.9.9" || !a.update.sheetOpen {
+		t.Fatalf("manual check = %d, state = %v, sheetOpen = %v, release = %+v", checks, a.update.state, a.update.sheetOpen, a.update.release)
 	}
-	if err := tt.Click("更新"); err != nil {
+	if err := tt.Click("立即下载 · 18.0 MB"); err != nil {
 		t.Fatal(err)
 	}
 	runUpdatePost(t, posted)
+	runUpdatePost(t, posted)
 	tt.Advance(time.Second)
 	tt.Frame()
-	if a.update.state != updateReady {
-		t.Fatalf("installed update state = %v", a.update.state)
+	if a.update.state != updateReady || installed != 1 {
+		t.Fatalf("installed update state = %v, installed = %d", a.update.state, installed)
 	}
-	if err := tt.Click("重启"); err != nil {
+	if err := tt.Click("稍后安装"); err != nil {
 		t.Fatal(err)
 	}
-	if relaunched != 1 {
-		t.Fatalf("restart count = %d", relaunched)
-	}
+	tt.Advance(time.Second)
+	tt.Frame()
 	if err := tt.Click("打开问题反馈"); err != nil {
 		t.Fatal(err)
 	}

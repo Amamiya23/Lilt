@@ -8,10 +8,14 @@ import (
 )
 
 type updateRelease struct {
-	Version string
-	Notes   string
-	Date    time.Time
-	Install func(context.Context, func(downloaded, total int64)) error
+	Version     string
+	Notes       string
+	Date        time.Time
+	Install     func(context.Context, func(downloaded, total int64)) error
+	ReleaseURL  string
+	DownloadURL string
+	Size        int64
+	SHA256      string
 }
 
 var (
@@ -21,7 +25,12 @@ var (
 		if err != nil || release == nil {
 			return nil, err
 		}
-		return &updateRelease{release.Version, release.Notes, release.Date, release.Install}, nil
+		return &updateRelease{
+			Version: release.Version,
+			Notes:   release.Notes,
+			Date:    release.Date,
+			Install: release.Install,
+		}, nil
 	}
 	updaterRelaunch = func() { mygo.App.Relaunch() }
 )
@@ -43,10 +52,16 @@ type appUpdate struct {
 	downloaded, total int64
 	progress          float32
 
-	timer         *time.Timer
-	checking      bool
-	manual        bool
-	settingsToast string
+	timer                  *time.Timer
+	checking               bool
+	manual                 bool
+	settingsToast          string
+	sheetOpen              bool
+	downloadCancel         context.CancelFunc
+	downloadGen            uint64
+	downloadedPath         string
+	errorText              string
+	needsInstallPermission bool
 }
 
 func (a *app) startUpdateChecks() {
@@ -71,6 +86,10 @@ func (a *app) startUpdateChecks() {
 }
 
 func (a *app) checkForUpdates(manual bool) {
+	if a.mobile {
+		a.mobileCheckForUpdates(manual)
+		return
+	}
 	u := &a.update
 	if a.quitting || (!manual && !a.settings.autoCheckUpdates()) {
 		return
@@ -140,6 +159,10 @@ func (a *app) checkForUpdates(manual bool) {
 }
 
 func (a *app) activateUpdate() {
+	if a.mobile {
+		a.mobileActivateUpdate()
+		return
+	}
 	u := &a.update
 	switch u.state {
 	case updateReady:

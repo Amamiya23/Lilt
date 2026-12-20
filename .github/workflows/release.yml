@@ -89,3 +89,107 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
         run: go tool mygo build -platform "${{ matrix.platform }}" -upload
+
+  android:
+    needs: build
+    name: Android
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Prepare release notes for mobile manifest
+        run: |
+          awk '
+            { sub(/\r$/, "") }
+            /^## / { skip = 0; print; next }
+            /^### 下载指南[[:space:]]*$/ { skip = 1; next }
+            skip { next }
+            /^[[:space:]]*>/ { next }
+            { print }
+          ' CHANGELOG.md > "$RUNNER_TEMP/CHANGELOG.md"
+          awk -v heading="## ${GITHUB_REF_NAME#v}" '
+            /^## / { inside = ($0 == heading); next }
+            inside
+          ' "$RUNNER_TEMP/CHANGELOG.md" | sed '/./,$!d' > "$RUNNER_TEMP/manifest-notes.md"
+          test -s "$RUNNER_TEMP/manifest-notes.md"
+          cat "$RUNNER_TEMP/manifest-notes.md"
+      - name: Configure Android signing keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/android-release.keystore"
+            alias="${ANDROID_KEY_ALIAS:-lilt}"
+            jq --arg ks "$RUNNER_TEMP/android-release.keystore" --arg alias "$alias" \
+              '.android = ((.android // {}) + {keystore: $ks, keyAlias: $alias})' \
+              mygo.json > "$RUNNER_TEMP/mygo.json"
+            mv "$RUNNER_TEMP/mygo.json" mygo.json
+            echo "Configured Android release keystore (alias: $alias)"
+          else
+            echo "::warning::ANDROID_KEYSTORE_BASE64 is not configured; building Android APK with ephemeral debug key (in-app OTA upgrades across releases require a persistent keystore)."
+          fi
+      - name: Build Android arm64 APK
+        env:
+          MYGO_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          MYGO_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          go tool mygo build -platform android/arm64 -o build/android-arm64
+          ver="${GITHUB_REF_NAME#v}"
+          src="build/android-arm64/android/lilt-${ver}.apk"
+          test -f "$src"
+          mkdir -p build/mobile-release
+          cp "$src" "build/mobile-release/lilt-${ver}-android-arm64.apk"
+      - name: Generate mobile OTA manifest and upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ver="${GITHUB_REF_NAME#v}"
+          apk="build/mobile-release/lilt-${ver}-android-arm64.apk"
+          apk_name="$(basename "$apk")"
+          apk_size="$(stat -c %s "$apk")"
+          apk_sha="$(sha256sum "$apk" | awk '{print $1}')"
+          apk_url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/${apk_name}"
+          release_url="https://github.com/${GITHUB_REPOSITORY}/releases/tag/${GITHUB_REF_NAME}"
+          date_utc="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          jq -n \
+            --arg version "$ver" \
+            --arg date "$date_utc" \
+            --rawfile notes "$RUNNER_TEMP/manifest-notes.md" \
+            --arg releaseUrl "$release_url" \
+            --arg apkUrl "$apk_url" \
+            --argjson apkSize "$apk_size" \
+            --arg apkSha "$apk_sha" \
+            '{
+              version: $version,
+              date: $date,
+              notes: ($notes | sub("[[:space:]]+$"; "")),
+              releaseUrl: $releaseUrl,
+              android: {
+                arm64: {
+                  url: $apkUrl,
+                  size: $apkSize,
+                  sha256: $apkSha
+                }
+              }
+            }' > build/mobile-release/update-mobile.json
+          cat build/mobile-release/update-mobile.json
+
+          if gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS --dir "$RUNNER_TEMP" 2>/dev/null; then
+            grep -v "  ${apk_name}$" "$RUNNER_TEMP/SHA256SUMS" > build/mobile-release/SHA256SUMS || true
+          else
+            : > build/mobile-release/SHA256SUMS
+          fi
+          printf '%s  %s\n' "$apk_sha" "$apk_name" >> build/mobile-release/SHA256SUMS
+          LC_ALL=C sort -k2 -o build/mobile-release/SHA256SUMS build/mobile-release/SHA256SUMS
+
+          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber \
+            "$apk" build/mobile-release/SHA256SUMS
+          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber \
+            build/mobile-release/update-mobile.json

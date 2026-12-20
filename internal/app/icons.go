@@ -132,6 +132,7 @@ var (
 	iconGrid        = strokeIcon(`<rect x="3.5" y="3.5" width="7" height="7" rx="2.2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2.2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2.2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2.2"/>`)
 	iconInfo        = strokeIcon(`<circle cx="12" cy="12" r="8.5"/><path d="M12 15.8v-4.2"/><circle cx="12" cy="8.2" r="1" fill="currentColor" stroke="none"/>`)
 	iconShield      = strokeIcon(`<path d="M12 3.4 5.2 6.2v5.3c0 4.5 2.9 7.8 6.8 9.1 3.9-1.3 6.8-4.6 6.8-9.1V6.2L12 3.4Z"/><path d="m9.2 12.1 2 2 3.8-4"/>`)
+	iconUpdate      = strokeIcon(`<path d="M12 16.5V5.8m0 0-4.2 4.2M12 5.8l4.2 4.2"/><path d="M5 17.6a2.4 2.4 0 0 0 2.4 2.4h9.2a2.4 2.4 0 0 0 2.4-2.4"/>`)
 
 	// External lyrics frames and handles (Crisp Line -> Jade-Glass Active).
 	iconDesktopLyrics                          = strokeIcon(desktopLyricsGlyph + `<path d="M8.2 4.5H6.5a3 3 0 0 0-3 3v1.7M15.8 4.5h1.7a3 3 0 0 1 3 3v1.7M20.5 14.8v1.7a3 3 0 0 1-3 3h-1.7M8.2 19.5H6.5a3 3 0 0 1-3-3v-1.7"/>`)

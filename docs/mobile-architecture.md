@@ -11,6 +11,7 @@ Lilt 最初是桌面客户端，Android 版作为同一应用在移动平台上�
 - `internal/lyrics/`：歌词解析与 QRC 解密
 - `internal/network/`：代理等网络适配
 - `internal/mobilemedia/`：系统媒体控制原生模块——Android 的 MediaSession、媒体通知与前台播放服务（Kotlin），以及 iOS 的 Now Playing、远程控制命令与 AVAudioSession（Swift）
+- `internal/mobileupdate/`：Android 应用内更新安装原生模块——声明 `REQUEST_INSTALL_PACKAGES` 权限，通过 `FileProvider` 拉起系统安装器并引导开启“安装未知应用”权限（Kotlin）
 - `cmd/` 与 `scripts/`：探针/工具与构建脚本（Android 安装脚本为 `scripts/android-install.ps1`）
 
 `internal/app/` 是单包，共享状态与桌面/移动端视图放在一起，按文件名区分职责：
@@ -28,7 +29,9 @@ Lilt 最初是桌面客户端，Android 版作为同一应用在移动平台上�
 | `ui_mobile_purchased.go` | 移动端“已购音乐”页、专辑网格与单曲列表 |
 | `ui_mobile_player.go` | 移动端全屏播放页、封面/歌词切换、转场与移动端歌词样式 |
 | `ui_mobile_queue.go` | 移动端播放队列面板与手势排序/滑出 |
-| `ui_mobile_settings.go` | 移动端设置页与移动端选择器 |
+| `ui_mobile_settings.go` | 移动端设置页、软件更新状态行与移动端选择器 |
+| `ui_mobile_update.go` | 移动端在线更新底部弹窗、更新日志卡片与下载进度交互 |
+| `updates_mobile.go` | 移动端在线更新检查（`update-mobile.json` 与 GitHub API 回退）、Android APK 下载校验与安装桥接 |
 | `ui_mobile_tracks.go` | 移动端歌曲行、集合页头、歌曲操作面板与各页面移动端页头 |
 | `ui_mobile_local.go` | 移动端“本地与下载”页、已下载/已缓存切换与清理动作 |
 | `ui_mobile_skeleton.go` | 移动端骨架屏 |
@@ -61,7 +64,7 @@ Lilt 最初是桌面客户端，Android 版作为同一应用在移动平台上�
 - 边缘渐隐：移动端歌词与播放队列通过 `mobileEdgeFadeMask()` 在滚动容器边缘渐隐；队列遮罩作用于整个列表区域，拖拽浮层和左滑删除操作共享同一渐隐，且不参与点击命中测试。
 - 返回键：用 `ui.KeyBack` 处理页面返回、全屏播放关闭和弹窗关闭（共享弹窗通过 `mobileDialogBack` 绑定）。
 - 触摸：列表/播放器的手势处理保留在 `ui_mobile*.go`；移动端不显示桌面端的定位当前歌曲按钮、悬停效果等指针交互。
-- 启动流程：移动端跳过单实例锁、旧数据迁移、更新检查、托盘和桌面歌词初始化；通过 `mygo.Power.OnSuspend` / `OnResume` 保存会话与恢复界面。
+- 启动流程：移动端跳过单实例锁、旧数据迁移、托盘和桌面歌词初始化；启动后台更新检查（读取 `update-mobile.json` 并支持 GitHub Releases API 回退），并通过 `mygo.Power.OnSuspend` / `OnResume` 保存会话、恢复界面及在授权“安装未知应用”返回后自动续接 APK 安装。
 - 系统媒体控制：Android 播放时通过 `internal/mobilemedia` 发布 MediaSession、媒体通知和前台播放服务；iOS 通过同一接口发布 `MPNowPlayingInfoCenter` 元数据并接收 `MPRemoteCommandCenter` 命令。通知栏、锁屏、控制中心和耳机媒体键的播放、暂停、上一首、下一首、拖动进度及随机播放都驱动现有播放器；Android 额外提供通知栏喜欢/取消喜欢动作，iOS 不虚构锁屏喜欢按钮。iOS 的 `AVAudioSession` 使用 `.playback` 类别，并在 `mygo.json` 的 `ios.backgroundModes` 中声明 `audio` 以支持后台播放；`Clear()` 只清理系统媒体信息与命令，不主动停用仍在播放的音频会话。
 
 ## 新增移动端功能检查清单

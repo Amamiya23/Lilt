@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -278,15 +277,17 @@ func (a *app) mobileSettings() {
 				}
 			})
 			group("关于与更新", func() {
-				mobileSettingRowText(p, "update", func() string { a.viewRevision(); return mobileUpdateTitle(a) }, func() {
-					ui.ButtonBase().Label(func() string { a.viewRevision(); return mobileUpdateAction(a) }).Disabled(func() bool {
-						a.viewRevision()
-						return a.update.checking || a.update.state == updateDownloading || a.update.state == updateInstalling
-					}).Style(
-						s.Height(48), s.MinWidth(48), s.NoShrink(true), s.Padding(0, 8), s.Margin(0, -8, 0, 0),
-						s.Align(s.Center), s.Justify(s.Center), s.Radius(12), s.Pressed(s.Background(p.press)),
-					).OnClick(a.action(a.mobileUpdateActionClick)).Children(func() {
-						ui.Text(func() string { a.viewRevision(); return mobileUpdateAction(a) }).Style(s.FontSize(14), s.FontWeight(500), s.TextColor(p.accent))
+				a.mobileSettingsUpdateRow(p)
+				mobileSettingRow(p, "自动检查更新", func() {
+					auto := ui.NewSignal(cfg.autoCheckUpdates())
+					ui.SwitchBase(auto).Label("切换自动检查更新").Style(s.Width(48), s.Height(48), s.Align(s.Center), s.Justify(s.Center)).OnChange(func() {
+						v := auto.Peek()
+						cfg.AutoCheckUpdates = &v
+						save()
+					}).Children(func() {
+						ui.Row().Style(s.Width(48), s.Height(28), s.Padding(2), s.Radius(14), s.Background(radixSage(p.dark, 8)), s.When(auto, s.Background(radixGreen(p.dark, 9))), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 150 * time.Millisecond}, Colors: true})).Children(func() {
+							ui.Box().Style(s.Width(24), s.Height(24), s.Radius(12), s.Background(radixPaper), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 160 * time.Millisecond}, Pose: true}), s.When(auto, s.X(20)))
+						})
 					})
 				})
 				mobileSettingRow(p, "问题反馈", func() {
@@ -305,32 +306,123 @@ func (a *app) mobileSettings() {
 	})
 }
 
-func mobileUpdateTitle(a *app) string {
+func (a *app) mobileSettingsUpdateRow(p palette) {
+	ui.Row().Key("update").Style(s.MinHeight(64), s.Padding(10, 0), s.Align(s.Center), s.Gap(10)).Children(func() {
+		ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(3), s.Align(s.Start)).Children(func() {
+			ui.Row().Style(s.Align(s.Center), s.Gap(7), s.MinWidth(0)).Children(func() {
+				ui.Text("软件更新").Style(s.FontSize(15), s.FontWeight(500), s.TextColor(p.text), s.SingleLine(true))
+				ui.Show(func() bool {
+					a.viewRevision()
+					return a.update.state != updateIdle && a.update.release != nil
+				}, func() {
+					badgeBg := func() s.Color {
+						a.viewRevision()
+						if a.update.state == updateFailed {
+							return radixRed(p.dark, 3)
+						}
+						return radixGreen(p.dark, 3)
+					}
+					badgeFg := func() s.Color {
+						a.viewRevision()
+						if a.update.state == updateFailed {
+							return radixRed(p.dark, 11)
+						}
+						return radixGreen(p.dark, 11)
+					}
+					ui.Box().Style(s.Padding(2, 7), s.Radius(999), s.Background(badgeBg)).Children(func() {
+						ui.Text(func() string {
+							a.viewRevision()
+							if a.update.release == nil {
+								return ""
+							}
+							return updateVersion(a.update.release.Version)
+						}).Style(s.FontSize(11.5), s.FontWeight(650), s.FontFeatures("tnum"), s.TextColor(badgeFg), s.SingleLine(true))
+					})
+				})
+			})
+			ui.Text(func() string { a.viewRevision(); return mobileUpdateSubtitle(a) }).Style(
+				s.Width(s.Fill), s.FontSize(12.5), s.FontFeatures("tnum"), s.TextColor(p.muted),
+				s.SingleLine(true), s.Ellipsis("…"),
+			)
+		})
+		ui.ButtonBase().Label(func() string { a.viewRevision(); return mobileUpdateAction(a) }).Disabled(func() bool {
+			a.viewRevision()
+			return a.update.checking && a.update.state == updateIdle
+		}).Style(
+			s.Height(36), s.MinWidth(60), s.NoShrink(true), s.Padding(0, 12),
+			s.Align(s.Center), s.Justify(s.Center), s.Radius(999),
+			s.Dynamic(func() s.Attr {
+				a.viewRevision()
+				switch a.update.state {
+				case updateAvailable, updateDownloading, updateInstalling, updateReady:
+					return s.Of(s.Background(radixGreen(p.dark, 3)), s.BorderWidth(1), s.BorderColor(radixGreen(p.dark, 6)))
+				case updateFailed:
+					return s.Of(s.Background(radixRed(p.dark, 3)), s.BorderWidth(1), s.BorderColor(radixRed(p.dark, 6)))
+				default:
+					return s.Of(s.Background(s.Transparent), s.BorderWidth(0))
+				}
+			}),
+			s.Pressed(s.Background(p.press), s.Scale(0.96)),
+			ui.Animate(&ui.Transition{Animation: ui.Snappy, Colors: true, Pose: true}),
+		).OnClick(a.action(a.mobileUpdateActionClick)).Children(func() {
+			ui.Text(func() string { a.viewRevision(); return mobileUpdateAction(a) }).Style(
+				s.FontSize(13.5), s.FontWeight(600), s.FontFeatures("tnum"), s.SingleLine(true),
+				s.TextColor(func() s.Color {
+					a.viewRevision()
+					if a.update.state == updateFailed {
+						return radixRed(p.dark, 11)
+					}
+					return radixGreen(p.dark, 11)
+				}),
+			)
+		})
+	})
+}
+
+func mobileUpdateSubtitle(a *app) string {
 	switch a.update.state {
-	case updateAvailable, updateDownloading, updateInstalling, updateFailed:
-		if a.update.release != nil {
-			return "发现新版本 " + updateVersion(a.update.release.Version)
+	case updateAvailable:
+		return "发现新版本，点击查看更新内容"
+	case updateDownloading:
+		if a.update.total > 0 {
+			return "正在下载 " + mobileUpdateProgressText(a.update.downloaded, a.update.total, a.update.progress)
 		}
-		return "发现新版本"
+		return "正在下载安装包…"
+	case updateInstalling:
+		return "正在准备安装更新…"
 	case updateReady:
-		return "新版本已就绪"
+		if a.update.needsInstallPermission {
+			return "已下载，需开启安装未知应用权限"
+		}
+		return "安装包已就绪，点击立即安装"
+	case updateFailed:
+		if a.update.errorText != "" {
+			return a.update.errorText
+		}
+		return "下载失败，点击重试"
 	}
-	return "当前版本 " + mygo.App.Version()
+	if a.update.checking {
+		return "正在检查新版本…"
+	}
+	return "当前版本 " + updateVersion(mobileUpdateVersion())
 }
 
 func mobileUpdateAction(a *app) string {
 	switch a.update.state {
 	case updateAvailable:
-		return "更新"
+		return "查看"
 	case updateDownloading:
 		if a.update.total > 0 {
-			return fmt.Sprintf("更新中 %d%%", min(99, int(a.update.progress*100+0.5)))
+			return fmt.Sprintf("%d%%", min(99, int(a.update.progress*100+0.5)))
 		}
-		return "更新中"
+		return "下载中"
 	case updateInstalling:
-		return "安装中"
+		return "准备中"
 	case updateReady:
-		return "重启"
+		if a.update.needsInstallPermission {
+			return "去授权"
+		}
+		return "安装"
 	case updateFailed:
 		return "重试"
 	}
@@ -344,7 +436,7 @@ func (a *app) mobileUpdateActionClick() {
 	switch a.update.state {
 	case updateIdle:
 		a.checkForUpdates(true)
-	case updateAvailable, updateFailed, updateReady:
-		a.activateUpdate()
+	default:
+		a.mobileOpenUpdateSheet()
 	}
 }
