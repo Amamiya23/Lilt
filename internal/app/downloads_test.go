@@ -259,6 +259,55 @@ func TestDownloadTrackPromotesCachedFileAndEnablesOfflineLookup(t *testing.T) {
 	}
 }
 
+// Downloads follow the dedicated download quality and inherit playback quality only until chosen.
+func TestDownloadTrackUsesDownloadQuality(t *testing.T) {
+	for _, tc := range []struct {
+		name, playback, download, want string
+	}{
+		{"configured", "standard", "lossless", "lossless"},
+		{"inherited", "hires", "", "hires"},
+		{"fallback", "unknown", "", "exhigh"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, _ := localTestApp(t)
+			stubDownloadCompanions(t)
+			a.settings.Quality = tc.playback
+			a.settings.DownloadQuality = tc.download
+
+			originalResolve, originalDownload := resolveDownloadURL, downloadAudio
+			t.Cleanup(func() { resolveDownloadURL, downloadAudio = originalResolve, originalDownload })
+			audio := []byte("download-audio")
+			var requested []string
+			resolveDownloadURL = func(_ context.Context, _ int64, quality string) (*qqmusic.Stream, error) {
+				requested = append(requested, quality)
+				return &qqmusic.Stream{Level: quality, Type: "mp3", Size: int64(len(audio))}, nil
+			}
+			downloadAudio = func(_ context.Context, _ *qqmusic.Stream, path string) error {
+				if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+					return err
+				}
+				return os.WriteFile(path, audio, 0o600)
+			}
+
+			posted := make(chan func(), 16)
+			a.postFn = func(fn func()) { posted <- fn }
+			track := qqmusic.Track{ID: 15, Name: "下载音质"}
+			a.downloadTrack(track)
+			runDownloadPosts(t, a, posted, track.ID)
+			if len(requested) != 1 || requested[0] != tc.want {
+				t.Fatalf("requested qualities = %v, want [%s]", requested, tc.want)
+			}
+			entry, ok := a.downloadedTrack(track.ID)
+			if !ok || entry.Quality != tc.want {
+				t.Fatalf("download entry = %+v, ok = %v, want quality %q", entry, ok, tc.want)
+			}
+			if a.settings.Quality != tc.playback || a.settings.DownloadQuality != tc.download {
+				t.Fatalf("download changed settings: playback=%q download=%q", a.settings.Quality, a.settings.DownloadQuality)
+			}
+		})
+	}
+}
+
 // A stream download writes the complete file and reports success, while a URL
 // failure removes the active state and reports failure.
 func TestDownloadTrackNetworkFlowAndFailureFeedback(t *testing.T) {

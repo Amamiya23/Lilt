@@ -239,25 +239,26 @@ func (a *app) settingsContent(dark bool) {
 		})
 	}
 
-	group("播放与音质", func() {
-		row("音质", "下一首生效", func() {
-			labels := make([]string, len(qualityLevels))
-			chosen := qualityLevels[1].label
-			for i, q := range qualityLevels {
-				labels[i] = q.label
-				if q.level == s.Quality {
-					chosen = q.label
+	qualitySelect := func(key, label, current string, target *string) {
+		labels, selected := qualityOptions(current)
+		chosen := labels[selected]
+		settingSelect(&chosen, labels).Key(key).Label(label).OnChange(func() {
+			for _, q := range qualityLevels {
+				if q.label == chosen {
+					*target = q.level
 				}
 			}
-			settingSelect(&chosen, labels).Key("quality").Label("选择音质").OnChange(func() {
-				for _, q := range qualityLevels {
-					if q.label == chosen {
-						s.Quality = q.level
-					}
-				}
-				s.save()
-				a.redraw()
-			})
+			s.save()
+			a.redraw()
+		})
+	}
+
+	group("播放与音质", func() {
+		row("播放音质", "下一首生效", func() {
+			qualitySelect("quality", "选择播放音质", s.Quality, &s.Quality)
+		})
+		row("下载音质", "新下载生效", func() {
+			qualitySelect("download-quality", "选择下载音质", s.downloadQuality(), &s.DownloadQuality)
 		})
 		row("音量平衡", "", func() {
 			labels := make([]string, len(volumeBalances))

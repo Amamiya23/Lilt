@@ -897,7 +897,7 @@ func (a *app) downloadTrack(tr qqmusic.Track) {
 	a.toast = "开始下载"
 	a.refreshView()
 
-	quality := downloadQuality(a.settings.Quality)
+	quality := a.settings.downloadQuality()
 	dir := a.downloads.Directory()
 	var cache *player.Cache
 	if a.pl != nil {

@@ -5,10 +5,13 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
+
+	"lilt/internal/qqmusic"
 )
 
 // settings are the listener's choices, kept in settings.json in the user
@@ -48,6 +51,9 @@ type settings struct {
 	// Quality is the level of the streams: standard, higher, exhigh,
 	// lossless or hires.
 	Quality string `json:"quality"`
+	// DownloadQuality is the level downloads save at; empty follows Quality so
+	// existing installs keep their level.
+	DownloadQuality string `json:"downloadQuality,omitempty"`
 	// Appearance is light, dark, or system to follow the system.
 	Appearance string `json:"appearance"`
 	// MobileGlassStyle selects the mobile bottom dock's liquid or frosted glass.
@@ -414,6 +420,32 @@ var qualityLevels = []struct{ level, label string }{
 	{"exhigh", "极高（320k）"},
 	{"lossless", "无损（FLAC）"},
 	{"hires", "Hi-Res（FLAC）"},
+}
+
+// qualityOptions returns the shared level labels and the index matching current,
+// falling back to exhigh when current is not listed.
+func qualityOptions(current string) ([]string, int) {
+	labels := make([]string, len(qualityLevels))
+	selected := 1
+	for i, q := range qualityLevels {
+		labels[i] = q.label
+		if q.level == current {
+			selected = i
+		}
+	}
+	return labels, selected
+}
+
+// downloadQuality returns the configured download level, following playback
+// until a download level is chosen and falling back to exhigh.
+func (s settings) downloadQuality() string {
+	if slices.Contains(qqmusic.Levels, s.DownloadQuality) {
+		return s.DownloadQuality
+	}
+	if slices.Contains(qqmusic.Levels, s.Quality) {
+		return s.Quality
+	}
+	return "exhigh"
 }
 
 // cacheLimits are the sizes the song cache may take, in megabytes.

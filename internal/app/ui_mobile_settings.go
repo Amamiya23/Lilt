@@ -228,15 +228,10 @@ func (a *app) mobileSettings() {
 				choice("底部玻璃", cfg.mobileGlassStyle(), mobileGlassStyles, cfg.setMobileGlassStyle)
 			})
 			group("播放与音质", func() {
-				quality := make([]string, len(qualityLevels))
-				selected := 1
-				for i, q := range qualityLevels {
-					quality[i] = q.label
-					if q.level == cfg.Quality {
-						selected = i
-					}
-				}
-				a.mobileSelect("音质", quality, selected, func(i int) { cfg.Quality = qualityLevels[i].level; save() })
+				levels, selected := qualityOptions(cfg.Quality)
+				a.mobileSelect("播放音质", levels, selected, func(i int) { cfg.Quality = qualityLevels[i].level; save() })
+				levels, selected = qualityOptions(cfg.downloadQuality())
+				a.mobileSelect("下载音质", levels, selected, func(i int) { cfg.DownloadQuality = qualityLevels[i].level; save() })
 				choice("音量平衡", cfg.volumeBalance(), volumeBalances, func(id string) { cfg.setVolumeBalance(id); a.pl.RefreshGain() })
 				mobileSettingRow(p, "播放操作淡入淡出", func() {
 					fade := ui.NewSignal(cfg.PlaybackFade)

@@ -851,7 +851,7 @@ func TestMobileSettingsTouch(t *testing.T) {
 		t.Fatal("tapping the switch did not toggle fade")
 	}
 	quality := a.settings.Quality
-	tap("选择音质")
+	tap("选择播放音质")
 	a.refreshView()
 	tt.Frame()
 	if _, ok := tt.Find("无损（FLAC）"); !ok {
@@ -865,10 +865,18 @@ func TestMobileSettingsTouch(t *testing.T) {
 	if _, ok := tt.Find("无损（FLAC）"); ok || a.route.page != pageSettings || a.settings.Quality != quality {
 		t.Fatal("Back should only dismiss the menu")
 	}
-	tap("选择音质")
+	tap("选择播放音质")
 	tap("无损（FLAC）")
 	if _, ok := tt.Find("Hi-Res（FLAC）"); ok || a.settings.Quality != "lossless" {
 		t.Fatal("quality not changed")
+	}
+	if a.settings.DownloadQuality != "" {
+		t.Fatal("changing playback quality also set download quality")
+	}
+	tap("选择下载音质")
+	tap("标准（128k）")
+	if a.settings.DownloadQuality != "standard" || a.settings.Quality != "lossless" {
+		t.Fatalf("download quality = %q, playback quality = %q", a.settings.DownloadQuality, a.settings.Quality)
 	}
 }
 

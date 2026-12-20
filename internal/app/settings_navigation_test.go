@@ -385,7 +385,7 @@ func TestSettingsQualityKeyboard(t *testing.T) {
 		tt := ui.NewTester(a.view, 1100, 780)
 		tt.SetDark(dark)
 		tt.Frame()
-		if err := tt.Focus("选择音质"); err != nil {
+		if err := tt.Focus("选择播放音质"); err != nil {
 			t.Fatal(err)
 		}
 		for _, key := range []ui.Key{ui.KeyEscape, ui.KeyEnter} {
@@ -405,7 +405,7 @@ func TestSettingsQualityKeyboard(t *testing.T) {
 			}
 			tt.Key(0, key)
 			tt.Frame()
-			if !tt.Focused("选择音质") || a.route.page != pageSettings {
+			if !tt.Focused("选择播放音质") || a.route.page != pageSettings {
 				t.Fatal("closing the quality menu did not return to the settings control")
 			}
 		}
