@@ -88,25 +88,46 @@ const mobileBackdropSource = `package main
 var Top vec4
 var Foot vec4
 var Shade vec4
-var Cover vec4
 var Base vec3
 var Alpha float
 ` + backdropDither + backdropGrain + `
 
+func ambient(p vec2, offset vec2, zoom float, size vec2) vec3 {
+	return image0Sample(clamp((p * zoom + offset + vec2(0.5)) * size, vec2(0.5), size - vec2(0.5))).rgb
+}
+
 func Fragment(dst vec4, pos vec2) vec4 {
-	uv := pos / rectSize()
+	dims := rectSize()
+	uv := pos / dims
 	c := mix(Top.rgb, Foot.rgb, uv.y)
 	size := image0Size()
 	if size.x > 0 {
-		at := (pos - Cover.xy) / Cover.zw * size
-		body := image0Sample(at).rgb
-		wide := image0Sample((uv * 0.9 + vec2(0.05)) * size).rgb
-		cover := clamp(mix(body, wide, 0.18), vec3(0), vec3(1))
+		aspect := dims.x / dims.y
+		p := (uv - vec2(0.5)) * vec2(aspect, 1.0)
+		upper := ambient(p, vec2(-0.18, -0.10), 0.82, size)
+		middle := ambient(p, vec2(0.00, 0.00), 0.86, size)
+		bottom := ambient(p, vec2(0.18, 0.10), 0.82, size)
+		upperMix := 1.0 - smoothstep(0.06, 0.44, uv.y)
+		bottomMix := smoothstep(0.50, 0.94, uv.y)
+		cover := clamp(mix(mix(middle, upper, upperMix), bottom, bottomMix), vec3(0), vec3(1))
+
 		luma := dot(cover, vec3(0.2126, 0.7152, 0.0722))
-		tone := 0.44 * luma * (1.45 - 0.45*luma)
-		c = Base + vec3(tone) + 0.38*(cover - vec3(luma))
+		glare := smoothstep(0.60, 0.98, luma)
+		liftPos := (uv - vec2(0.5, 0.35)) / vec2(0.74, 0.24)
+		lift := exp(-dot(liftPos, liftPos))
+		top := 1.0 - smoothstep(0.0, 0.17, uv.y)
+		lowerT := clamp((uv.y - 0.54) / 0.46, 0.0, 1.0)
+		lower := lowerT * (2.0 - lowerT)
+
+		tone := 0.50*(1.0-exp(-2.6*luma)) - 0.085*glare
+		tone *= 1.0 + 0.10*lift - 0.12*top - 0.10*lower
+		chroma := mix(0.68, 0.52, glare)
+		c = Base + vec3(tone) + chroma*(cover - vec3(luma))
+		c += cover * (0.035 * lift * (1.0 - 0.45*glare))
+
+		deep := Foot.rgb * 0.58
+		c = mix(c, deep, 0.22*top + 0.28*lower)
 	}
-	c = mix(c, Shade.rgb, Shade.a * smoothstep(0.62, 1.0, uv.y))
 	c = mix(c, Shade.rgb, 0.06 * smoothstep(0.25, 0.75, length(uv - vec2(0.5))))
 	pixel := floor(dst.xy)
 	n := dither(pixel) + 2.0*grain(pixel)
@@ -123,16 +144,13 @@ func drawMobileBackdropLayer(p *ui.Painter, r ui.Rect, art *artwork, tint s.Colo
 	}
 	top, foot := backdropColors(tint)
 	var blurred *ui.Bitmap
-	var cover ui.Rect
 	if art != nil && art.backdrop != nil {
 		blurred = art.backdrop
-		w, h := blurred.Size()
-		cover = coverRect(r, float32(w), float32(h))
 	}
 	mobileBackdropShader().Draw(p, r, shader.Options{
 		Uniforms: map[string]any{
 			"Top": top, "Foot": foot, "Shade": radixInk.Alpha(0.22), "Base": radixGray(true, 2),
-			"Cover": [4]float32{cover.X - r.X, cover.Y - r.Y, cover.W, cover.H}, "Alpha": alpha,
+			"Alpha": alpha,
 		},
 		Images: [4]*ui.Bitmap{blurred},
 	})

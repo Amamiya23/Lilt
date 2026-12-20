@@ -105,6 +105,12 @@ func glow(p vec2, t float, phase float) float {
 	return exp(-dot(d, d))
 }
 
+func glowPortrait(p vec2, t float, phase float, aspect float) float {
+	center := vec2(0.26*aspect*sin(0.36*t + phase), 0.26*sin(0.29*t + 2.0*phase))
+	d := (p - center) / 0.38
+	return exp(-dot(d, d))
+}
+
 // Rodrigues rotation around the neutral (1, 1, 1) axis leaves grays unchanged.
 func rotateHue(c vec3, angle float) vec3 {
 	gray := vec3(dot(c, vec3(1.0 / 3.0)))
@@ -127,12 +133,22 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	size := image0Size()
 	if size.x > 0 {
 		t := Time
+		dims := rectSize()
+		aspect := dims.x / dims.y
 		p := uv - vec2(0.5)
+		if dims.y > dims.x {
+			p *= vec2(aspect, 1.0)
+		}
 		warp := 0.09 * vec2(sin(4.0*p.y + 0.34*t), cos(4.0*p.x - 0.31*t))
 		base := coverAt(rotate(0.91*p + warp, 0.23*t), size)
 		a := glow(p, t, 0.3)
 		b := glow(p, t, 2.4)
 		d := glow(p, t, 4.5)
+		if dims.y > dims.x {
+			a = glowPortrait(p, t, 0.3, aspect)
+			b = glowPortrait(p, t, 2.4, aspect)
+			d = glowPortrait(p, t, 4.5, aspect)
+		}
 		poolWeight := a + b + d
 		lumField := 1.0 - (1.0-a)*(1.0-b)*(1.0-d)
 		sweep := 0.22*t
@@ -161,6 +177,11 @@ func Fragment(dst vec4, pos vec2) vec4 {
 		shadow := (1.0 - lumField) * (1.0 - luma*luma*(1.0 - 0.65*vivid))
 		tone := 0.44 * luma * (1.45 - 0.45*luma)
 		tone *= restraint * (1.0 - 0.42*vivid*shadow)
+		if dims.y > dims.x {
+			// Match desktop's luminous openness on tall portrait screens while
+			// preserving glare restraint on vivid/bright covers.
+			tone *= 1.0 + 0.14*(1.0 - glare)
+		}
 		gain := 0.88 / (1.0 + 1.50*vivid + 1.05*harsh)
 		angle := vivid * mix(-0.15, (0.18*a - 0.23*d) / max(poolWeight, 0.001), lumField)
 		delta = rotateHue(delta, angle)

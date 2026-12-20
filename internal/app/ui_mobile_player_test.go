@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"math"
 	"os"
 	"slices"
 	"testing"
@@ -588,6 +589,76 @@ func mobileSolidArt(c color.RGBA) *artwork {
 	return &artwork{bmp: ui.NewBitmap(img), backdrop: ui.NewBitmap(blurImage(img)), tint: s.RGB(c.R, c.G, c.B), ready: artBackdrop}
 }
 
+type mobileBackdropPalette struct {
+	name           string
+	tl, tr, bl, br color.RGBA
+}
+
+var mobileBackdropPalettes = []mobileBackdropPalette{
+	{
+		name: "vibrant",
+		tl:   color.RGBA{R: 255, G: 82, B: 82, A: 255},
+		tr:   color.RGBA{R: 124, G: 58, B: 237, A: 255},
+		bl:   color.RGBA{R: 0, G: 184, B: 217, A: 255},
+		br:   color.RGBA{R: 255, G: 45, B: 111, A: 255},
+	},
+	{
+		name: "pastel",
+		tl:   color.RGBA{R: 255, G: 205, B: 210, A: 255},
+		tr:   color.RGBA{R: 200, G: 228, B: 255, A: 255},
+		bl:   color.RGBA{R: 255, G: 238, B: 185, A: 255},
+		br:   color.RGBA{R: 195, G: 246, B: 220, A: 255},
+	},
+	{
+		name: "moody",
+		tl:   color.RGBA{R: 20, G: 28, B: 63, A: 255},
+		tr:   color.RGBA{R: 58, G: 22, B: 88, A: 255},
+		bl:   color.RGBA{R: 8, G: 48, B: 60, A: 255},
+		br:   color.RGBA{R: 82, G: 27, B: 50, A: 255},
+	},
+}
+
+func mobileMixRGBA(a, b color.RGBA, t float64) color.RGBA {
+	channel := func(a, b uint8) uint8 {
+		return uint8(float64(a) + (float64(b)-float64(a))*t + 0.5)
+	}
+	return color.RGBA{channel(a.R, b.R), channel(a.G, b.G), channel(a.B, b.B), 255}
+}
+
+func mobilePaletteCover(palette mobileBackdropPalette) *image.RGBA {
+	const n = 320
+	img := image.NewRGBA(image.Rect(0, 0, n, n))
+	for y := range n {
+		fy := float64(y) / (n - 1)
+		for x := range n {
+			fx := float64(x) / (n - 1)
+			top := mobileMixRGBA(palette.tl, palette.tr, fx)
+			bottom := mobileMixRGBA(palette.bl, palette.br, fx)
+			img.SetRGBA(x, y, mobileMixRGBA(top, bottom, fy))
+		}
+	}
+	return img
+}
+
+func mobilePaletteArt(img image.Image) *artwork {
+	return &artwork{bmp: ui.NewBitmap(img), backdrop: ui.NewBitmap(blurImage(img)), tint: dominantColor(img), ready: artBackdrop}
+}
+
+func renderMobileBackdrop(art *artwork, tint s.Color, style string, w, h int, drift float32) *image.RGBA {
+	tt := ui.NewTester(func() {
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Draw(func(p *ui.Painter, r ui.Rect) {
+			if style == backdropFlow {
+				drawFlowWithAlpha(p, r, art, tint, drift, 1, make(map[string]any, 6))
+				return
+			}
+			drawMobileBackdropLayer(p, r, art, tint, 1)
+		})
+	}, float32(w), float32(h))
+	img := tt.Image()
+	tt.Close()
+	return img
+}
+
 func mobileArtPlayerApp(n int) *app {
 	a := queuePopupApp(n)
 	a.mobile = true
@@ -749,6 +820,110 @@ func TestMobileBackdropFlow(t *testing.T) {
 	now = now.Add(backdropFrame)
 	if !state.step(now, true, true, true) || state.speed <= 0 || state.drift <= 0 {
 		t.Fatal("playing flow did not start drifting")
+	}
+}
+
+// Portrait frosted mobile backdrops look luminous on normal and dark covers while capping bright covers for white text and controls.
+func TestMobileBackdropPortraitTone(t *testing.T) {
+	const w, h = 180, 390
+	band := func(img *image.RGBA, y0, y1 float64) (r, g, b, luma float64) {
+		r, g, b = backdropMeanRGB(img, image.Rect(0, int(float64(h)*y0), w, int(float64(h)*y1)))
+		return r, g, b, backdropLuma(r, g, b)
+	}
+
+	normal := mobileSolidArt(color.RGBA{R: 210, G: 90, B: 80, A: 255})
+	normalImg := renderMobileBackdrop(normal, normal.tint, backdropFrosted, w, h, 0)
+	nr, ng, nb, nl := band(normalImg, 0.20, 0.50)
+	if nl < 0.40 || nr-nb < 0.25 {
+		t.Fatalf("normal cover upper-middle too dim or muted: RGB=(%.3f, %.3f, %.3f), luma=%.3f", nr, ng, nb, nl)
+	}
+
+	dark := mobileSolidArt(color.RGBA{R: 35, G: 45, B: 80, A: 255})
+	darkImg := renderMobileBackdrop(dark, dark.tint, backdropFrosted, w, h, 0)
+	_, _, _, darkLuma := band(darkImg, 0.20, 0.50)
+	if darkLuma < 0.25 {
+		t.Fatalf("dark cover upper-middle luma %.3f is not lifted enough", darkLuma)
+	}
+
+	bright := mobileSolidArt(color.RGBA{R: 255, G: 255, B: 255, A: 255})
+	brightImg := renderMobileBackdrop(bright, bright.tint, backdropFrosted, w, h, 0)
+	_, _, _, topLuma := band(brightImg, 0.0, 0.16)
+	_, _, _, middleLuma := band(brightImg, 0.20, 0.50)
+	_, _, _, lowerLuma := band(brightImg, 0.56, 1.0)
+	if topLuma > 0.45 || middleLuma > 0.56 || lowerLuma > 0.44 {
+		t.Fatalf("white cover luma top=%.3f middle=%.3f lower=%.3f", topLuma, middleLuma, lowerLuma)
+	}
+}
+
+// Portrait flow keeps neon covers restrained and moves smoothly through the taller canvas.
+func TestMobileBackdropPortraitFlow(t *testing.T) {
+	neon := renderMobileBackdrop(backdropTestArt(color.RGBA{G: 255, A: 255}), radixGray(true, 2), backdropFlow, 180, 390, 0.8)
+	weakest := uint8(255)
+	var peakLuma, peakSat float64
+	for y := range neon.Bounds().Dy() {
+		for x := range neon.Bounds().Dx() {
+			p := neon.RGBAAt(x, y)
+			weakest = min(weakest, p.R, p.G, p.B)
+			r, g, b := float64(p.R)/255, float64(p.G)/255, float64(p.B)/255
+			_, sat, _ := hsv(r, g, b)
+			peakSat = max(peakSat, sat)
+			peakLuma = max(peakLuma, backdropLuma(r, g, b))
+		}
+	}
+	if weakest == 0 || peakLuma > 0.42 || peakSat > 0.82 {
+		t.Fatalf("portrait neon cover: channel minimum %d, peak luma %.3f, peak saturation %.3f", weakest, peakLuma, peakSat)
+	}
+
+	cover := image.NewRGBA(image.Rect(0, 0, 96, 96))
+	for y := range 96 {
+		for x := range 96 {
+			cover.SetRGBA(x, y, color.RGBA{uint8(2 * x), uint8(2 * y), uint8(240 - 2*x), 255})
+		}
+	}
+	art := &artwork{backdrop: ui.NewBitmap(blurImage(cover))}
+	render := func(drift float32) *image.RGBA {
+		return renderMobileBackdrop(art, radixGray(true, 2), backdropFlow, 90, 195, drift)
+	}
+	before, next, later := render(0), render(1.0/30), render(2.5)
+	difference := func(a, b color.RGBA) float64 {
+		return math.Abs(float64(a.R)-float64(b.R)) +
+			math.Abs(float64(a.G)-float64(b.G)) +
+			math.Abs(float64(a.B)-float64(b.B))
+	}
+	var near float64
+	var changed, samples int
+	for y := 0; y < 195; y += 5 {
+		for x := 0; x < 90; x += 5 {
+			start := before.RGBAAt(x, y)
+			near = max(near, difference(start, next.RGBAAt(x, y)))
+			if difference(start, later.RGBAAt(x, y)) >= 24 {
+				changed++
+			}
+			samples++
+		}
+	}
+	if near > 6 || changed*4 < samples {
+		t.Fatalf("portrait flow: largest change after one frame = %.0f, substantial changes after 2.5 seconds = %d/%d", near, changed, samples)
+	}
+}
+
+// With NM_FRAMES set, saves mobile Now Playing for frosted and flow backdrops across three cover palettes.
+func TestMobileBackdropFrames(t *testing.T) {
+	if os.Getenv("NM_FRAMES") == "" {
+		t.Skip("set NM_FRAMES to inspect mobile backdrop tones")
+	}
+	for _, palette := range mobileBackdropPalettes {
+		for _, style := range []string{backdropFrosted, backdropFlow} {
+			a := mobileArtPlayerApp(1)
+			a.settings.setBackdropStyle(style)
+			tr := a.pl.Current()
+			a.art.art[qqmusic.Sized(tr.Album.PicURL, 600)] = mobilePaletteArt(mobilePaletteCover(palette))
+			a.pl.Hold(42 * time.Second)
+			mode := ui.NewSignal(0)
+			tt := mobilePlayerTester(a, mode)
+			saveSettingsFrame(t, fmt.Sprintf("mobile-backdrop-%s-%s.png", style, palette.name), tt)
+			tt.Close()
+		}
 	}
 }
 
