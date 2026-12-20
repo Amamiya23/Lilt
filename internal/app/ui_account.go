@@ -200,6 +200,7 @@ func (a *app) signedIn(prof *qqmusic.Profile) {
 	}
 	a.mine, a.saved, a.liked = nil, nil, nil
 	a.likeGen = nil
+	a.playlistFavs = nil
 	a.likedAlbums = nil
 	a.likedScroll = likedScrollState{}
 	// What the listener may play, and follows, changed: load the pages

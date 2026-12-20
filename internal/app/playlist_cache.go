@@ -175,6 +175,9 @@ func (a *app) loadPlaylist(id int64, thenPlay bool) {
 		if a.plStale[id] && !a.refreshingPl[id] {
 			a.refreshPlaylist(id)
 		}
+		if a.route.page == pagePlaylist && a.route.id == id {
+			a.checkPlaylistFavorite(id)
+		}
 		return
 	}
 	if a.loadingPl == nil {
@@ -223,6 +226,9 @@ func (a *app) loadPlaylist(id int64, thenPlay bool) {
 					if play {
 						a.pl.PlayQueue(cachedPl.Tracks, firstPlayable(cachedPl.Tracks))
 					}
+					if a.route.page == pagePlaylist && a.route.id == id {
+						a.checkPlaylistFavorite(id)
+					}
 				})
 				return
 			}
@@ -248,6 +254,9 @@ func (a *app) loadPlaylist(id int64, thenPlay bool) {
 			}
 			a.markPlaylistSynced(id)
 			a.putPlaylist(pl)
+			if a.route.page == pagePlaylist && a.route.id == id {
+				a.checkPlaylistFavorite(id)
+			}
 			if cache != nil && len(encoded) > 0 {
 				go cache.KeepPlaylistData(id, encoded)
 			}

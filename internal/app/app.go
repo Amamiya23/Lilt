@@ -108,6 +108,7 @@ type app struct {
 	homeAccount     *qqmusic.Profile
 	membership      membershipState
 	mine, saved     []qqmusic.Playlist // the listener's playlists: made, and saved
+	playlistFavs    map[int64]*playlistFavorite
 	recPlaylists    []qqmusic.Playlist // playlists picked for the listener by the home feed
 	songShelves     *songShelfData
 	shelfPagers     map[*qqmusic.SongShelf]*songShelfPager

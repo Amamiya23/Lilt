@@ -306,9 +306,16 @@ func (a *app) mobilePlaylistTopAction(pl *qqmusic.Playlist) {
 		a.mobileHeaderAction(iconMore, "更多", func() { a.mobilePlaylistMenuSheet(mine, true) })
 		return
 	}
-	if saved := a.savedPlaylist(pl.ID); saved != nil {
-		a.mobileHeaderAction(iconMore, "更多", func() { a.mobilePlaylistMenuSheet(saved, false) })
+	if a.isLikedPlaylist(pl.ID) {
+		return
 	}
+	p := a.pal
+	icon, label, color := iconHeart, "收藏歌单", p.text
+	if a.playlistFavorited(pl.ID) {
+		icon, label, color = iconHeartFill, "取消收藏歌单", radixRed(p.dark, 9)
+	}
+	a.mobileHeaderAction(icon, label, a.action(func() { a.togglePlaylistFavorite(pl) }), color).
+		Disabled(a.playlistFavoritePending(pl.ID))
 }
 
 func (a *app) mobileSongMenu(tr *qqmusic.Track) { a.songSheet.Set(tr) }

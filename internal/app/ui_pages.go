@@ -332,15 +332,20 @@ func (a *app) playlistHeader(pl *qqmusic.Playlist) {
 					a.confirmDelete(mine)
 				}))
 			})
-		} else if saved := a.savedPlaylist(pl.ID); saved != nil {
-			more := iconButton(iconMore, 18, p.muted, "更多")
-			more.Menu(func(m *ui.Menu) {
-				m.Item("取消收藏…").OnClick(a.action(func() {
-					a.confirmUnfavorite(saved)
-				}))
-			})
+		} else if !a.isLikedPlaylist(pl.ID) {
+			a.playlistFavoriteButton(pl)
 		}
 	})
+}
+
+func (a *app) playlistFavoriteButton(pl *qqmusic.Playlist) {
+	p := a.pal
+	icon, label, color := iconHeart, "收藏歌单", p.muted
+	if a.playlistFavorited(pl.ID) {
+		icon, label, color = iconHeartFill, "取消收藏歌单", radixRed(p.dark, 9)
+	}
+	iconButton(icon, 20, color, label).Disabled(a.playlistFavoritePending(pl.ID)).
+		OnClick(a.action(func() { a.togglePlaylistFavorite(pl) }))
 }
 
 // collectionHeader keeps collection artwork, metadata and actions aligned across content types.

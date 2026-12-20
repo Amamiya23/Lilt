@@ -295,60 +295,52 @@ func TestCancelDeletingPlaylist(t *testing.T) {
 	}
 }
 
-// Saved playlists previously had no removal action; both menus must unfavorite only after confirmation and preserve the queue.
+// The sidebar menu unfavorites a saved playlist only after confirmation and preserves the queue.
 func TestUnfavoritePlaylist(t *testing.T) {
-	for _, entry := range []string{"sidebar", "header"} {
-		t.Run(entry, func(t *testing.T) {
-			type call struct {
-				id    int64
-				owned bool
-			}
-			calls := make(chan call, 1)
-			unfavoritePlaylist = func(id int64) error { calls <- call{id: id}; return nil }
-			deletePlaylist = func(id int64) error { calls <- call{id: id, owned: true}; return nil }
-			defer func() { unfavoritePlaylist, deletePlaylist = qqmusic.UnfavoritePlaylist, qqmusic.DeletePlaylist }()
+	type call struct {
+		id    int64
+		owned bool
+	}
+	calls := make(chan call, 1)
+	unfavoritePlaylist = func(id int64) error { calls <- call{id: id}; return nil }
+	deletePlaylist = func(id int64) error { calls <- call{id: id, owned: true}; return nil }
+	defer func() { unfavoritePlaylist, deletePlaylist = qqmusic.UnfavoritePlaylist, qqmusic.DeletePlaylist }()
 
-			a := editTestApp()
-			a.playlists[20] = &qqmusic.Playlist{ID: 20, Name: "飙升榜", Tracks: a.playlists[10].Tracks}
-			a.pl.Cue(a.playlists[20].Tracks)
-			a.route = route{page: pagePlaylist, id: 20}
-			a.history = []route{{page: pageCharts}, a.route}
-			tt := ui.NewTester(a.view, 1200, 800)
-			tt.Frame()
-			if entry == "sidebar" {
-				if err := tt.RightClick("飙升榜"); err != nil {
-					t.Fatal(err)
-				}
-			} else if err := tt.Click("更多"); err != nil {
-				t.Fatal(err)
-			}
-			if err := tt.ChooseMenuItem("取消收藏…"); err != nil {
-				t.Fatalf("%v; the menu shows %q", err, tt.Menu())
-			}
-			tt.Advance(300 * time.Millisecond)
-			tt.Frame()
-			select {
-			case <-calls:
-				t.Fatal("removed the playlist before confirmation")
-			default:
-			}
-			if err := tt.Click("取消收藏"); err != nil {
-				t.Fatal(err)
-			}
-			tt.Frame()
-			if len(a.saved) != 0 || len(a.mine) != 3 {
-				t.Fatalf("wrong library changed: saved=%v, mine=%v", a.saved, a.mine)
-			}
-			if got := <-calls; got != (call{id: 20}) {
-				t.Errorf("wrong operation: %+v", got)
-			}
-			if a.route.page != pageCharts || len(a.history) != 0 {
-				t.Errorf("removed playlist still in navigation: route=%+v, history=%v", a.route, a.history)
-			}
-			if q := a.pl.Queue(); len(q) != 2 || q[0].ID != 1 || q[1].ID != 2 {
-				t.Errorf("unfavoriting changed the playing queue: %v", q)
-			}
-		})
+	a := editTestApp()
+	a.playlists[20] = &qqmusic.Playlist{ID: 20, Name: "飙升榜", Tracks: a.playlists[10].Tracks}
+	a.pl.Cue(a.playlists[20].Tracks)
+	a.route = route{page: pagePlaylist, id: 20}
+	a.history = []route{{page: pageCharts}, a.route}
+	tt := ui.NewTester(a.view, 1200, 800)
+	tt.Frame()
+	if err := tt.RightClick("飙升榜"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.ChooseMenuItem("取消收藏…"); err != nil {
+		t.Fatalf("%v; the menu shows %q", err, tt.Menu())
+	}
+	tt.Advance(300 * time.Millisecond)
+	tt.Frame()
+	select {
+	case <-calls:
+		t.Fatal("removed the playlist before confirmation")
+	default:
+	}
+	if err := tt.Click("取消收藏"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if len(a.saved) != 0 || len(a.mine) != 3 {
+		t.Fatalf("wrong library changed: saved=%v, mine=%v", a.saved, a.mine)
+	}
+	if got := <-calls; got != (call{id: 20}) {
+		t.Errorf("wrong operation: %+v", got)
+	}
+	if a.route.page != pageCharts || len(a.history) != 0 {
+		t.Errorf("removed playlist still in navigation: route=%+v, history=%v", a.route, a.history)
+	}
+	if q := a.pl.Queue(); len(q) != 2 || q[0].ID != 1 || q[1].ID != 2 {
+		t.Errorf("unfavoriting changed the playing queue: %v", q)
 	}
 }
 

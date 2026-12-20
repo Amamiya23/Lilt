@@ -97,6 +97,105 @@ func TestUnfavoritePlaylistRequiresAccountAndID(t *testing.T) {
 	}
 }
 
+// Favoriting uses the collection endpoint and validates its result instead of trusting the gateway.
+func TestFavoritePlaylist(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		data any
+		ok   bool
+	}{
+		{"success", map[string]any{"result": 0, "v_failedPlaylistId": []int64{}}, true},
+		{"rejected", map[string]any{"result": 1, "v_failedPlaylistId": []int64{}}, false},
+		{"failed ID", map[string]any{"result": 0, "v_failedPlaylistId": []int64{901}}, false},
+		{"missing result", map[string]any{"v_failedPlaylistId": []int64{}}, false},
+		{"missing failed list", map[string]any{"result": 0}, false},
+		{"null failed list", map[string]any{"result": 0, "v_failedPlaylistId": nil}, false},
+		{"invalid result", map[string]any{"result": "0", "v_failedPlaylistId": []int64{}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			writes := 0
+			fakeLibraryModuleRPC(t, func(module, method string, param map[string]json.RawMessage) any {
+				writes++
+				if module != "music.musicasset.PlaylistFavWrite" || method != "FavPlaylist" {
+					t.Errorf("wrong favorite endpoint: %s/%s", module, method)
+				}
+				if string(param["uin"]) != `"10001"` || string(param["v_playlistId"]) != "[901]" {
+					t.Errorf("wrong account or public playlist ID: %v", param)
+				}
+				return tc.data
+			})
+			if err := FavoritePlaylist(901); (err == nil) != tc.ok {
+				t.Fatalf("FavoritePlaylist error = %v, success wanted = %v", err, tc.ok)
+			}
+			if writes != 1 {
+				t.Fatalf("performed %d writes; want exactly one", writes)
+			}
+		})
+	}
+}
+
+// Playlist favorite status reads the boolean entry keyed by the numeric playlist ID and rejects malformed replies.
+func TestPlaylistFavorited(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		data any
+		want bool
+		ok   bool
+	}{
+		{"favorited", map[string]any{"m_fan": map[string]bool{"901": true}}, true, true},
+		{"not favorited", map[string]any{"m_fan": map[string]bool{"901": false}}, false, true},
+		{"missing entry", map[string]any{"m_fan": map[string]bool{}}, false, false},
+		{"missing map", map[string]any{}, false, false},
+		{"non-bool entry", map[string]any{"m_fan": map[string]any{"901": "true"}}, false, false},
+		{"null entry", map[string]any{"m_fan": map[string]any{"901": nil}}, false, false},
+		{"malformed map", map[string]any{"m_fan": []int{901}}, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reads := 0
+			fakeLibraryModuleRPC(t, func(module, method string, param map[string]json.RawMessage) any {
+				reads++
+				if module != "music.musicasset.PlaylistFavRead" || method != "IsPlaylistFan" {
+					t.Errorf("wrong favorite status endpoint: %s/%s", module, method)
+				}
+				if string(param["v_tid"]) != "[901]" {
+					t.Errorf("wrong public playlist ID: %v", param)
+				}
+				return tc.data
+			})
+			got, err := PlaylistFavorited(901)
+			if (err == nil) != tc.ok || got != tc.want {
+				t.Fatalf("PlaylistFavorited = %v, %v; want %v, ok %v", got, err, tc.want, tc.ok)
+			}
+			if reads != 1 {
+				t.Fatalf("performed %d reads; want exactly one", reads)
+			}
+		})
+	}
+}
+
+// Invalid IDs and signed-out requests never send playlist favorite writes or status reads.
+func TestFavoritePlaylistRequiresAccountAndID(t *testing.T) {
+	fakeLibraryRPC(t, func(method string, param map[string]json.RawMessage) any {
+		t.Errorf("unexpected request %s", method)
+		return nil
+	})
+	for _, id := range []int64{0, -1} {
+		if err := FavoritePlaylist(id); err == nil {
+			t.Fatalf("accepted invalid favorite playlist ID %d", id)
+		}
+		if _, err := PlaylistFavorited(id); err == nil {
+			t.Fatalf("accepted invalid favorite status playlist ID %d", id)
+		}
+	}
+	setSession(Session{})
+	if err := FavoritePlaylist(901); err == nil {
+		t.Fatal("allowed a signed-out favorite write")
+	}
+	if _, err := PlaylistFavorited(901); err == nil {
+		t.Fatal("allowed a signed-out favorite status read")
+	}
+}
+
 // Favorite playlist names use name rather than dirName, which previously left their sidebar rows blank.
 func TestUserPlaylistsPreservesNames(t *testing.T) {
 	fakeLibraryRPC(t, func(method string, param map[string]json.RawMessage) any {

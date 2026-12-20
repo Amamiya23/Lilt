@@ -378,6 +378,90 @@ func TestMobileLibraryPlaylists(t *testing.T) {
 	})
 }
 
+// Tapping the mobile playlist heart saves and unsaves a non-owned playlist and updates the saved list.
+func TestMobilePlaylistFavoriteDetail(t *testing.T) {
+	oldFav, oldUnfav := favoritePlaylist, unfavoritePlaylist
+	t.Cleanup(func() { favoritePlaylist, unfavoritePlaylist = oldFav, oldUnfav })
+	favCalls := make(chan int64, 2)
+	unfavCalls := make(chan int64, 2)
+	favoritePlaylist = func(id int64) error { favCalls <- id; return nil }
+	unfavoritePlaylist = func(id int64) error { unfavCalls <- id; return nil }
+
+	a := mobileLibraryTestApp(t)
+	tracks := []qqmusic.Track{{ID: 601, Name: "一首歌", Duration: 200000, Artists: []qqmusic.Artist{{Name: "歌手"}}}}
+	rec := qqmusic.Playlist{ID: 30, Name: "推荐歌单", CoverURL: "cover-30", TrackCount: 1, Tracks: tracks}
+	rec.Creator.Nickname = "推荐君"
+	a.playlists[rec.ID] = &rec
+	a.route = route{page: pagePlaylist, id: rec.ID}
+	posted := make(chan func(), 8)
+	a.postFn = func(fn func()) { posted <- fn }
+	tt := ui.NewTester(a.view, 390, 844)
+	defer tt.Close()
+	tt.Frame()
+
+	if err := tt.Click("收藏歌单"); err != nil {
+		t.Fatal(err)
+	}
+	if id := wait(t, favCalls, "mobile favorite request"); id != 30 {
+		t.Fatalf("favorited playlist %d, want 30", id)
+	}
+	wait(t, posted, "mobile favorite result")()
+	tt.Frame()
+	tt.Advance(250 * time.Millisecond)
+	toastBounds(t, tt, "已收藏歌单")
+	if a.savedPlaylist(30) == nil {
+		t.Fatal("mobile favorite did not add the playlist to saved")
+	}
+	if _, ok := tt.Find("取消收藏歌单"); !ok {
+		t.Fatal("mobile heart did not flip to collected")
+	}
+
+	if err := tt.Click("取消收藏歌单"); err != nil {
+		t.Fatal(err)
+	}
+	if id := wait(t, unfavCalls, "mobile unfavorite request"); id != 30 {
+		t.Fatalf("unfavorited playlist %d, want 30", id)
+	}
+	wait(t, posted, "mobile unfavorite result")()
+	tt.Frame()
+	tt.Advance(250 * time.Millisecond)
+	toastBounds(t, tt, "已取消收藏")
+	if a.savedPlaylist(30) != nil {
+		t.Fatal("mobile unfavorite did not remove the playlist from saved")
+	}
+	if _, ok := tt.Find("收藏歌单"); !ok {
+		t.Fatal("mobile heart did not flip back to uncollected")
+	}
+
+	// A saved playlist keeps the collected heart instead of the old single-item menu.
+	saved := mobileLibraryTestApp(t)
+	saved.playlists[20] = &qqmusic.Playlist{ID: 20, Name: "飙升榜", TrackCount: 1, Tracks: tracks}
+	saved.route = route{page: pagePlaylist, id: 20}
+	tf := ui.NewTester(saved.view, 390, 844)
+	defer tf.Close()
+	tf.Frame()
+	if _, ok := tf.Find("取消收藏歌单"); !ok {
+		t.Fatal("saved mobile playlist detail did not show the collected heart")
+	}
+	if _, ok := tf.Find("更多"); ok {
+		t.Fatal("saved mobile playlist detail kept the header more menu")
+	}
+
+	// Owned playlists keep their management menu instead of a favorite heart.
+	owned := mobileLibraryTestApp(t)
+	owned.playlists[10] = &qqmusic.Playlist{ID: 10, Name: "通勤", TrackCount: 1, Tracks: tracks}
+	owned.route = route{page: pagePlaylist, id: 10}
+	to := ui.NewTester(owned.view, 390, 844)
+	defer to.Close()
+	to.Frame()
+	if _, ok := to.Find("更多"); !ok {
+		t.Fatal("owned mobile playlist lost its more menu")
+	}
+	if _, ok := to.Find("收藏歌单"); ok {
+		t.Fatal("owned mobile playlist offered favorite")
+	}
+}
+
 // Renders the library in light, dark, and signed-out states for visual review.
 func TestMobileLibraryFrames(t *testing.T) {
 	dir := os.Getenv("NM_FRAMES")
