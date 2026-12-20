@@ -570,6 +570,122 @@ func TestMobileDockHaptics(t *testing.T) {
 	}
 }
 
+// Pressing a dock tab previews it without navigating, and cancelling returns the lens to rest.
+func TestMobileDockPressCancel(t *testing.T) {
+	a := queuePopupApp(3)
+	a.mobile = true
+	a.route = route{page: pageHome}
+	tt := ui.NewTester(a.view, 390, 844)
+	defer tt.Close()
+	tt.Advance(time.Second)
+	search, ok := tt.Find("搜索")
+	if !ok {
+		t.Fatal("missing search tab")
+	}
+	tt.FingerDown(search.Center())
+	tt.Advance(120 * time.Millisecond)
+	if a.route.page != pageHome {
+		t.Fatalf("press navigated before release: %v", a.route.page)
+	}
+	before := tt.Stats().Frames
+	tt.Advance(80 * time.Millisecond)
+	if tt.Stats().Frames == before {
+		t.Fatal("press preview did not animate")
+	}
+	tt.FingerCancel()
+	tt.Advance(80 * time.Millisecond)
+	if a.route.page != pageHome {
+		t.Fatalf("cancel navigated to %v", a.route.page)
+	}
+	tt.Advance(time.Second)
+	before = tt.Stats().Frames
+	tt.Advance(500 * time.Millisecond)
+	if frames := tt.Stats().Frames - before; frames != 0 {
+		t.Fatalf("cancelled press painted %d idle frames", frames)
+	}
+}
+
+// Arrow keys move the dock selection and keyboard focus together, with tab-list semantics.
+func TestMobileDockKeyboardNavigation(t *testing.T) {
+	a := mobileBrowseFixture(pageHome)
+	tt := ui.NewTester(a.view, 390, 844)
+	defer tt.Close()
+	tt.Advance(time.Second)
+	if _, ok := tt.AccessByRole(ui.RoleTabList, "底部导航"); !ok {
+		t.Fatal("dock does not expose a tab list")
+	}
+	home, ok := tt.AccessByRole(ui.RoleTab, "首页")
+	if !ok || !home.Selected {
+		t.Fatalf("home tab is not the selected tab: %+v, found %v", home, ok)
+	}
+	if err := tt.Focus("首页"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(0, ui.KeyRight)
+	tt.Advance(time.Second)
+	if a.root().page != pageSearch || !tt.Focused("搜索") {
+		t.Fatalf("right arrow selected %v, focus search %v", a.root().page, tt.Focused("搜索"))
+	}
+	search, ok := tt.AccessByRole(ui.RoleTab, "搜索")
+	if !ok || !search.Selected {
+		t.Fatalf("search tab did not become selected: %+v, found %v", search, ok)
+	}
+	tt.Key(0, ui.KeyEnd)
+	tt.Advance(time.Second)
+	if a.root().page != pageLibrary || !tt.Focused("我的") {
+		t.Fatalf("end selected %v, focus library %v", a.root().page, tt.Focused("我的"))
+	}
+	tt.Key(0, ui.KeyHome)
+	tt.Advance(time.Second)
+	if a.root().page != pageHome || !tt.Focused("首页") {
+		t.Fatalf("home selected %v, focus home %v", a.root().page, tt.Focused("首页"))
+	}
+	tt.Key(0, ui.KeyLeft)
+	tt.Advance(time.Second)
+	if a.root().page != pageLibrary || !tt.Focused("我的") {
+		t.Fatalf("left arrow wrapped to %v, focus library %v", a.root().page, tt.Focused("我的"))
+	}
+}
+
+// The dock press light stays under the touch point while the clear lens arrives.
+func TestMobileDockPressLightAnchor(t *testing.T) {
+	touch := mobileDockPressPoint(ui.PointerEvent{X: 39, Y: 22}, 1, 52, 44)
+	arrived := mobileDockLensLight(touch, 1, 0, 0, 52, 44)
+	if abs32(arrived.X-.75) > .001 || abs32(arrived.Y-.5) > .001 {
+		t.Fatalf("light arrived at %.3f, %.3f; want .750, .500", arrived.X, arrived.Y)
+	}
+	if departing := mobileDockLensLight(touch, 0, 0, 0, 52, 44); departing.X != .86 {
+		t.Fatalf("light departing from a cell away lands at %.3f; want the leading edge .860", departing.X)
+	}
+}
+
+// Reduced motion presents a pressed dock tab immediately and leaves no animation frames pending.
+func TestMobileDockPressReducedMotion(t *testing.T) {
+	a := queuePopupApp(3)
+	a.mobile = true
+	a.route = route{page: pageHome}
+	tt := ui.NewTester(a.view, 390, 844)
+	defer tt.Close()
+	tt.SetReduceMotion(true)
+	tt.Advance(time.Second)
+	search, ok := tt.Find("搜索")
+	if !ok {
+		t.Fatal("missing search tab")
+	}
+	tt.FingerDown(search.Center())
+	before := tt.Stats().Frames
+	tt.Advance(200 * time.Millisecond)
+	if frames := tt.Stats().Frames - before; frames != 0 {
+		t.Fatalf("reduced-motion press painted %d frames", frames)
+	}
+	tt.FingerCancel()
+	before = tt.Stats().Frames
+	tt.Advance(200 * time.Millisecond)
+	if frames := tt.Stats().Frames - before; frames != 0 {
+		t.Fatalf("reduced-motion cancel painted %d frames", frames)
+	}
+}
+
 // Tapping either player icon again restores the cover, including after switching modes.
 func TestMobilePlayerModes(t *testing.T) {
 	a := queuePopupApp(9)

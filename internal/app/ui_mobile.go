@@ -487,92 +487,188 @@ func (a *app) mobileNav(morph *ui.Animated, liquid bool) {
 	c, p := ui.Current(), a.pal
 	index := ui.NewMemo(func() int { a.viewRevision(); return mobileTabIndex(a.root().page) })
 	pressed := ui.NewSignal(-1)
-	slide := ui.NewAnimated(float32(index.Peek()), segmentMotion)
-	ui.Watch(index.Get, func(i, _ int) {
-		if c.Preferences().ReduceMotion {
-			slide.Jump(float32(i))
-		} else {
-			slide.Set(float32(i))
+	emphasized := ui.NewMemo(func() int {
+		if liquid {
+			if i := pressed.Get(); i >= 0 {
+				return i
+			}
 		}
+		return index.Get()
 	})
+	lensMotion := segmentMotion
+	if liquid {
+		lensMotion = mobileDockLensMotion
+	}
+	slide := ui.AnimateTo(func() float32 { return float32(emphasized.Get()) }, lensMotion)
+	var press *ui.Animated
+	var iconPress []*ui.Animated
+	var light *ui.Signal[ui.Point]
+	if liquid {
+		press = ui.NewAnimated(0, mobileDockPressMotion)
+		ui.Watch(func() bool { return pressed.Get() >= 0 }, func(down, _ bool) {
+			press.Set(b2f(down))
+		})
+		light = ui.NewSignal(ui.Point{X: .5, Y: .35})
+		iconPress = make([]*ui.Animated, len(mobileTabs))
+		for i := range iconPress {
+			iconPress[i] = ui.NewAnimated(0, mobileDockPressMotion)
+		}
+	}
 	navWidth := func() float32 {
 		idle := min(float32(mobileIdleNavWidth), max(float32(210), c.Size().Get().Width-32))
 		return lerp(idle, mobileNavWidth, morph.Get())
 	}
 	buttonWidth := func() float32 { return max(float32(44), (navWidth()-10)/float32(len(mobileTabs))) }
 	body := func() {
-		track := ui.Row().Style(s.Width(func() s.Length { return s.Px(buttonWidth() * float32(len(mobileTabs))) }), s.Height(s.Fill), s.Align(s.Stretch))
+		buttons := make([]ui.Element, len(mobileTabs))
+		choose := func(i int, focus bool) {
+			if !focus {
+				mobileTabHaptic()
+			}
+			if focus && i < len(buttons) {
+				buttons[i].Focus()
+			}
+			a.switchRoot(route{page: mobileTabs[i].page})
+		}
+		track := ui.Row().Role(ui.RoleTabList).Label("底部导航").FocusGroup(ui.Horizontal).Style(s.Width(func() s.Length { return s.Px(buttonWidth() * float32(len(mobileTabs))) }), s.Height(s.Fill), s.Align(s.Stretch))
+		lensPose := func() s.Transform {
+			size := track.Size().Get()
+			cellWidth := max(size.Width/float32(len(mobileTabs)), 1)
+			x := slide.Get() * cellWidth
+			if !liquid {
+				return s.Transform{X: x}
+			}
+			k := press.Get()
+			travel := clamp1(slide.Velocity() * cellWidth / mobileDockTravelSpeed)
+			stretch := abs32(travel) * mobileDockTravelStretch
+			return s.Transform{
+				X:      x,
+				ScaleX: 1 + 2*mobileDockPressGrowX/cellWidth*k + stretch,
+				ScaleY: 1 + 2*mobileDockPressGrowY/max(size.Height, 1)*k - stretch*.32,
+			}
+		}
+		var glassLevel *ui.Animated
+		if liquid {
+			glassLevel = ui.AnimateTo(func() float32 {
+				if c.Preferences().ReduceTransparency {
+					return 0
+				}
+				distance := abs32(slide.Get() - float32(emphasized.Get()))
+				moving := clamp01(distance / .16)
+				return max(clamp01(press.Get()), moving)
+			}, mobileDockGlassMotion)
+		}
+		restOpacity := func() float32 {
+			if glassLevel == nil {
+				return 1
+			}
+			return 1 - clamp01(glassLevel.Get())
+		}
 		track.Children(func() {
 			pill := func() s.Color {
-				if liquid {
-					return s.Transparent
-				}
 				if p.dark {
 					return radixGreen(true, 4).Alpha(.72)
 				}
 				return radixGreen(false, 3).Alpha(.82)
 			}
-			active := ui.Box().PassThrough(true).Style(s.Position(s.Absolute), s.Top(0), s.Bottom(0), s.Left(0), s.Width(func() s.Length { return s.Px(buttonWidth()) }), s.Radius(22), s.Background(pill), s.BorderWidth(0), ui.LivePose(func() s.Transform {
-				return s.Transform{X: slide.Get() * track.Size().Get().Width / float32(len(mobileTabs))}
-			}))
+			rest := ui.Box().PassThrough(true).Style(s.Position(s.Absolute), s.Top(0), s.Bottom(0), s.Left(0), s.Width(func() s.Length { return s.Px(buttonWidth()) }), s.Radius(22), s.BorderWidth(0), ui.LivePose(lensPose), ui.LiveOpacity(restOpacity))
 			if liquid {
-				tint := radixGreen(p.dark, 4)
-				if !p.dark {
-					tint = radixGreen(false, 5)
-				}
-				active.Material(glass.Glass{Tint: tint})
+				rest.Material(glass.Glass{Tint: mobileDockRestTint(p.dark)})
+			} else {
+				rest.Style(s.Background(pill))
 			}
 			for i, tab := range mobileTabs {
 				selected := func() bool { return index.Get() == i }
-				var clearPress func()
-				button := ui.ButtonBase().Label(tab.label).AccessSelected(selected).Style(
+				focused := func() bool { return emphasized.Get() == i }
+				buttonStyle := []s.Attr{
 					s.Width(func() s.Length { return s.Px(buttonWidth()) }), s.Height(s.Fill), s.Gap(0), s.Justify(s.Center), s.Align(s.Center),
 					s.Radius(22), s.TextColor(func() s.Color {
-						if selected() {
+						if focused() {
+							if liquid && glassLevel.Get() > .02 {
+								return radixGreen(p.dark, 12)
+							}
 							return radixGreen(p.dark, 11)
 						}
 						return p.muted
 					}),
-				)
+				}
+				if !liquid {
+					buttonStyle = append(buttonStyle, s.Pressed(s.Scale(.94)))
+				}
+				button := ui.ButtonBase().Label(tab.label).Role(ui.RoleTab).Checked(selected).Style(buttonStyle...)
 				if liquid {
-					button.MaterialFunc(func() ui.Material {
-						if pressed.Peek() != i {
-							return nil
-						}
-						return glass.Glass{Style: glass.Clear, Interactive: true}
-					})
 					button.OnPointer(func(ev ui.PointerEvent) {
 						switch ev.Kind {
 						case ui.PointerPress:
-							if clearPress != nil {
-								clearPress()
-								clearPress = nil
+							for j := range iconPress {
+								if j != i {
+									iconPress[j].Set(0)
+								}
 							}
 							pressed.Set(i)
+							iconPress[i].Set(1)
+							light.Set(mobileDockPressPoint(ev, i, buttonWidth(), track.Size().Get().Height))
 						case ui.PointerRelease, ui.PointerCancel:
-							if clearPress != nil {
-								clearPress()
+							if pressed.Peek() == i {
+								pressed.Set(-1)
+								iconPress[i].Set(0)
 							}
-							clearPress = c.After(160*time.Millisecond, func() {
-								if pressed.Peek() == i {
-									pressed.Set(-1)
-								}
-							})
 						}
 					})
 				}
 				button.OnClick(func() {
-					mobileTabHaptic()
-					a.switchRoot(route{page: tab.page})
+					choose(i, false)
 				}).Children(func() {
-					ui.Icon(func() *ui.SVG {
-						if selected() {
+					icon := ui.Icon(func() *ui.SVG {
+						if focused() {
 							return tab.activeIcon
 						}
 						return tab.icon
 					}).Style(s.Width(21), s.Height(21))
+					if liquid {
+						icon.Style(ui.LivePose(func() s.Transform {
+							return s.Transform{Scale: 1 + mobileDockIconPress*iconPress[i].Get()}
+						}))
+					}
+				})
+				buttons[i] = button
+			}
+			if liquid {
+				lens := ui.Box().PassThrough(true).Style(s.Position(s.Absolute), s.Top(0), s.Bottom(0), s.Left(0), s.Width(func() s.Length { return s.Px(buttonWidth()) }), s.Radius(22), ui.LivePose(lensPose), ui.LiveOpacity(func() float32 { return clamp01(glassLevel.Get()) }))
+				lens.MaterialFunc(func() ui.Material {
+					at := slide.Get()
+					size := track.Size().Get()
+					cellWidth := max(size.Width/float32(len(mobileTabs)), 1)
+					travel := clamp1(slide.Velocity() * cellWidth / mobileDockTravelSpeed)
+					pressLevel := press.Get()
+					return mobileLiquidLensMaterial{
+						press:  pressLevel,
+						travel: travel,
+						light:  mobileDockLensLight(light.Get(), at, pressLevel, travel, cellWidth, size.Height),
+						dark:   p.dark,
+					}
 				})
 			}
+		})
+		track.OnKey(func(k ui.KeyEvent) bool {
+			if k.Mods != 0 {
+				return false
+			}
+			at := index.Peek()
+			switch k.Key {
+			case ui.KeyRight, ui.KeyDown:
+				at = (at + 1) % len(mobileTabs)
+			case ui.KeyLeft, ui.KeyUp:
+				at = (at - 1 + len(mobileTabs)) % len(mobileTabs)
+			case ui.KeyHome:
+				at = 0
+			case ui.KeyEnd:
+				at = len(mobileTabs) - 1
+			default:
+				return false
+			}
+			choose(at, true)
+			return true
 		})
 	}
 	if liquid {

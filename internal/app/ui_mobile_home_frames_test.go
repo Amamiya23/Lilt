@@ -122,3 +122,39 @@ func TestMobileDockFrames(t *testing.T) {
 		saveSettingsFrame(t, "mobile-dock-"+name+".png", tt)
 	}
 }
+
+// Render both dock materials while a different tab is pressed, in both appearances and dock widths.
+func TestMobileDockPressFrames(t *testing.T) {
+	if os.Getenv("NM_FRAMES") == "" {
+		t.Skip()
+	}
+	for _, style := range []string{mobileGlassLiquid, mobileGlassFrosted} {
+		for _, dark := range []bool{false, true} {
+			for _, compact := range []bool{false, true} {
+				a := mobileBrowseFixture(pageHome)
+				a.settings.MobileGlassStyle = style
+				if compact {
+					a.pl.Cue(a.daily)
+				}
+				tt := ui.NewTester(a.view, 390, 844)
+				tt.SetDark(dark)
+				tt.Advance(time.Second)
+				search, ok := tt.Find("搜索")
+				if !ok {
+					t.Fatal("missing search tab")
+				}
+				tt.FingerDown(search.Center())
+				tt.Advance(160 * time.Millisecond)
+				appearance, width := "light", "idle"
+				if dark {
+					appearance = "dark"
+				}
+				if compact {
+					width = "compact"
+				}
+				saveSettingsFrame(t, fmt.Sprintf("mobile-dock-press-%s-%s-%s.png", style, appearance, width), tt)
+				tt.Close()
+			}
+		}
+	}
+}
