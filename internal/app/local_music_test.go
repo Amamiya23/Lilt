@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -340,12 +342,15 @@ func TestLocalMusicEnrichmentPersistsMatch(t *testing.T) {
 	id := localmusic.TrackID(path)
 	pumpPosts(t, posted, func() bool {
 		entry, ok := a.localMusic.Get(id)
-		return ok && !a.localScanning.Load() && entry.MatchAttempted && entry.MatchedLRC != ""
+		return ok && !a.localScanning.Load() && entry.MatchAttempted && hasMatchedLyrics(entry)
 	})
 	entry, _ := a.localMusic.Get(id)
 	if entry.MatchedSongID != 9001 || entry.MatchedCoverURL != "https://cover.test/song.jpg" ||
-		entry.MatchedLRC != "[00:00.00]matched" || entry.MatchedTrans != "[00:00.00]translation" {
+		!hasMatchedLyrics(entry) {
 		t.Fatalf("matched entry = %+v", entry)
+	}
+	if lrc, trans, timed, ok := a.localMusic.LookupLyrics(id); !ok || lrc != "[00:00.00]matched" || trans != "[00:00.00]translation" || timed != "" {
+		t.Fatalf("matched lyrics = %q, %q, %q, %v", lrc, trans, timed, ok)
 	}
 	if entry.Track.Name != "光陰的故事" || entry.Track.Artists[0].Name != "罗大佑" || entry.Track.Album.Name != "" {
 		t.Fatalf("matching overwrote local tags: %+v", entry.Track)
@@ -359,11 +364,17 @@ func TestLocalMusicEnrichmentPersistsMatch(t *testing.T) {
 	if lyricsID := <-lyricsCalls; lyricsID != 9001 {
 		t.Fatalf("lyrics track = %d, want 9001", lyricsID)
 	}
+	if err := a.localMusic.Flush(); err != nil {
+		t.Fatal(err)
+	}
 
 	reloaded := newLocalMusicLibrary(filepath.Join(dataDir, localMusicIndexName))
 	persisted, ok := reloaded.Get(id)
-	if !ok || !persisted.MatchAttempted || persisted.MatchedLRC == "" || persisted.MatchedSongID != 9001 {
+	if !ok || !persisted.MatchAttempted || !hasMatchedLyrics(persisted) || persisted.MatchedSongID != 9001 {
 		t.Fatalf("persisted match = %+v, ok=%v", persisted, ok)
+	}
+	if lrc, trans, _, ok := reloaded.LookupLyrics(id); !ok || lrc != "[00:00.00]matched" || trans != "[00:00.00]translation" {
+		t.Fatalf("reloaded lyrics = %q, %q, %v", lrc, trans, ok)
 	}
 }
 
@@ -387,8 +398,6 @@ func TestLocalMusicLyricsPriorityAndOnDemand(t *testing.T) {
 	}
 	cachedEntry := localMusicEntryFromProbe(cachedPath, cachedMeta, time.Time{}, time.Now())
 	cachedEntry.MatchAttempted = true
-	cachedEntry.MatchedLRC = "[00:00.00]缓存歌词"
-	cachedEntry.MatchedTrans = "[00:00.00]cached translation"
 
 	onlinePath := filepath.Join(dir, "online-lyrics.wav")
 	writeLocalTestWAV(t, onlinePath, "按需歌曲", "按需歌手", 1, false, false)
@@ -399,6 +408,14 @@ func TestLocalMusicLyricsPriorityAndOnDemand(t *testing.T) {
 	onlineEntry := localMusicEntryFromProbe(onlinePath, onlineMeta, time.Time{}, time.Now())
 
 	if _, _, err := a.localMusic.MergeScanned([]localMusicEntry{localEntry, cachedEntry, onlineEntry}); err != nil {
+		t.Fatal(err)
+	}
+	a.localMusic.UpdateMatch(cachedEntry.Track.ID, localMatchUpdate{
+		Attempted: true,
+		LRC:       "[00:00.00]缓存歌词",
+		Trans:     "[00:00.00]cached translation",
+	})
+	if err := a.localMusic.Flush(); err != nil {
 		t.Fatal(err)
 	}
 
@@ -431,7 +448,7 @@ func TestLocalMusicLyricsPriorityAndOnDemand(t *testing.T) {
 	}
 
 	lrc, trans, timed, ok = a.localTrackLyrics(context.Background(), cachedEntry.Track)
-	if !ok || lrc != cachedEntry.MatchedLRC || trans != cachedEntry.MatchedTrans || timed != "" {
+	if !ok || lrc != "[00:00.00]缓存歌词" || trans != "[00:00.00]cached translation" || timed != "" {
 		t.Fatalf("cached lyrics = %q / %q / %q, %v", lrc, trans, timed, ok)
 	}
 	if searchCalls != 0 {
@@ -496,7 +513,7 @@ func TestLocalMusicRematchPreservesLocalCoverAndLyrics(t *testing.T) {
 		return ok && entry.MatchAttempted
 	})
 	entry, _ := a.localMusic.Get(id)
-	if entry.MatchedCoverURL != "" || entry.MatchedLRC != "" || entry.MatchedTrans != "" || entry.MatchedTimed != "" {
+	if entry.MatchedCoverURL != "" || hasMatchedLyrics(entry) {
 		t.Fatalf("online match replaced local media: %+v", entry)
 	}
 	if entry.Track.Album.PicURL != localmusic.FileCoverURL(entry.SidecarCoverPath) {
@@ -512,5 +529,385 @@ func TestLocalMusicRematchPreservesLocalCoverAndLyrics(t *testing.T) {
 	}
 	if lyricsCalls != 0 {
 		t.Fatalf("manual rematch fetched online lyrics %d times despite local lyrics", lyricsCalls)
+	}
+}
+
+func writeLocalEntryFixture(t *testing.T, dir, name, title string, seconds int) localMusicEntry {
+	t.Helper()
+	path := filepath.Join(dir, name)
+	writeLocalTestWAV(t, path, title, "歌手", seconds, false, false)
+	meta, err := localmusic.Probe(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return localMusicEntryFromProbe(path, meta, time.Time{}, time.Now())
+}
+
+// Version 1 local music migrates inline matched lyrics into dedicated files
+// and later lookups read those files lazily.
+func TestLocalMusicMigratesInlineLyricsToExternalFiles(t *testing.T) {
+	dir := t.TempDir()
+	indexPath := filepath.Join(dir, localMusicIndexName)
+	entry := writeLocalEntryFixture(t, dir, "migrated.wav", "迁移本地歌曲", 1)
+	entry.MatchAttempted = true
+	entry.MatchedSongID = 9201
+	legacy := legacyLocalMusicIndex{
+		Version: 1,
+		Tracks: []legacyLocalMusicEntry{{
+			localMusicEntry: entry,
+			MatchedLRC:      "[00:01.00]本地迁移歌词",
+			MatchedTrans:    "[00:01.00]local migrated translation",
+			MatchedTimed:    "local-migrated-timed",
+		}},
+	}
+	raw, err := json.MarshalIndent(legacy, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(indexPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	manager := newLocalMusicLibrary(indexPath)
+	got, ok := manager.Get(entry.Track.ID)
+	if !ok || !got.LyricsSaved || got.LyricsPath != manager.lyricsPathForID(entry.Track.ID) {
+		t.Fatalf("migrated local entry = %+v, ok=%v", got, ok)
+	}
+	if !strings.Contains(got.LyricsPath, localMusicLyricsDirName) {
+		t.Fatalf("local lyrics path = %q", got.LyricsPath)
+	}
+	persisted, err := os.ReadFile(indexPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(persisted), "本地迁移歌词") || strings.Contains(string(persisted), "matchedLRC") {
+		t.Fatalf("migrated local_music.json contains inline lyrics: %s", persisted)
+	}
+	var index localMusicIndex
+	if err := json.Unmarshal(persisted, &index); err != nil || index.Version != localMusicVersion {
+		t.Fatalf("migrated local_music.json = %s, %v", persisted, err)
+	}
+	if lrc, trans, timed, ok := manager.LookupLyrics(entry.Track.ID); !ok || lrc != "[00:01.00]本地迁移歌词" || trans != "[00:01.00]local migrated translation" || timed != "local-migrated-timed" {
+		t.Fatalf("migrated local lyrics = %q, %q, %q, %v", lrc, trans, timed, ok)
+	}
+	if err := writeSavedLyrics(got.LyricsPath, savedLyrics{LRC: "[00:08.00]磁盘本地歌词"}); err != nil {
+		t.Fatal(err)
+	}
+	if lrc, _, _, ok := manager.LookupLyrics(entry.Track.ID); !ok || lrc != "[00:08.00]磁盘本地歌词" {
+		t.Fatalf("lazy local lyrics lookup = %q, %v", lrc, ok)
+	}
+}
+
+// A failed local lyrics migration keeps the v1 index and inline lyrics
+// available so a later save cannot silently discard the old content.
+func TestLocalMusicPreservesLyricsWhenMigrationFails(t *testing.T) {
+	dir := t.TempDir()
+	indexPath := filepath.Join(dir, localMusicIndexName)
+	entry := writeLocalEntryFixture(t, dir, "migration-failure.wav", "迁移失败歌曲", 1)
+	if err := os.WriteFile(filepath.Join(dir, localMusicLyricsDirName), []byte("not a directory"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	legacy := legacyLocalMusicIndex{
+		Version: 1,
+		Tracks: []legacyLocalMusicEntry{{
+			localMusicEntry: entry,
+			MatchedLRC:      "[00:01.00]保留本地歌词",
+		}},
+	}
+	raw, err := json.Marshal(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(indexPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	manager := newLocalMusicLibrary(indexPath)
+	if lrc, _, _, ok := manager.LookupLyrics(entry.Track.ID); !ok || lrc != "[00:01.00]保留本地歌词" {
+		t.Fatalf("lyrics after failed migration = %q, %v", lrc, ok)
+	}
+	var before legacyLocalMusicIndex
+	persisted, err := os.ReadFile(indexPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(persisted, &before); err != nil || before.Version != 1 {
+		t.Fatalf("failed migration rewrote index = %s, %v", persisted, err)
+	}
+	if !manager.UpdateMatch(entry.Track.ID, localMatchUpdate{Attempted: true}) {
+		t.Fatal("failed to update migrated entry")
+	}
+	if err := manager.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	persisted, err = os.ReadFile(indexPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var after legacyLocalMusicIndex
+	if err := json.Unmarshal(persisted, &after); err != nil || after.Version != 1 || after.Tracks[0].MatchedLRC != before.Tracks[0].MatchedLRC {
+		t.Fatalf("later save discarded failed migration lyrics = %s, %v", persisted, err)
+	}
+}
+
+// Missing or corrupt local lyrics files clear only the lyrics metadata, never
+// removing the imported track.
+func TestLocalMusicClearsMissingOrCorruptLyrics(t *testing.T) {
+	dir := t.TempDir()
+	indexPath := filepath.Join(dir, localMusicIndexName)
+	manager := newLocalMusicLibrary(indexPath)
+	entry := writeLocalEntryFixture(t, dir, "keep.wav", "保留本地歌曲", 1)
+	if _, _, err := manager.MergeScanned([]localMusicEntry{entry}); err != nil {
+		t.Fatal(err)
+	}
+	manager.UpdateMatch(entry.Track.ID, localMatchUpdate{Attempted: true, LRC: "[00:02.00]本地歌词"})
+	if err := manager.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	path := manager.lyricsPathForID(entry.Track.ID)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+
+	reloaded := newLocalMusicLibrary(indexPath)
+	got, ok := reloaded.Get(entry.Track.ID)
+	if !ok || got.LyricsPath != "" || got.LyricsSaved {
+		t.Fatalf("local entry after missing lyrics = %+v, %v", got, ok)
+	}
+	if _, _, _, ok := reloaded.LookupLyrics(entry.Track.ID); ok {
+		t.Fatal("missing local lyrics resolved")
+	}
+
+	if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got.LyricsPath = path
+	got.LyricsSaved = true
+	if err := reloaded.ReplaceTracks([]localMusicEntry{got}); err != nil {
+		t.Fatal(err)
+	}
+	reloaded = newLocalMusicLibrary(indexPath)
+	if got, ok := reloaded.Get(entry.Track.ID); !ok || !got.LyricsSaved {
+		t.Fatalf("local entry with corrupt lyrics was dropped: %+v, %v", got, ok)
+	}
+	if _, _, _, ok := reloaded.LookupLyrics(entry.Track.ID); ok {
+		t.Fatal("corrupt local lyrics resolved")
+	}
+	if got, ok := reloaded.Get(entry.Track.ID); !ok || got.LyricsPath != "" || got.LyricsSaved {
+		t.Fatalf("corrupt local lyrics metadata was not cleared: %+v, %v", got, ok)
+	}
+}
+
+// Local lyrics files are cleaned on replacement, removal and clearing without
+// ever touching files outside local_music_lyrics.
+func TestLocalMusicCleansExternalLyrics(t *testing.T) {
+	dir := t.TempDir()
+	indexPath := filepath.Join(dir, localMusicIndexName)
+	manager := newLocalMusicLibrary(indexPath)
+	first := writeLocalEntryFixture(t, dir, "first.wav", "第一首", 1)
+	second := writeLocalEntryFixture(t, dir, "second.wav", "第二首", 2)
+	third := writeLocalEntryFixture(t, dir, "third.wav", "第三首", 3)
+	if _, _, err := manager.MergeScanned([]localMusicEntry{first, second, third}); err != nil {
+		t.Fatal(err)
+	}
+	for i, entry := range []localMusicEntry{first, second, third} {
+		manager.UpdateMatch(entry.Track.ID, localMatchUpdate{
+			Attempted: true,
+			LRC:       "[00:0" + strconv.Itoa(i+1) + ".00]歌词",
+		})
+	}
+	if err := manager.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	paths := []string{
+		manager.lyricsPathForID(first.Track.ID),
+		manager.lyricsPathForID(second.Track.ID),
+		manager.lyricsPathForID(third.Track.ID),
+	}
+	for _, path := range paths {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("local lyrics file missing before cleanup: %v", err)
+		}
+	}
+
+	if ok, err := manager.Remove(first.Track.ID); err != nil || !ok {
+		t.Fatalf("remove local track = %v, %v", ok, err)
+	}
+	if _, err := os.Stat(paths[0]); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("removed local lyrics still exist: %v", err)
+	}
+
+	if _, _, err := manager.MergeScanned([]localMusicEntry{writeLocalEntryFixture(t, dir, "second.wav", "第二首", 2)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(paths[1]); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("replaced local lyrics still exist: %v", err)
+	}
+
+	if err := manager.Clear(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(paths[2]); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("cleared local lyrics still exist: %v", err)
+	}
+
+	escapeEntry := writeLocalEntryFixture(t, dir, "escape.wav", "越界歌词", 1)
+	outside := filepath.Join(t.TempDir(), "outside.json")
+	if err := writeSavedLyrics(outside, savedLyrics{LRC: "[00:09.00]outside"}); err != nil {
+		t.Fatal(err)
+	}
+	escapeEntry.LyricsPath = outside
+	escapeEntry.LyricsSaved = true
+	if _, _, err := manager.MergeScanned([]localMusicEntry{escapeEntry}); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := manager.Get(escapeEntry.Track.ID); !ok || got.LyricsPath != "" || got.LyricsSaved {
+		t.Fatalf("outside local lyrics path was kept: %+v, %v", got, ok)
+	}
+	if removed, err := manager.Remove(escapeEntry.Track.ID); err != nil || !removed {
+		t.Fatalf("failed to remove escape entry: %v, %v", removed, err)
+	}
+	if _, err := os.Stat(outside); err != nil {
+		t.Fatalf("outside local lyrics were removed: %v", err)
+	}
+}
+
+// Rapid online match updates coalesce into one index write, Flush persists all
+// of them, and the debounce timer eventually writes a single pending update.
+func TestLocalMusicCoalescesDebouncedMatchSaves(t *testing.T) {
+	dir := t.TempDir()
+	indexPath := filepath.Join(dir, localMusicIndexName)
+	manager := newLocalMusicLibrary(indexPath)
+	entries := make([]localMusicEntry, 0, 5)
+	for i := 0; i < 5; i++ {
+		entries = append(entries, writeLocalEntryFixture(t, dir, "match-"+strconv.Itoa(i)+".wav", "匹配歌曲"+strconv.Itoa(i), i+1))
+	}
+	if _, _, err := manager.MergeScanned(entries); err != nil {
+		t.Fatal(err)
+	}
+	manager.saveDelay = time.Hour
+	before := manager.indexWrites.Load()
+	for i, entry := range entries {
+		manager.UpdateMatch(entry.Track.ID, localMatchUpdate{
+			Attempted: true,
+			SongID:    int64(9300 + i),
+			LRC:       "[00:0" + strconv.Itoa(i+1) + ".00]匹配歌词",
+			Trans:     "[00:0" + strconv.Itoa(i+1) + ".00]matched translation",
+		})
+	}
+	if got := manager.indexWrites.Load(); got != before {
+		t.Fatalf("match updates wrote index %d times before flush", got-before)
+	}
+	if err := manager.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if got := manager.indexWrites.Load(); got != before+1 {
+		t.Fatalf("flushed match updates wrote %d times, want 1", got-before)
+	}
+	reloaded := newLocalMusicLibrary(indexPath)
+	for i, entry := range entries {
+		got, ok := reloaded.Get(entry.Track.ID)
+		if !ok || !got.MatchAttempted || got.MatchedSongID != int64(9300+i) || !hasMatchedLyrics(got) {
+			t.Fatalf("persisted match %d = %+v, ok=%v", i, got, ok)
+		}
+		lrc, trans, _, ok := reloaded.LookupLyrics(entry.Track.ID)
+		if !ok || lrc != "[00:0"+strconv.Itoa(i+1)+".00]匹配歌词" || trans != "[00:0"+strconv.Itoa(i+1)+".00]matched translation" {
+			t.Fatalf("persisted match lyrics %d = %q, %q, %v", i, lrc, trans, ok)
+		}
+	}
+
+	manager.saveDelay = 20 * time.Millisecond
+	before = manager.indexWrites.Load()
+	manager.UpdateMatch(entries[0].Track.ID, localMatchUpdate{Attempted: true, SongID: 9999})
+	deadline := time.Now().Add(2 * time.Second)
+	for manager.indexWrites.Load() == before && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if manager.indexWrites.Load() != before+1 {
+		t.Fatalf("debounced write count = %d, want 1", manager.indexWrites.Load()-before)
+	}
+	reloaded = newLocalMusicLibrary(indexPath)
+	if got, ok := reloaded.Get(entries[0].Track.ID); !ok || got.MatchedSongID != 9999 {
+		t.Fatalf("debounced match was not persisted: %+v, %v", got, ok)
+	}
+}
+
+// Partial match updates preserve lyric fields that were written by an earlier
+// update instead of replacing the external file with empty fields.
+func TestLocalMusicPartialMatchUpdatePreservesLyrics(t *testing.T) {
+	dir := t.TempDir()
+	manager := newLocalMusicLibrary(filepath.Join(dir, localMusicIndexName))
+	entry := writeLocalEntryFixture(t, dir, "partial-match.wav", "部分匹配", 1)
+	if _, _, err := manager.MergeScanned([]localMusicEntry{entry}); err != nil {
+		t.Fatal(err)
+	}
+	manager.UpdateMatch(entry.Track.ID, localMatchUpdate{Attempted: true, LRC: "lrc", Trans: "translation", Timed: "timed"})
+	if err := manager.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	manager.UpdateMatch(entry.Track.ID, localMatchUpdate{Trans: "updated translation"})
+	if err := manager.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	lrc, trans, timed, ok := manager.LookupLyrics(entry.Track.ID)
+	if !ok || lrc != "lrc" || trans != "updated translation" || timed != "timed" {
+		t.Fatalf("partial match lyrics = %q, %q, %q, %v", lrc, trans, timed, ok)
+	}
+}
+
+// The local ID index follows every mutation and is rebuilt after reload.
+func TestLocalMusicMaintainsIDIndexAcrossMutations(t *testing.T) {
+	dir := t.TempDir()
+	indexPath := filepath.Join(dir, localMusicIndexName)
+	manager := newLocalMusicLibrary(indexPath)
+	entries := []localMusicEntry{
+		writeLocalEntryFixture(t, dir, "a.wav", "索引甲", 1),
+		writeLocalEntryFixture(t, dir, "b.wav", "索引乙", 2),
+		writeLocalEntryFixture(t, dir, "c.wav", "索引丙", 3),
+	}
+	if _, _, err := manager.MergeScanned(entries); err != nil {
+		t.Fatal(err)
+	}
+	for i, entry := range manager.List() {
+		if manager.byID[entry.Track.ID] != i {
+			t.Fatalf("initial byID[%d] = %d, want %d", entry.Track.ID, manager.byID[entry.Track.ID], i)
+		}
+	}
+	if ok, err := manager.Remove(entries[1].Track.ID); err != nil || !ok {
+		t.Fatalf("remove indexed track = %v, %v", ok, err)
+	}
+	if _, exists := manager.byID[entries[1].Track.ID]; exists {
+		t.Fatal("removed ID remains in local byID")
+	}
+	for i, entry := range manager.List() {
+		if manager.byID[entry.Track.ID] != i {
+			t.Fatalf("byID after remove = %d, want %d", manager.byID[entry.Track.ID], i)
+		}
+	}
+
+	remaining := manager.List()
+	slices.Reverse(remaining)
+	if err := manager.ReplaceTracks(remaining); err != nil {
+		t.Fatal(err)
+	}
+	for i, entry := range manager.List() {
+		if manager.byID[entry.Track.ID] != i || !manager.Has(entry.Track.ID) {
+			t.Fatalf("byID after replace = %d, want %d", manager.byID[entry.Track.ID], i)
+		}
+	}
+	reloaded := newLocalMusicLibrary(indexPath)
+	if len(reloaded.byID) != len(remaining) {
+		t.Fatalf("reloaded byID count = %d, want %d", len(reloaded.byID), len(remaining))
+	}
+	for i, entry := range reloaded.List() {
+		if reloaded.byID[entry.Track.ID] != i {
+			t.Fatalf("reloaded byID = %d, want %d", reloaded.byID[entry.Track.ID], i)
+		}
+	}
+	if err := reloaded.Clear(); err != nil {
+		t.Fatal(err)
+	}
+	if len(reloaded.byID) != 0 {
+		t.Fatalf("clear left local byID entries: %d", len(reloaded.byID))
 	}
 }

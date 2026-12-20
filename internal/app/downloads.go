@@ -8,9 +8,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -20,9 +23,37 @@ import (
 )
 
 const (
-	downloadsVersion = 1
-	downloadsDirName = "downloads"
+	downloadsVersion       = 2
+	downloadsDirName       = "downloads"
+	downloadsLyricsDirName = "lyrics"
+	defaultIndexSaveDelay  = 800 * time.Millisecond
 )
+
+type savedLyrics struct {
+	LRC         string `json:"lrc,omitempty"`
+	Translation string `json:"translation,omitempty"`
+	Timed       string `json:"timed,omitempty"`
+}
+
+func (s savedLyrics) empty() bool {
+	return s.LRC == "" && s.Translation == "" && s.Timed == ""
+}
+
+func writeSavedLyrics(path string, lyrics savedLyrics) error {
+	return writeJSONAtomic(path, lyrics)
+}
+
+func readSavedLyrics(path string) (savedLyrics, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return savedLyrics{}, err
+	}
+	var lyrics savedLyrics
+	if err := json.Unmarshal(b, &lyrics); err != nil {
+		return savedLyrics{}, err
+	}
+	return lyrics, nil
+}
 
 type downloadedTrack struct {
 	Track        qqmusic.Track `json:"track"`
@@ -33,13 +64,12 @@ type downloadedTrack struct {
 	Format       string        `json:"format"`
 	Ext          string        `json:"ext"`
 
-	CoverPath   string            `json:"coverPath,omitempty"`
-	CoverURL    string            `json:"coverUrl,omitempty"`
-	LyricsSaved bool              `json:"lyricsSaved,omitempty"`
-	LyricsLRC   string            `json:"lyricsLrc,omitempty"`
-	LyricsTrans string            `json:"lyricsTrans,omitempty"`
-	LyricsTimed string            `json:"lyricsTimed,omitempty"`
-	Loudness    *qqmusic.Loudness `json:"loudness,omitempty"`
+	CoverPath    string            `json:"coverPath,omitempty"`
+	CoverURL     string            `json:"coverUrl,omitempty"`
+	LyricsPath   string            `json:"lyricsPath,omitempty"`
+	LyricsSaved  bool              `json:"lyricsSaved,omitempty"`
+	Loudness     *qqmusic.Loudness `json:"loudness,omitempty"`
+	legacyLyrics *savedLyrics
 }
 
 type downloadsIndex struct {
@@ -47,14 +77,36 @@ type downloadsIndex struct {
 	Downloads []downloadedTrack `json:"downloads"`
 }
 
+type legacyDownloadedTrack struct {
+	downloadedTrack
+	LyricsLRC   string `json:"lyricsLrc,omitempty"`
+	LyricsTrans string `json:"lyricsTrans,omitempty"`
+	LyricsTimed string `json:"lyricsTimed,omitempty"`
+}
+
+type legacyDownloadsIndex struct {
+	Version   int                     `json:"version"`
+	Downloads []legacyDownloadedTrack `json:"downloads"`
+}
+
 // downloadManager owns manually downloaded audio and its index. Its map is
 // shared with the player's offline lookup goroutine.
 type downloadManager struct {
-	mu        sync.RWMutex
-	dir       string
-	indexPath string
-	entries   []downloadedTrack
-	active    map[int64]bool
+	mu            sync.RWMutex
+	dir           string
+	indexPath     string
+	entries       []downloadedTrack
+	byID          map[int64]int
+	byCoverURL    map[string]int
+	byCoverKey    map[string]int
+	byCoverURLAll map[string][]int
+	byCoverKeyAll map[string][]int
+	active        map[int64]bool
+
+	saveDelay   time.Duration
+	saveTimer   *time.Timer
+	dirty       bool
+	indexWrites atomic.Int64
 }
 
 func newDownloadManager(dir string) *downloadManager {
@@ -62,9 +114,15 @@ func newDownloadManager(dir string) *downloadManager {
 		dir = abs
 	}
 	m := &downloadManager{
-		dir:       dir,
-		indexPath: filepath.Join(dir, "downloads.json"),
-		active:    map[int64]bool{},
+		dir:           dir,
+		indexPath:     filepath.Join(dir, "downloads.json"),
+		byID:          map[int64]int{},
+		byCoverURL:    map[string]int{},
+		byCoverKey:    map[string]int{},
+		byCoverURLAll: map[string][]int{},
+		byCoverKeyAll: map[string][]int{},
+		active:        map[int64]bool{},
+		saveDelay:     defaultIndexSaveDelay,
 	}
 	m.load()
 	return m
@@ -77,14 +135,70 @@ func (m *downloadManager) load() {
 	if err != nil {
 		return
 	}
-	var index downloadsIndex
+	var index legacyDownloadsIndex
 	if json.Unmarshal(b, &index) != nil {
 		return
 	}
+	if index.Version < 0 || index.Version > downloadsVersion {
+		return
+	}
+	entries := make([]downloadedTrack, len(index.Downloads))
+	pending := make(map[int64]savedLyrics)
+	for i, legacy := range index.Downloads {
+		entries[i] = legacy.downloadedTrack
+		lyrics := savedLyrics{LRC: legacy.LyricsLRC, Translation: legacy.LyricsTrans, Timed: legacy.LyricsTimed}
+		if !lyrics.empty() {
+			entries[i].legacyLyrics = &lyrics
+			if _, exists := pending[entries[i].Track.ID]; !exists {
+				pending[entries[i].Track.ID] = lyrics
+			}
+		}
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.entries = index.Downloads
-	if m.reconcileLocked() {
+	m.entries = entries
+	changed := m.reconcileLocked()
+	migrationFailed := false
+	if index.Version < downloadsVersion {
+		for i := range m.entries {
+			entry := &m.entries[i]
+			lyrics, ok := pending[entry.Track.ID]
+			if !ok {
+				if entry.LyricsSaved {
+					entry.LyricsSaved = false
+					changed = true
+				}
+				entry.LyricsPath = ""
+				continue
+			}
+			path := downloadLyricsPath(m.dir, entry.Track.ID)
+			if err := writeSavedLyrics(path, lyrics); err != nil {
+				migrationFailed = true
+				continue
+			}
+			entry.LyricsPath = path
+			entry.LyricsSaved = true
+			changed = true
+		}
+		m.rebuildIndexLocked()
+	}
+	if index.Version < downloadsVersion && migrationFailed {
+		for i := range m.entries {
+			entry := &m.entries[i]
+			if entry.legacyLyrics == nil {
+				continue
+			}
+			m.removeLyricsLocked(entry.LyricsPath)
+			entry.LyricsPath = ""
+			entry.LyricsSaved = false
+		}
+		m.rebuildIndexLocked()
+		return
+	}
+	for i := range m.entries {
+		m.entries[i].legacyLyrics = nil
+	}
+	if index.Version != downloadsVersion || changed {
 		_ = m.saveLocked()
 	}
 }
@@ -104,7 +218,50 @@ func (m *downloadManager) inside(path string) (string, bool) {
 	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) || filepath.IsAbs(rel) {
 		return "", false
 	}
+	if realPath, err := filepath.EvalSymlinks(abs); err == nil {
+		realDir, dirErr := filepath.EvalSymlinks(m.dir)
+		if dirErr == nil && !pathWithinDirectory(realDir, realPath) {
+			return "", false
+		}
+	}
 	return abs, true
+}
+
+func pathWithinDirectory(dir, path string) bool {
+	if runtime.GOOS == "windows" {
+		dir = strings.ToLower(dir)
+		path = strings.ToLower(path)
+	}
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator)) && !filepath.IsAbs(rel)
+}
+
+func downloadLyricsPath(dir string, id int64) string {
+	return filepath.Join(dir, downloadsLyricsDirName, strconv.FormatInt(id, 10)+".json")
+}
+
+func (m *downloadManager) insideLyricsDir(path string) (string, bool) {
+	abs, ok := m.inside(path)
+	if !ok {
+		return "", false
+	}
+	lyricsDir := filepath.Join(m.dir, downloadsLyricsDirName)
+	rel, err := filepath.Rel(lyricsDir, abs)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) || filepath.IsAbs(rel) {
+		return "", false
+	}
+	if realPath, err := filepath.EvalSymlinks(abs); err == nil {
+		realDir, dirErr := filepath.EvalSymlinks(lyricsDir)
+		if dirErr == nil && !pathWithinDirectory(realDir, realPath) {
+			return "", false
+		}
+	}
+	return abs, true
+}
+
+func regularNonEmptyFile(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular() && info.Size() > 0
 }
 
 func (m *downloadManager) cleanLocked(e downloadedTrack) (downloadedTrack, bool) {
@@ -144,6 +301,32 @@ func (m *downloadManager) cleanLocked(e downloadedTrack) (downloadedTrack, bool)
 	return e, true
 }
 
+func (m *downloadManager) cleanLyricsLocked(e *downloadedTrack) bool {
+	changed := false
+	if e.LyricsPath == "" {
+		if e.LyricsSaved {
+			e.LyricsSaved = false
+			changed = true
+		}
+		return changed
+	}
+	path, ok := m.insideLyricsDir(e.LyricsPath)
+	if !ok || !regularNonEmptyFile(path) {
+		e.LyricsPath = ""
+		e.LyricsSaved = false
+		return true
+	}
+	if path != e.LyricsPath {
+		e.LyricsPath = path
+		changed = true
+	}
+	if !e.LyricsSaved {
+		e.LyricsSaved = true
+		changed = true
+	}
+	return changed
+}
+
 func sameDownloadedTrack(a, b downloadedTrack) bool {
 	return a.Track.ID == b.Track.ID &&
 		a.Quality == b.Quality &&
@@ -154,10 +337,8 @@ func sameDownloadedTrack(a, b downloadedTrack) bool {
 		a.Ext == b.Ext &&
 		a.CoverPath == b.CoverPath &&
 		a.CoverURL == b.CoverURL &&
+		a.LyricsPath == b.LyricsPath &&
 		a.LyricsSaved == b.LyricsSaved &&
-		a.LyricsLRC == b.LyricsLRC &&
-		a.LyricsTrans == b.LyricsTrans &&
-		a.LyricsTimed == b.LyricsTimed &&
 		sameLoudness(a.Loudness, b.Loudness)
 }
 
@@ -170,6 +351,7 @@ func sameLoudness(a, b *qqmusic.Loudness) bool {
 
 func (m *downloadManager) reconcileLocked() bool {
 	if len(m.entries) == 0 {
+		m.rebuildIndexLocked()
 		return false
 	}
 	out := make([]downloadedTrack, 0, len(m.entries))
@@ -182,6 +364,9 @@ func (m *downloadManager) reconcileLocked() bool {
 			continue
 		}
 		seen[clean.Track.ID] = true
+		if m.cleanLyricsLocked(&clean) {
+			changed = true
+		}
 		if !sameDownloadedTrack(clean, entry) {
 			changed = true
 		}
@@ -190,15 +375,122 @@ func (m *downloadManager) reconcileLocked() bool {
 	if changed {
 		m.entries = out
 	}
+	m.rebuildIndexLocked()
 	return changed
 }
 
-func (m *downloadManager) saveLocked() error {
+func (m *downloadManager) rebuildIndexLocked() {
+	m.byID = make(map[int64]int, len(m.entries))
+	m.byCoverURL = make(map[string]int)
+	m.byCoverKey = make(map[string]int)
+	m.byCoverURLAll = make(map[string][]int)
+	m.byCoverKeyAll = make(map[string][]int)
+	for i, entry := range m.entries {
+		m.byID[entry.Track.ID] = i
+		if entry.CoverPath == "" {
+			continue
+		}
+		coverURL := entry.CoverURL
+		if coverURL == "" {
+			coverURL = entry.Track.Album.PicURL
+		}
+		if coverURL == "" {
+			continue
+		}
+		if _, exists := m.byCoverURL[coverURL]; !exists {
+			m.byCoverURL[coverURL] = i
+		}
+		m.byCoverURLAll[coverURL] = append(m.byCoverURLAll[coverURL], i)
+		if key := coverURLKey(coverURL); key != "" {
+			if _, exists := m.byCoverKey[key]; !exists {
+				m.byCoverKey[key] = i
+			}
+			m.byCoverKeyAll[key] = append(m.byCoverKeyAll[key], i)
+		}
+	}
+}
+
+func (m *downloadManager) persistLocked() error {
 	entries := m.entries
 	if entries == nil {
 		entries = []downloadedTrack{}
 	}
-	return writeJSONAtomic(m.indexPath, downloadsIndex{Version: downloadsVersion, Downloads: entries})
+	var value any = downloadsIndex{Version: downloadsVersion, Downloads: entries}
+	for _, entry := range entries {
+		if entry.legacyLyrics == nil {
+			continue
+		}
+		legacy := make([]legacyDownloadedTrack, len(entries))
+		for i, current := range entries {
+			legacy[i].downloadedTrack = current
+			if current.legacyLyrics != nil {
+				legacy[i].LyricsLRC = current.legacyLyrics.LRC
+				legacy[i].LyricsTrans = current.legacyLyrics.Translation
+				legacy[i].LyricsTimed = current.legacyLyrics.Timed
+			}
+			legacy[i].LyricsPath = ""
+			legacy[i].LyricsSaved = false
+		}
+		value = legacyDownloadsIndex{Version: 1, Downloads: legacy}
+		break
+	}
+	err := writeJSONAtomic(m.indexPath, value)
+	if err == nil {
+		m.indexWrites.Add(1)
+	}
+	return err
+}
+
+func (m *downloadManager) stopSaveTimerLocked() {
+	if m.saveTimer != nil {
+		m.saveTimer.Stop()
+		m.saveTimer = nil
+	}
+}
+
+func (m *downloadManager) saveLocked() error {
+	m.stopSaveTimerLocked()
+	err := m.persistLocked()
+	if err == nil {
+		m.dirty = false
+	} else {
+		m.dirty = true
+	}
+	return err
+}
+
+func (m *downloadManager) armSaveTimerLocked() {
+	if m.saveTimer != nil {
+		return
+	}
+	delay := m.saveDelay
+	if delay <= 0 {
+		delay = defaultIndexSaveDelay
+	}
+	m.saveTimer = time.AfterFunc(delay, func() {
+		_ = m.Flush()
+	})
+}
+
+func (m *downloadManager) ScheduleSave() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.dirty = true
+	m.armSaveTimerLocked()
+}
+
+func (m *downloadManager) Flush() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.stopSaveTimerLocked()
+	if !m.dirty {
+		return nil
+	}
+	err := m.persistLocked()
+	if err == nil {
+		m.dirty = false
+	}
+	return err
 }
 
 func (m *downloadManager) List() []downloadedTrack {
@@ -213,14 +505,12 @@ func (m *downloadManager) List() []downloadedTrack {
 func (m *downloadManager) Get(id int64) (downloadedTrack, bool) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	for _, entry := range m.entries {
-		if entry.Track.ID != id {
-			continue
-		}
-		clean, ok := m.cleanLocked(entry)
-		return clean, ok
+	i, ok := m.byID[id]
+	if !ok {
+		return downloadedTrack{}, false
 	}
-	return downloadedTrack{}, false
+	clean, ok := m.cleanLocked(m.entries[i])
+	return clean, ok
 }
 
 func (m *downloadManager) Lookup(id int64) (string, bool) {
@@ -232,11 +522,19 @@ func (m *downloadManager) Lookup(id int64) (string, bool) {
 }
 
 func (m *downloadManager) LookupCoverByID(id int64) ([]byte, bool) {
-	entry, ok := m.Get(id)
-	if !ok || entry.CoverPath == "" {
+	m.mu.RLock()
+	i, ok := m.byID[id]
+	if !ok {
+		m.mu.RUnlock()
 		return nil, false
 	}
-	path, ok := m.inside(entry.CoverPath)
+	entry := m.entries[i]
+	m.mu.RUnlock()
+	clean, ok := m.cleanLocked(entry)
+	if !ok || clean.CoverPath == "" {
+		return nil, false
+	}
+	path, ok := m.inside(clean.CoverPath)
 	if !ok {
 		return nil, false
 	}
@@ -253,33 +551,24 @@ func (m *downloadManager) LookupCoverByURL(url string) ([]byte, bool) {
 	}
 	key := coverURLKey(url)
 	m.mu.RLock()
-	var exact, variant string
-	for _, entry := range m.entries {
-		if entry.CoverPath == "" {
+	indices := append([]int(nil), m.byCoverURLAll[url]...)
+	if key != "" {
+		indices = append(indices, m.byCoverKeyAll[key]...)
+	}
+	paths := make([]string, 0, len(indices))
+	seen := make(map[string]bool, len(indices))
+	for _, i := range indices {
+		if i < 0 || i >= len(m.entries) {
 			continue
 		}
-		entryURL := entry.CoverURL
-		if entryURL == "" {
-			entryURL = entry.Track.Album.PicURL
-		}
-		if entryURL == "" {
-			continue
-		}
-		if exact == "" && entryURL == url {
-			exact = entry.CoverPath
-		}
-		if variant == "" && key != "" && coverURLKey(entryURL) == key {
-			variant = entry.CoverPath
-		}
-		if exact != "" && variant != "" {
-			break
+		candidate := m.entries[i].CoverPath
+		if candidate != "" && !seen[candidate] {
+			seen[candidate] = true
+			paths = append(paths, candidate)
 		}
 	}
 	m.mu.RUnlock()
-	for _, candidate := range [2]string{exact, variant} {
-		if candidate == "" {
-			continue
-		}
+	for _, candidate := range paths {
 		path, ok := m.inside(candidate)
 		if !ok {
 			continue
@@ -292,19 +581,48 @@ func (m *downloadManager) LookupCoverByURL(url string) ([]byte, bool) {
 }
 
 func (m *downloadManager) LookupLyrics(id int64) (lrc, trans, timed string, ok bool) {
-	entry, ok := m.Get(id)
-	if !ok || !entry.LyricsSaved {
+	m.mu.RLock()
+	i, ok := m.byID[id]
+	if !ok {
+		m.mu.RUnlock()
 		return "", "", "", false
 	}
-	return entry.LyricsLRC, entry.LyricsTrans, entry.LyricsTimed, true
+	entry := m.entries[i]
+	m.mu.RUnlock()
+	if entry.legacyLyrics != nil {
+		lyrics := *entry.legacyLyrics
+		return lyrics.LRC, lyrics.Translation, lyrics.Timed, true
+	}
+	if !entry.LyricsSaved || entry.LyricsPath == "" {
+		m.clearLyricsMetadata(id, entry.LyricsPath)
+		return "", "", "", false
+	}
+	path, ok := m.insideLyricsDir(entry.LyricsPath)
+	if !ok {
+		m.clearLyricsMetadata(id, entry.LyricsPath)
+		return "", "", "", false
+	}
+	lyrics, err := readSavedLyrics(path)
+	if err != nil {
+		m.clearLyricsMetadata(id, entry.LyricsPath)
+		return "", "", "", false
+	}
+	return lyrics.LRC, lyrics.Translation, lyrics.Timed, true
 }
 
 func (m *downloadManager) LookupLoudness(id int64) (qqmusic.Loudness, bool) {
-	entry, ok := m.Get(id)
-	if !ok || entry.Loudness == nil {
+	m.mu.RLock()
+	i, ok := m.byID[id]
+	if !ok {
+		m.mu.RUnlock()
 		return qqmusic.Loudness{}, false
 	}
-	return *entry.Loudness, true
+	loudness := m.entries[i].Loudness
+	m.mu.RUnlock()
+	if loudness == nil {
+		return qqmusic.Loudness{}, false
+	}
+	return *loudness, true
 }
 
 func (m *downloadManager) removeCoverLocked(coverPath string) {
@@ -316,6 +634,34 @@ func (m *downloadManager) removeCoverLocked(coverPath string) {
 	}
 }
 
+func (m *downloadManager) removeLyricsLocked(lyricsPath string) {
+	if lyricsPath == "" {
+		return
+	}
+	if path, ok := m.insideLyricsDir(lyricsPath); ok {
+		_ = os.Remove(path)
+	}
+}
+
+func (m *downloadManager) clearLyricsMetadata(id int64, path string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	i, ok := m.byID[id]
+	if !ok {
+		return
+	}
+	entry := &m.entries[i]
+	if path != "" && entry.LyricsPath != path {
+		return
+	}
+	if entry.LyricsPath == "" && !entry.LyricsSaved {
+		return
+	}
+	entry.LyricsPath = ""
+	entry.LyricsSaved = false
+	_ = m.saveLocked()
+}
+
 func (m *downloadManager) Put(entry downloadedTrack) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -323,65 +669,92 @@ func (m *downloadManager) Put(entry downloadedTrack) error {
 	if !ok {
 		return errors.New("app: downloaded audio is missing or invalid")
 	}
-	var oldPath, oldCoverPath string
+	m.cleanLyricsLocked(&clean)
+	var oldPath, oldCoverPath, oldLyricsPath string
+	oldIndex := -1
 	out := make([]downloadedTrack, 0, len(m.entries)+1)
 	out = append(out, clean)
-	for _, existing := range m.entries {
-		if existing.Track.ID == clean.Track.ID {
-			if existing.FilePath != clean.FilePath {
-				oldPath = existing.FilePath
-			}
-			if existing.CoverPath != clean.CoverPath {
-				oldCoverPath = existing.CoverPath
-			}
+	if i, exists := m.byID[clean.Track.ID]; exists {
+		oldIndex = i
+		existing := m.entries[i]
+		if clean.legacyLyrics == nil && existing.legacyLyrics != nil && existing.FilePath == clean.FilePath {
+			clean.legacyLyrics = existing.legacyLyrics
+			out[0] = clean
+		}
+		if existing.FilePath != clean.FilePath {
+			oldPath = existing.FilePath
+		}
+		if existing.CoverPath != clean.CoverPath {
+			oldCoverPath = existing.CoverPath
+		}
+		if existing.LyricsPath != clean.LyricsPath {
+			oldLyricsPath = existing.LyricsPath
+		}
+	}
+	for i, existing := range m.entries {
+		if i == oldIndex {
 			continue
 		}
 		out = append(out, existing)
 	}
 	m.entries = out
+	m.rebuildIndexLocked()
 	err := m.saveLocked()
-	if oldPath != "" {
-		_ = os.Remove(oldPath)
+	if err == nil {
+		if oldPath != "" {
+			_ = os.Remove(oldPath)
+		}
+		m.removeCoverLocked(oldCoverPath)
+		m.removeLyricsLocked(oldLyricsPath)
 	}
-	m.removeCoverLocked(oldCoverPath)
 	return err
 }
 
 func (m *downloadManager) Remove(id int64) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for i, entry := range m.entries {
-		if entry.Track.ID != id {
-			continue
-		}
-		if err := os.Remove(entry.FilePath); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return false, err
-		}
-		m.removeCoverLocked(entry.CoverPath)
-		m.entries = slices.Delete(m.entries, i, i+1)
-		return true, m.saveLocked()
+	i, ok := m.byID[id]
+	if !ok {
+		return false, nil
 	}
-	return false, nil
+	entry := m.entries[i]
+	m.entries = slices.Delete(m.entries, i, i+1)
+	m.rebuildIndexLocked()
+	if err := m.saveLocked(); err != nil {
+		restored := make([]downloadedTrack, 0, len(m.entries)+1)
+		restored = append(restored, m.entries[:i]...)
+		restored = append(restored, entry)
+		restored = append(restored, m.entries[i:]...)
+		m.entries = restored
+		m.rebuildIndexLocked()
+		return true, err
+	}
+	if err := os.Remove(entry.FilePath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return true, err
+	}
+	m.removeCoverLocked(entry.CoverPath)
+	m.removeLyricsLocked(entry.LyricsPath)
+	return true, nil
 }
 
 func (m *downloadManager) Clear() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	remaining := make([]downloadedTrack, 0, len(m.entries))
+	entries := m.entries
+	m.entries = nil
+	m.rebuildIndexLocked()
+	if err := m.saveLocked(); err != nil {
+		m.entries = entries
+		m.rebuildIndexLocked()
+		return err
+	}
 	var firstErr error
-	for _, entry := range m.entries {
-		if err := os.Remove(entry.FilePath); err != nil && !errors.Is(err, os.ErrNotExist) {
-			remaining = append(remaining, entry)
-			if firstErr == nil {
-				firstErr = err
-			}
-			continue
+	for _, entry := range entries {
+		if err := os.Remove(entry.FilePath); err != nil && !errors.Is(err, os.ErrNotExist) && firstErr == nil {
+			firstErr = err
 		}
 		m.removeCoverLocked(entry.CoverPath)
-	}
-	m.entries = remaining
-	if err := m.saveLocked(); err != nil && firstErr == nil {
-		firstErr = err
+		m.removeLyricsLocked(entry.LyricsPath)
 	}
 	return firstErr
 }
@@ -436,6 +809,15 @@ func (a *app) initLocalLibrary() {
 	}
 	if a.art != nil {
 		a.art.offlineCover = a.offlineCoverURL
+	}
+}
+
+func (a *app) flushLocalStores() {
+	if a.localMusic != nil {
+		_ = a.localMusic.Flush()
+	}
+	if a.downloads != nil {
+		_ = a.downloads.Flush()
 	}
 }
 
@@ -599,10 +981,11 @@ func saveDownloadCompanions(ctx context.Context, dir string, cache *player.Cache
 		}
 	}
 	if lyricsSaved {
-		entry.LyricsSaved = true
-		entry.LyricsLRC = lrc
-		entry.LyricsTrans = trans
-		entry.LyricsTimed = timed
+		path := downloadLyricsPath(dir, tr.ID)
+		if err := writeSavedLyrics(path, savedLyrics{LRC: lrc, Translation: trans, Timed: timed}); err == nil {
+			entry.LyricsPath = path
+			entry.LyricsSaved = true
+		}
 	}
 
 	if tr.Volume != nil {

@@ -9,8 +9,10 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -21,9 +23,10 @@ import (
 )
 
 const (
-	localMusicVersion   = 1
-	localMusicIndexName = "local_music.json"
-	localMatchWorkers   = 2
+	localMusicVersion       = 2
+	localMusicIndexName     = "local_music.json"
+	localMusicLyricsDirName = "local_music_lyrics"
+	localMatchWorkers       = 2
 )
 
 type localMusicEntry struct {
@@ -39,9 +42,9 @@ type localMusicEntry struct {
 	MatchAttempted   bool          `json:"matchAttempted"`
 	MatchedSongID    int64         `json:"matchedSongID,omitempty"`
 	MatchedCoverURL  string        `json:"matchedCoverURL,omitempty"`
-	MatchedLRC       string        `json:"matchedLRC,omitempty"`
-	MatchedTrans     string        `json:"matchedTrans,omitempty"`
-	MatchedTimed     string        `json:"matchedTimed,omitempty"`
+	LyricsPath       string        `json:"lyricsPath,omitempty"`
+	LyricsSaved      bool          `json:"lyricsSaved,omitempty"`
+	legacyLyrics     *savedLyrics
 }
 
 type localMusicIndex struct {
@@ -50,11 +53,30 @@ type localMusicIndex struct {
 	Tracks  []localMusicEntry `json:"tracks"`
 }
 
+type legacyLocalMusicEntry struct {
+	localMusicEntry
+	MatchedLRC   string `json:"matchedLRC,omitempty"`
+	MatchedTrans string `json:"matchedTrans,omitempty"`
+	MatchedTimed string `json:"matchedTimed,omitempty"`
+}
+
+type legacyLocalMusicIndex struct {
+	Version int                     `json:"version"`
+	Folders []string                `json:"folders"`
+	Tracks  []legacyLocalMusicEntry `json:"tracks"`
+}
+
 type localMusicLibrary struct {
 	mu        sync.RWMutex
 	indexPath string
 	folders   []string
 	entries   []localMusicEntry
+	byID      map[int64]int
+
+	saveDelay   time.Duration
+	saveTimer   *time.Timer
+	dirty       bool
+	indexWrites atomic.Int64
 
 	matchMu   sync.Mutex
 	matching  map[int64]chan struct{}
@@ -62,8 +84,13 @@ type localMusicLibrary struct {
 }
 
 func newLocalMusicLibrary(indexPath string) *localMusicLibrary {
+	if abs, err := filepath.Abs(indexPath); err == nil {
+		indexPath = abs
+	}
 	m := &localMusicLibrary{
 		indexPath: indexPath,
+		byID:      map[int64]int{},
+		saveDelay: defaultIndexSaveDelay,
 		matching:  map[int64]chan struct{}{},
 		matchSlot: make(chan struct{}, localMatchWorkers),
 	}
@@ -119,7 +146,7 @@ func hasLocalCover(entry localMusicEntry) bool {
 }
 
 func hasMatchedLyrics(entry localMusicEntry) bool {
-	return entry.MatchedLRC != "" || entry.MatchedTrans != "" || entry.MatchedTimed != ""
+	return entry.LyricsSaved && entry.LyricsPath != ""
 }
 
 func applyEntryCover(entry *localMusicEntry) {
@@ -199,24 +226,151 @@ func reconcileLocalEntries(entries []localMusicEntry) ([]localMusicEntry, bool) 
 	return out, changed
 }
 
+func (m *localMusicLibrary) lyricsDir() string {
+	return filepath.Join(filepath.Dir(m.indexPath), localMusicLyricsDirName)
+}
+
+func (m *localMusicLibrary) lyricsPathForID(id int64) string {
+	return filepath.Join(m.lyricsDir(), strconv.FormatUint(uint64(id), 16)+".json")
+}
+
+func (m *localMusicLibrary) insideLyricsDir(path string) (string, bool) {
+	if path == "" {
+		return "", false
+	}
+	lyricsDir := m.lyricsDir()
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(lyricsDir, path)
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", false
+	}
+	rel, err := filepath.Rel(lyricsDir, abs)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) || filepath.IsAbs(rel) {
+		return "", false
+	}
+	if realPath, err := filepath.EvalSymlinks(abs); err == nil {
+		realDir, dirErr := filepath.EvalSymlinks(lyricsDir)
+		if dirErr == nil && !pathWithinDirectory(realDir, realPath) {
+			return "", false
+		}
+	}
+	return abs, true
+}
+
+func (m *localMusicLibrary) validateLyricsEntry(entry *localMusicEntry) bool {
+	if entry.LyricsPath == "" {
+		if entry.LyricsSaved {
+			entry.LyricsSaved = false
+			return true
+		}
+		return false
+	}
+	path, ok := m.insideLyricsDir(entry.LyricsPath)
+	if !ok || !regularNonEmptyFile(path) {
+		entry.LyricsPath = ""
+		entry.LyricsSaved = false
+		return true
+	}
+	changed := false
+	if path != entry.LyricsPath {
+		entry.LyricsPath = path
+		changed = true
+	}
+	if !entry.LyricsSaved {
+		entry.LyricsSaved = true
+		changed = true
+	}
+	return changed
+}
+
 func (m *localMusicLibrary) load() {
 	b, err := os.ReadFile(m.indexPath)
 	if err != nil {
 		return
 	}
-	var index localMusicIndex
-	if json.Unmarshal(b, &index) != nil || index.Version != localMusicVersion {
+	var index legacyLocalMusicIndex
+	if json.Unmarshal(b, &index) != nil || index.Version < 1 || index.Version > localMusicVersion {
 		return
 	}
 	folders, foldersChanged := normalizeLocalFolders(index.Folders)
-	entries, entriesChanged := reconcileLocalEntries(index.Tracks)
+	rawEntries := make([]localMusicEntry, len(index.Tracks))
+	pending := make(map[string]savedLyrics)
+	for i, legacy := range index.Tracks {
+		rawEntries[i] = legacy.localMusicEntry
+		lyrics := savedLyrics{LRC: legacy.MatchedLRC, Translation: legacy.MatchedTrans, Timed: legacy.MatchedTimed}
+		if !lyrics.empty() {
+			rawEntries[i].legacyLyrics = &lyrics
+			if path, ok := canonicalLocalPath(legacy.FilePath); ok {
+				if _, exists := pending[path]; !exists {
+					pending[path] = lyrics
+				}
+			}
+		}
+	}
+	entries, entriesChanged := reconcileLocalEntries(rawEntries)
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.folders, m.entries = folders, entries
-	if foldersChanged || entriesChanged {
+	changed := foldersChanged || entriesChanged
+	migrationFailed := false
+	for i := range m.entries {
+		entry := &m.entries[i]
+		if index.Version < localMusicVersion {
+			lyrics, ok := pending[entry.FilePath]
+			if !ok {
+				if entry.LyricsSaved {
+					entry.LyricsSaved = false
+					changed = true
+				}
+				entry.LyricsPath = ""
+				continue
+			}
+			path := m.lyricsPathForID(entry.Track.ID)
+			if err := writeSavedLyrics(path, lyrics); err != nil {
+				migrationFailed = true
+				continue
+			}
+			entry.LyricsPath = path
+			entry.LyricsSaved = true
+			changed = true
+			continue
+		}
+		if m.validateLyricsEntry(entry) {
+			changed = true
+		}
+	}
+	m.rebuildIndexLocked()
+	if index.Version < localMusicVersion && migrationFailed {
+		for i := range m.entries {
+			entry := &m.entries[i]
+			if entry.legacyLyrics == nil {
+				continue
+			}
+			m.removeLyricsLocked(entry.LyricsPath)
+			entry.LyricsPath = ""
+			entry.LyricsSaved = false
+		}
+		m.rebuildIndexLocked()
+		return
+	}
+	for i := range m.entries {
+		m.entries[i].legacyLyrics = nil
+	}
+	if index.Version != localMusicVersion || changed {
 		_ = m.saveLocked()
 	}
 }
 
-func (m *localMusicLibrary) saveLocked() error {
+func (m *localMusicLibrary) rebuildIndexLocked() {
+	m.byID = make(map[int64]int, len(m.entries))
+	for i := range m.entries {
+		m.byID[m.entries[i].Track.ID] = i
+	}
+}
+
+func (m *localMusicLibrary) persistLocked() error {
 	folders := m.folders
 	if folders == nil {
 		folders = []string{}
@@ -225,11 +379,86 @@ func (m *localMusicLibrary) saveLocked() error {
 	if tracks == nil {
 		tracks = []localMusicEntry{}
 	}
-	return writeJSONAtomic(m.indexPath, localMusicIndex{
+	var value any = localMusicIndex{
 		Version: localMusicVersion,
 		Folders: folders,
 		Tracks:  tracks,
+	}
+	for _, entry := range tracks {
+		if entry.legacyLyrics == nil {
+			continue
+		}
+		legacy := make([]legacyLocalMusicEntry, len(tracks))
+		for i, current := range tracks {
+			legacy[i].localMusicEntry = current
+			if current.legacyLyrics != nil {
+				legacy[i].MatchedLRC = current.legacyLyrics.LRC
+				legacy[i].MatchedTrans = current.legacyLyrics.Translation
+				legacy[i].MatchedTimed = current.legacyLyrics.Timed
+			}
+			legacy[i].LyricsPath = ""
+			legacy[i].LyricsSaved = false
+		}
+		value = legacyLocalMusicIndex{Version: 1, Folders: folders, Tracks: legacy}
+		break
+	}
+	err := writeJSONAtomic(m.indexPath, value)
+	if err == nil {
+		m.indexWrites.Add(1)
+	}
+	return err
+}
+
+func (m *localMusicLibrary) stopSaveTimerLocked() {
+	if m.saveTimer != nil {
+		m.saveTimer.Stop()
+		m.saveTimer = nil
+	}
+}
+
+func (m *localMusicLibrary) saveLocked() error {
+	m.stopSaveTimerLocked()
+	err := m.persistLocked()
+	if err == nil {
+		m.dirty = false
+	} else {
+		m.dirty = true
+	}
+	return err
+}
+
+func (m *localMusicLibrary) armSaveTimerLocked() {
+	if m.saveTimer != nil {
+		return
+	}
+	delay := m.saveDelay
+	if delay <= 0 {
+		delay = defaultIndexSaveDelay
+	}
+	m.saveTimer = time.AfterFunc(delay, func() {
+		_ = m.Flush()
 	})
+}
+
+func (m *localMusicLibrary) ScheduleSave() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.dirty = true
+	m.armSaveTimerLocked()
+}
+
+func (m *localMusicLibrary) Flush() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.stopSaveTimerLocked()
+	if !m.dirty {
+		return nil
+	}
+	err := m.persistLocked()
+	if err == nil {
+		m.dirty = false
+	}
+	return err
 }
 
 func (m *localMusicLibrary) List() []localMusicEntry {
@@ -262,12 +491,11 @@ func (m *localMusicLibrary) snapshotMap() map[int64]localMusicEntry {
 func (m *localMusicLibrary) Get(id int64) (localMusicEntry, bool) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	for i := range m.entries {
-		if m.entries[i].Track.ID == id {
-			return cloneLocalMusicEntry(m.entries[i]), true
-		}
+	i, ok := m.byID[id]
+	if !ok {
+		return localMusicEntry{}, false
 	}
-	return localMusicEntry{}, false
+	return cloneLocalMusicEntry(m.entries[i]), true
 }
 
 func (m *localMusicLibrary) Has(id int64) bool {
@@ -309,59 +537,177 @@ func (m *localMusicLibrary) MergeScanned(entries []localMusicEntry) (int, int, e
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	index := make(map[int64]int, len(m.entries))
-	for i := range m.entries {
-		index[m.entries[i].Track.ID] = i
+	index := make(map[int64]int, len(m.byID)+len(entries))
+	for id, i := range m.byID {
+		index[id] = i
 	}
 	added, updated := 0, 0
+	var replacedLyrics []string
 	for _, entry := range entries {
+		clean := cloneLocalMusicEntry(entry)
+		m.validateLyricsEntry(&clean)
 		if i, ok := index[entry.Track.ID]; ok {
-			m.entries[i] = cloneLocalMusicEntry(entry)
+			if clean.legacyLyrics == nil && m.entries[i].legacyLyrics != nil && m.entries[i].FilePath == clean.FilePath {
+				clean.legacyLyrics = m.entries[i].legacyLyrics
+			}
+			if m.entries[i].LyricsPath != "" && m.entries[i].LyricsPath != clean.LyricsPath {
+				replacedLyrics = append(replacedLyrics, m.entries[i].LyricsPath)
+			}
+			m.entries[i] = clean
 			updated++
 			continue
 		}
 		index[entry.Track.ID] = len(m.entries)
-		m.entries = append(m.entries, cloneLocalMusicEntry(entry))
+		m.entries = append(m.entries, clean)
 		added++
 	}
-	return added, updated, m.saveLocked()
+	m.rebuildIndexLocked()
+	err := m.saveLocked()
+	if err == nil {
+		for _, path := range replacedLyrics {
+			m.removeLyricsLocked(path)
+		}
+	}
+	return added, updated, err
 }
 
 func (m *localMusicLibrary) ReplaceTracks(entries []localMusicEntry) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.entries = make([]localMusicEntry, len(entries))
-	for i := range entries {
-		m.entries[i] = cloneLocalMusicEntry(entries[i])
+	oldPaths := make(map[string]bool)
+	oldEntries := make(map[int64]localMusicEntry, len(m.entries))
+	for i := range m.entries {
+		oldEntries[m.entries[i].Track.ID] = m.entries[i]
+		if m.entries[i].LyricsPath != "" {
+			oldPaths[m.entries[i].LyricsPath] = true
+		}
 	}
-	return m.saveLocked()
+	next := make([]localMusicEntry, len(entries))
+	for i := range entries {
+		next[i] = cloneLocalMusicEntry(entries[i])
+		m.validateLyricsEntry(&next[i])
+		if next[i].legacyLyrics == nil {
+			if old, ok := oldEntries[next[i].Track.ID]; ok && old.legacyLyrics != nil && old.FilePath == next[i].FilePath {
+				next[i].legacyLyrics = old.legacyLyrics
+			}
+		}
+		delete(oldPaths, next[i].LyricsPath)
+	}
+	m.entries = next
+	m.rebuildIndexLocked()
+	err := m.saveLocked()
+	if err == nil {
+		for path := range oldPaths {
+			m.removeLyricsLocked(path)
+		}
+	}
+	return err
 }
 
 func (m *localMusicLibrary) Remove(id int64) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for i := range m.entries {
-		if m.entries[i].Track.ID != id {
-			continue
-		}
-		m.entries = slices.Delete(m.entries, i, i+1)
-		return true, m.saveLocked()
+	i, ok := m.byID[id]
+	if !ok {
+		return false, nil
 	}
-	return false, nil
+	lyricsPath := m.entries[i].LyricsPath
+	m.entries = slices.Delete(m.entries, i, i+1)
+	m.rebuildIndexLocked()
+	err := m.saveLocked()
+	if err == nil {
+		m.removeLyricsLocked(lyricsPath)
+	}
+	return true, err
 }
 
 func (m *localMusicLibrary) Clear() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	var lyricsPaths []string
+	for i := range m.entries {
+		if m.entries[i].LyricsPath != "" {
+			lyricsPaths = append(lyricsPaths, m.entries[i].LyricsPath)
+		}
+	}
 	m.folders = nil
 	m.entries = nil
-	return m.saveLocked()
+	m.rebuildIndexLocked()
+	err := m.saveLocked()
+	if err == nil {
+		for _, path := range lyricsPaths {
+			m.removeLyricsLocked(path)
+		}
+	}
+	return err
+}
+
+func (m *localMusicLibrary) removeLyricsLocked(lyricsPath string) {
+	if lyricsPath == "" {
+		return
+	}
+	if path, ok := m.insideLyricsDir(lyricsPath); ok {
+		_ = os.Remove(path)
+	}
+}
+
+func (m *localMusicLibrary) clearLyricsMetadata(id int64, path string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	i, ok := m.byID[id]
+	if !ok {
+		return
+	}
+	entry := &m.entries[i]
+	if path != "" && entry.LyricsPath != path {
+		return
+	}
+	if entry.LyricsPath == "" && !entry.LyricsSaved {
+		return
+	}
+	entry.LyricsPath = ""
+	entry.LyricsSaved = false
+	_ = m.saveLocked()
+}
+
+func (m *localMusicLibrary) localMusicLyrics(id int64) (lrc, trans, timed string, ok bool) {
+	m.mu.RLock()
+	i, ok := m.byID[id]
+	if !ok {
+		m.mu.RUnlock()
+		return "", "", "", false
+	}
+	entry := m.entries[i]
+	m.mu.RUnlock()
+	if entry.legacyLyrics != nil {
+		lyrics := *entry.legacyLyrics
+		return lyrics.LRC, lyrics.Translation, lyrics.Timed, true
+	}
+	if !entry.LyricsSaved || entry.LyricsPath == "" {
+		m.clearLyricsMetadata(id, entry.LyricsPath)
+		return "", "", "", false
+	}
+	path, ok := m.insideLyricsDir(entry.LyricsPath)
+	if !ok {
+		m.clearLyricsMetadata(id, entry.LyricsPath)
+		return "", "", "", false
+	}
+	lyrics, err := readSavedLyrics(path)
+	if err != nil {
+		m.clearLyricsMetadata(id, entry.LyricsPath)
+		return "", "", "", false
+	}
+	return lyrics.LRC, lyrics.Translation, lyrics.Timed, true
+}
+
+func (m *localMusicLibrary) LookupLyrics(id int64) (lrc, trans, timed string, ok bool) {
+	return m.localMusicLyrics(id)
 }
 
 func entryNeedsOnlineMatch(entry localMusicEntry) bool {
 	return strings.TrimSpace(entry.Track.Name) != "" &&
 		!entry.MatchAttempted &&
-		(!hasLocalCover(entry) || !entry.HasLocalLyrics)
+		(!hasLocalCover(entry) || (!entry.HasLocalLyrics && !hasMatchedLyrics(entry)))
 }
 
 func (m *localMusicLibrary) EnrichmentIDs() []int64 {
@@ -411,57 +757,76 @@ type localMatchUpdate struct {
 func (m *localMusicLibrary) UpdateMatch(id int64, update localMatchUpdate) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for i := range m.entries {
-		if m.entries[i].Track.ID != id {
-			continue
-		}
-		entry := &m.entries[i]
-		if update.Attempted {
-			entry.MatchAttempted = true
-		}
-		if update.SongID != 0 {
-			entry.MatchedSongID = update.SongID
-		}
-		if !hasLocalCover(*entry) && update.CoverURL != "" {
-			entry.MatchedCoverURL = update.CoverURL
-		}
-		if !entry.HasLocalLyrics {
-			if update.LRC != "" {
-				entry.MatchedLRC = update.LRC
-			}
-			if update.Trans != "" {
-				entry.MatchedTrans = update.Trans
-			}
-			if update.Timed != "" {
-				entry.MatchedTimed = update.Timed
-			}
-		}
-		applyEntryCover(entry)
-		_ = m.saveLocked()
-		return true
+	i, ok := m.byID[id]
+	if !ok {
+		return false
 	}
-	return false
+	entry := &m.entries[i]
+	if update.Attempted {
+		entry.MatchAttempted = true
+	}
+	if update.SongID != 0 {
+		entry.MatchedSongID = update.SongID
+	}
+	if !hasLocalCover(*entry) && update.CoverURL != "" {
+		entry.MatchedCoverURL = update.CoverURL
+	}
+	if !entry.HasLocalLyrics && (update.LRC != "" || update.Trans != "" || update.Timed != "") {
+		path := m.lyricsPathForID(id)
+		lyrics := savedLyrics{}
+		if entry.LyricsSaved && entry.LyricsPath != "" {
+			if existingPath, valid := m.insideLyricsDir(entry.LyricsPath); valid {
+				if existing, err := readSavedLyrics(existingPath); err == nil {
+					lyrics = existing
+				}
+			}
+		}
+		if update.LRC != "" {
+			lyrics.LRC = update.LRC
+		}
+		if update.Trans != "" {
+			lyrics.Translation = update.Trans
+		}
+		if update.Timed != "" {
+			lyrics.Timed = update.Timed
+		}
+		if err := writeSavedLyrics(path, lyrics); err == nil {
+			if entry.LyricsPath != "" && entry.LyricsPath != path {
+				m.removeLyricsLocked(entry.LyricsPath)
+			}
+			entry.LyricsPath = path
+			entry.LyricsSaved = true
+			if entry.legacyLyrics != nil {
+				legacy := lyrics
+				entry.legacyLyrics = &legacy
+			}
+		}
+	}
+	applyEntryCover(entry)
+	m.dirty = true
+	m.armSaveTimerLocked()
+	return true
 }
 
 func (m *localMusicLibrary) ResetMatch(id int64) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for i := range m.entries {
-		if m.entries[i].Track.ID != id {
-			continue
-		}
-		entry := &m.entries[i]
-		entry.MatchAttempted = false
-		entry.MatchedSongID = 0
-		entry.MatchedCoverURL = ""
-		entry.MatchedLRC = ""
-		entry.MatchedTrans = ""
-		entry.MatchedTimed = ""
-		applyEntryCover(entry)
-		_ = m.saveLocked()
-		return true
+	i, ok := m.byID[id]
+	if !ok {
+		return false
 	}
-	return false
+	entry := &m.entries[i]
+	lyricsPath := entry.LyricsPath
+	entry.MatchAttempted = false
+	entry.MatchedSongID = 0
+	entry.MatchedCoverURL = ""
+	entry.LyricsPath = ""
+	entry.LyricsSaved = false
+	applyEntryCover(entry)
+	if err := m.saveLocked(); err == nil {
+		m.removeLyricsLocked(lyricsPath)
+	}
+	return true
 }
 
 func localMusicEntryFromProbe(path string, meta localmusic.Metadata, importedAt, now time.Time) localMusicEntry {
@@ -810,6 +1175,7 @@ func (a *app) startLocalEnrichment() {
 		}
 		close(jobs)
 		workers.Wait()
+		_ = a.localMusic.Flush()
 	}()
 }
 
@@ -893,15 +1259,15 @@ func (a *app) localTrackLyrics(ctx context.Context, tr qqmusic.Track) (lrc, tran
 	if localLRC, local := localmusic.LoadLocalLyrics(entry.FilePath); local {
 		return localLRC, "", "", true
 	}
-	if hasMatchedLyrics(entry) {
-		return entry.MatchedLRC, entry.MatchedTrans, entry.MatchedTimed, true
+	if lrc, trans, timed, ok := a.localMusic.localMusicLyrics(tr.ID); ok {
+		return lrc, trans, timed, true
 	}
 	if entry.MatchAttempted {
 		return "", "", "", false
 	}
 	a.enrichLocalTrack(ctx, tr.ID, false, true)
-	if entry, exists = a.localMusic.Get(tr.ID); exists && hasMatchedLyrics(entry) {
-		return entry.MatchedLRC, entry.MatchedTrans, entry.MatchedTimed, true
+	if lrc, trans, timed, ok := a.localMusic.localMusicLyrics(tr.ID); ok {
+		return lrc, trans, timed, true
 	}
 	return "", "", "", false
 }

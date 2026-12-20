@@ -689,6 +689,7 @@ func Run() error {
 		a.settings.save()
 		a.saveSession()
 		a.saveRecent()
+		a.flushLocalStores()
 		qqmusic.FlushLoudnessCache()
 	})
 	// Windows leaves an icon in the notification area after its app until

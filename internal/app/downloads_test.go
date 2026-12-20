@@ -30,6 +30,7 @@ func localTestApp(t *testing.T) (*app, string) {
 	a.settings = defaultSettings()
 	a.pl.Cache = player.NewCache(filepath.Join(dir, "cache", "songs"), 100<<20)
 	a.initLocalLibrary()
+	t.Cleanup(a.flushLocalStores)
 	return a, dir
 }
 
@@ -459,8 +460,11 @@ func TestFetchDownloadPersistsCompanionsAndReloads(t *testing.T) {
 	if got, err := os.ReadFile(entry.CoverPath); err != nil || !bytes.Equal(got, cover) {
 		t.Fatalf("saved cover = %d bytes, %v", len(got), err)
 	}
-	if !entry.LyricsSaved || entry.LyricsLRC != "[00:01.00]离线歌词" || entry.LyricsTrans != "[00:01.00]offline lyric" || entry.LyricsTimed != "timed-offline" {
+	if !entry.LyricsSaved || entry.LyricsPath == "" {
 		t.Fatalf("saved lyrics = %+v", entry)
+	}
+	if lrc, trans, timed, ok := manager.LookupLyrics(track.ID); !ok || lrc != "[00:01.00]离线歌词" || trans != "[00:01.00]offline lyric" || timed != "timed-offline" {
+		t.Fatalf("saved lyrics lookup = %q, %q, %q, %v", lrc, trans, timed, ok)
 	}
 	if entry.Loudness == nil || *entry.Loudness != wantLoudness {
 		t.Fatalf("saved loudness = %+v", entry.Loudness)
@@ -478,14 +482,17 @@ func TestFetchDownloadPersistsCompanionsAndReloads(t *testing.T) {
 		t.Fatalf("downloads.json = %s, %v", raw, err)
 	}
 	persisted := index.Downloads[0]
-	if persisted.CoverPath != entry.CoverPath || persisted.CoverURL != entry.CoverURL || !persisted.LyricsSaved || persisted.LyricsLRC != entry.LyricsLRC || persisted.Loudness == nil || *persisted.Loudness != wantLoudness {
+	if persisted.CoverPath != entry.CoverPath || persisted.CoverURL != entry.CoverURL || !persisted.LyricsSaved || persisted.LyricsPath != entry.LyricsPath || persisted.Loudness == nil || *persisted.Loudness != wantLoudness {
 		t.Fatalf("persisted entry = %+v", persisted)
+	}
+	if bytes.Contains(raw, []byte("离线歌词")) || bytes.Contains(raw, []byte("offline lyric")) {
+		t.Fatalf("downloads.json still contains inline lyrics: %s", raw)
 	}
 
 	// A fresh manager and an empty playback cache see everything from downloads/.
 	reloaded := newDownloadManager(dir)
 	got, ok := reloaded.Get(track.ID)
-	if !ok || got.CoverPath != entry.CoverPath || got.CoverURL != entry.CoverURL || !got.LyricsSaved || got.LyricsLRC != entry.LyricsLRC || got.LyricsTrans != entry.LyricsTrans || got.LyricsTimed != entry.LyricsTimed || got.Loudness == nil || *got.Loudness != wantLoudness {
+	if !ok || got.CoverPath != entry.CoverPath || got.CoverURL != entry.CoverURL || !got.LyricsSaved || got.LyricsPath != entry.LyricsPath || got.Loudness == nil || *got.Loudness != wantLoudness {
 		t.Fatalf("reloaded entry = %+v, %v", got, ok)
 	}
 	if gotCover, ok := reloaded.LookupCoverByID(track.ID); !ok || !bytes.Equal(gotCover, cover) {
@@ -551,8 +558,9 @@ func TestFetchDownloadReusesCachedCompanions(t *testing.T) {
 	if got, err := os.ReadFile(entry.CoverPath); err != nil || !bytes.Equal(got, cover) {
 		t.Fatalf("promoted cover = %d bytes, %v", len(got), err)
 	}
-	if entry.LyricsLRC != "[00:02.00]缓存歌词" || entry.LyricsTrans != "[00:02.00]cached lyric" {
-		t.Fatalf("promoted lyrics = %+v", entry)
+	lyrics, err := readSavedLyrics(entry.LyricsPath)
+	if err != nil || lyrics.LRC != "[00:02.00]缓存歌词" || lyrics.Translation != "[00:02.00]cached lyric" || lyrics.Timed != "" {
+		t.Fatalf("promoted lyrics = %+v, %v", lyrics, err)
 	}
 }
 
@@ -829,5 +837,442 @@ func TestArtCacheServesDownloadedCoverWithoutNetworkOrDisk(t *testing.T) {
 	}
 	if fetches != 0 || disk.lookups != 0 || disk.keeps != 0 {
 		t.Fatalf("offline cover touched network or cache: fetches=%d lookups=%d keeps=%d", fetches, disk.lookups, disk.keeps)
+	}
+}
+
+// Version 1 downloads migrate inline lyrics into external JSON files and
+// future lookups read the external file instead of an in-memory copy.
+func TestDownloadManagerMigratesInlineLyricsToExternalFiles(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "downloads")
+	audioPath := filepath.Join(dir, "90-exhigh.mp3")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(audioPath, []byte("migration-audio"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	legacy := legacyDownloadsIndex{
+		Version: 1,
+		Downloads: []legacyDownloadedTrack{{
+			downloadedTrack: downloadedTrack{
+				Track:        qqmusic.Track{ID: 90, Name: "迁移下载"},
+				Quality:      "exhigh",
+				FilePath:     audioPath,
+				Size:         int64(len("migration-audio")),
+				DownloadedAt: time.Now(),
+				Format:       "mp3",
+				Ext:          ".mp3",
+				LyricsSaved:  true,
+			},
+			LyricsLRC:   "[00:01.00]迁移歌词",
+			LyricsTrans: "[00:01.00]migrated translation",
+			LyricsTimed: "migrated-timed",
+		}},
+	}
+	raw, err := json.MarshalIndent(legacy, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "downloads.json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	manager := newDownloadManager(dir)
+	entry, ok := manager.Get(90)
+	if !ok || !entry.LyricsSaved || entry.LyricsPath != downloadLyricsPath(dir, 90) {
+		t.Fatalf("migrated entry = %+v, ok=%v", entry, ok)
+	}
+	persisted, err := os.ReadFile(filepath.Join(dir, "downloads.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(persisted, []byte("迁移歌词")) || bytes.Contains(persisted, []byte("lyricsLrc")) {
+		t.Fatalf("migrated downloads.json contains inline lyrics: %s", persisted)
+	}
+	var index downloadsIndex
+	if err := json.Unmarshal(persisted, &index); err != nil || index.Version != downloadsVersion {
+		t.Fatalf("migrated downloads.json = %s, %v", persisted, err)
+	}
+	if lrc, trans, timed, ok := manager.LookupLyrics(90); !ok || lrc != "[00:01.00]迁移歌词" || trans != "[00:01.00]migrated translation" || timed != "migrated-timed" {
+		t.Fatalf("migrated lyrics = %q, %q, %q, %v", lrc, trans, timed, ok)
+	}
+
+	if err := writeSavedLyrics(entry.LyricsPath, savedLyrics{LRC: "[00:09.00]磁盘歌词", Translation: "[00:09.00]disk lyrics"}); err != nil {
+		t.Fatal(err)
+	}
+	if lrc, trans, _, ok := manager.LookupLyrics(90); !ok || lrc != "[00:09.00]磁盘歌词" || trans != "[00:09.00]disk lyrics" {
+		t.Fatalf("lazy lyrics lookup = %q, %q, %v", lrc, trans, ok)
+	}
+}
+
+// A failed lyrics migration keeps the v1 index and inline lyrics available so
+// a later save cannot silently discard data that still exists on disk.
+func TestDownloadManagerPreservesLyricsWhenMigrationFails(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "downloads")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	audioPath := filepath.Join(dir, "96-exhigh.mp3")
+	if err := os.WriteFile(audioPath, []byte("migration-failure-audio"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, downloadsLyricsDirName), []byte("not a directory"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	legacy := legacyDownloadsIndex{
+		Version: 1,
+		Downloads: []legacyDownloadedTrack{{
+			downloadedTrack: downloadedTrack{Track: qqmusic.Track{ID: 96}, FilePath: audioPath},
+			LyricsLRC:       "[00:01.00]保留下载歌词",
+		}},
+	}
+	raw, err := json.Marshal(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "downloads.json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	manager := newDownloadManager(dir)
+	if lrc, _, _, ok := manager.LookupLyrics(96); !ok || lrc != "[00:01.00]保留下载歌词" {
+		t.Fatalf("lyrics after failed migration = %q, %v", lrc, ok)
+	}
+	var before legacyDownloadsIndex
+	persisted, err := os.ReadFile(filepath.Join(dir, "downloads.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(persisted, &before); err != nil || before.Version != 1 {
+		t.Fatalf("failed migration rewrote index = %s, %v", persisted, err)
+	}
+	entry, ok := manager.Get(96)
+	if !ok {
+		t.Fatal("entry disappeared after failed migration")
+	}
+	if err := manager.Put(entry); err != nil {
+		t.Fatal(err)
+	}
+	persisted, err = os.ReadFile(filepath.Join(dir, "downloads.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var after legacyDownloadsIndex
+	if err := json.Unmarshal(persisted, &after); err != nil || after.Version != 1 || after.Downloads[0].LyricsLRC != before.Downloads[0].LyricsLRC {
+		t.Fatalf("later save discarded failed migration lyrics = %s, %v", persisted, err)
+	}
+}
+
+// External lyrics are deleted with their track on replacement, removal and
+// clearing, while paths outside the lyrics directory are never touched.
+func TestDownloadManagerCleansExternalLyrics(t *testing.T) {
+	manager := newDownloadManager(filepath.Join(t.TempDir(), "downloads"))
+
+	replaced := writeDownloadFixture(t, manager, 91, []byte("replace-audio"))
+	replacedPath := downloadLyricsPath(manager.Directory(), 91)
+	if err := writeSavedLyrics(replacedPath, savedLyrics{LRC: "[00:01.00]replace"}); err != nil {
+		t.Fatal(err)
+	}
+	replaced.LyricsPath = replacedPath
+	replaced.LyricsSaved = true
+	if err := manager.Put(replaced); err != nil {
+		t.Fatal(err)
+	}
+	replacement := replaced
+	replacement.LyricsPath = ""
+	replacement.LyricsSaved = false
+	if err := manager.Put(replacement); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(replacedPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("replaced lyrics still exist: %v", err)
+	}
+
+	removed := writeDownloadFixture(t, manager, 92, []byte("remove-audio"))
+	removedPath := downloadLyricsPath(manager.Directory(), 92)
+	if err := writeSavedLyrics(removedPath, savedLyrics{LRC: "[00:02.00]remove"}); err != nil {
+		t.Fatal(err)
+	}
+	removed.LyricsPath = removedPath
+	removed.LyricsSaved = true
+	if err := manager.Put(removed); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := manager.Remove(92); err != nil || !ok {
+		t.Fatalf("Remove(92) = %v, %v", ok, err)
+	}
+	if _, err := os.Stat(removedPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("removed lyrics still exist: %v", err)
+	}
+
+	cleared := writeDownloadFixture(t, manager, 93, []byte("clear-audio"))
+	clearedPath := downloadLyricsPath(manager.Directory(), 93)
+	if err := writeSavedLyrics(clearedPath, savedLyrics{LRC: "[00:03.00]clear"}); err != nil {
+		t.Fatal(err)
+	}
+	cleared.LyricsPath = clearedPath
+	cleared.LyricsSaved = true
+	if err := manager.Put(cleared); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Clear(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(clearedPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("cleared lyrics still exist: %v", err)
+	}
+
+	outside := filepath.Join(t.TempDir(), "outside.json")
+	if err := writeSavedLyrics(outside, savedLyrics{LRC: "[00:04.00]outside"}); err != nil {
+		t.Fatal(err)
+	}
+	escape := writeDownloadFixture(t, manager, 94, []byte("escape-audio"))
+	escape.LyricsPath = outside
+	escape.LyricsSaved = true
+	if err := manager.Put(escape); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := manager.Get(94); !ok || got.LyricsPath != "" || got.LyricsSaved {
+		t.Fatalf("outside lyrics path was kept: %+v, %v", got, ok)
+	}
+	if _, _, _, ok := manager.LookupLyrics(94); ok {
+		t.Fatal("outside lyrics were read")
+	}
+	if ok, err := manager.Remove(94); err != nil || !ok {
+		t.Fatalf("Remove(94) = %v, %v", ok, err)
+	}
+	if _, err := os.Stat(outside); err != nil {
+		t.Fatalf("outside lyrics were removed: %v", err)
+	}
+}
+
+// Lyrics paths through a symlink are rejected when the target leaves the
+// managed downloads directory.
+func TestDownloadManagerRejectsSymlinkedLyricsOutside(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "downloads")
+	outside := filepath.Join(root, "outside")
+	if err := os.MkdirAll(outside, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(dir, downloadsLyricsDirName)); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	manager := newDownloadManager(dir)
+	entry := writeDownloadFixture(t, manager, 97, []byte("symlink-audio"))
+	entry.LyricsPath = filepath.Join(dir, downloadsLyricsDirName, "97.json")
+	entry.LyricsSaved = true
+	if err := manager.Put(entry); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := manager.Get(97); !ok || got.LyricsPath != "" || got.LyricsSaved {
+		t.Fatalf("symlinked lyrics path was kept: %+v, %v", got, ok)
+	}
+}
+
+// A failed replacement save keeps the old audio and companion files because
+// the old index still points at them.
+func TestDownloadManagerPreservesOldFilesWhenSaveFails(t *testing.T) {
+	manager := newDownloadManager(filepath.Join(t.TempDir(), "downloads"))
+	old := writeDownloadFixture(t, manager, 98, []byte("old-audio"))
+	old.CoverPath = writeDownloadCover(t, manager, 98, []byte("old-cover"))
+	old.CoverURL = "https://cover.test/old.jpg"
+	old.LyricsPath = downloadLyricsPath(manager.Directory(), 98)
+	old.LyricsSaved = true
+	if err := writeSavedLyrics(old.LyricsPath, savedLyrics{LRC: "old-lyrics"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Put(old); err != nil {
+		t.Fatal(err)
+	}
+	newPath := filepath.Join(manager.Directory(), "98-new.mp3")
+	if err := os.WriteFile(newPath, []byte("new-audio"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	replacement := old
+	replacement.FilePath = newPath
+	replacement.Size = int64(len("new-audio"))
+	replacement.CoverPath = ""
+	replacement.CoverURL = ""
+	replacement.LyricsPath = ""
+	replacement.LyricsSaved = false
+	blocked := filepath.Join(manager.Directory(), "blocked-index")
+	if err := os.MkdirAll(blocked, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	manager.indexPath = blocked
+	if err := manager.Put(replacement); err == nil {
+		t.Fatal("replacement unexpectedly saved")
+	}
+	for _, path := range []string{old.FilePath, old.CoverPath, old.LyricsPath} {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("old companion %q was removed after failed save: %v", path, err)
+		}
+	}
+}
+
+// A missing or corrupt external lyrics file never removes the audio entry.
+func TestDownloadManagerClearsMissingOrCorruptLyrics(t *testing.T) {
+	manager := newDownloadManager(filepath.Join(t.TempDir(), "downloads"))
+	entry := writeDownloadFixture(t, manager, 95, []byte("lyrics-audio"))
+	path := downloadLyricsPath(manager.Directory(), 95)
+	if err := writeSavedLyrics(path, savedLyrics{LRC: "[00:05.00]lyrics"}); err != nil {
+		t.Fatal(err)
+	}
+	entry.LyricsPath = path
+	entry.LyricsSaved = true
+	if err := manager.Put(entry); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+
+	reloaded := newDownloadManager(manager.Directory())
+	got, ok := reloaded.Get(95)
+	if !ok || got.LyricsPath != "" || got.LyricsSaved {
+		t.Fatalf("entry after missing lyrics = %+v, %v", got, ok)
+	}
+	if _, _, _, ok := reloaded.LookupLyrics(95); ok {
+		t.Fatal("missing lyrics resolved")
+	}
+
+	if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got.LyricsPath = path
+	got.LyricsSaved = true
+	if err := reloaded.Put(got); err != nil {
+		t.Fatal(err)
+	}
+	reloaded = newDownloadManager(manager.Directory())
+	if got, ok := reloaded.Get(95); !ok || !got.LyricsSaved {
+		t.Fatalf("entry with corrupt lyrics was dropped: %+v, %v", got, ok)
+	}
+	if _, _, _, ok := reloaded.LookupLyrics(95); ok {
+		t.Fatal("corrupt lyrics resolved")
+	}
+	if got, ok := reloaded.Get(95); !ok || got.LyricsPath != "" || got.LyricsSaved {
+		t.Fatalf("corrupt lyrics metadata was not cleared: %+v, %v", got, ok)
+	}
+}
+
+// Lookup indexes stay aligned after inserts, removals, reload reconciliation
+// and clearing.
+func TestDownloadManagerRebuildsLookupIndexes(t *testing.T) {
+	manager := newDownloadManager(filepath.Join(t.TempDir(), "downloads"))
+	entries := make([]downloadedTrack, 0, 3)
+	for _, id := range []int64{110, 111, 112} {
+		entry := writeDownloadFixture(t, manager, id, []byte("indexed-audio"))
+		entry.CoverPath = writeDownloadCover(t, manager, id, coverData(t))
+		entry.CoverURL = "https://y.gtimg.cn/music/photo_new/T002R300x300M000index" + strconv.FormatInt(id, 10) + ".jpg?max_age=1"
+		if err := manager.Put(entry); err != nil {
+			t.Fatal(err)
+		}
+		entries = append(entries, entry)
+	}
+	for i, entry := range manager.List() {
+		if manager.byID[entry.Track.ID] != i {
+			t.Fatalf("byID[%d] = %d, want %d", entry.Track.ID, manager.byID[entry.Track.ID], i)
+		}
+	}
+	last := entries[2]
+	if manager.byCoverURL[last.CoverURL] != manager.byID[last.Track.ID] {
+		t.Fatalf("exact cover index = %d, want %d", manager.byCoverURL[last.CoverURL], manager.byID[last.Track.ID])
+	}
+	if manager.byCoverKey[coverURLKey(last.CoverURL)] != manager.byID[last.Track.ID] {
+		t.Fatalf("normalized cover index = %d, want %d", manager.byCoverKey[coverURLKey(last.CoverURL)], manager.byID[last.Track.ID])
+	}
+	variant := "https://y.gtimg.cn/music/photo_new/T002R600x600M000index112.jpg"
+	if got, ok := manager.LookupCoverByURL(variant); !ok || len(got) == 0 {
+		t.Fatalf("variant cover lookup = %d bytes, %v", len(got), ok)
+	}
+
+	if ok, err := manager.Remove(111); err != nil || !ok {
+		t.Fatalf("Remove(111) = %v, %v", ok, err)
+	}
+	if _, exists := manager.byID[111]; exists {
+		t.Fatal("removed ID remains in byID")
+	}
+	for i, entry := range manager.List() {
+		if manager.byID[entry.Track.ID] != i {
+			t.Fatalf("byID after remove = %d, want %d", manager.byID[entry.Track.ID], i)
+		}
+	}
+	remaining := entries[0]
+	if got, ok := manager.LookupCoverByURL("https://y.gtimg.cn/music/photo_new/T002R500x500M000index110.jpg"); !ok || len(got) == 0 {
+		t.Fatalf("cover lookup after rebuild = %d bytes, %v", len(got), ok)
+	}
+
+	if err := os.Remove(last.FilePath); err != nil {
+		t.Fatal(err)
+	}
+	reloaded := newDownloadManager(manager.Directory())
+	if _, exists := reloaded.byID[last.Track.ID]; exists {
+		t.Fatal("reload kept an index entry for missing audio")
+	}
+	if i, ok := reloaded.byID[remaining.Track.ID]; !ok || i != 0 {
+		t.Fatalf("reload index for remaining track = %d, %v", i, ok)
+	}
+	if err := reloaded.Clear(); err != nil {
+		t.Fatal(err)
+	}
+	if len(reloaded.byID) != 0 || len(reloaded.byCoverURL) != 0 || len(reloaded.byCoverKey) != 0 {
+		t.Fatalf("clear left lookup indexes: %d, %d, %d", len(reloaded.byID), len(reloaded.byCoverURL), len(reloaded.byCoverKey))
+	}
+}
+
+// Cover lookup tries the remaining duplicate URL entries when an earlier
+// cached cover disappears outside the manager.
+func TestDownloadManagerLookupCoverWithDuplicateURLs(t *testing.T) {
+	manager := newDownloadManager(filepath.Join(t.TempDir(), "downloads"))
+	url := "https://y.gtimg.cn/music/photo_new/T002R300x300M000duplicate.jpg"
+	first := writeDownloadFixture(t, manager, 113, []byte("first-audio"))
+	first.CoverPath = writeDownloadCover(t, manager, 113, []byte("first-cover"))
+	first.CoverURL = url
+	if err := manager.Put(first); err != nil {
+		t.Fatal(err)
+	}
+	second := writeDownloadFixture(t, manager, 114, []byte("second-audio"))
+	second.CoverPath = writeDownloadCover(t, manager, 114, []byte("second-cover"))
+	second.CoverURL = url
+	if err := manager.Put(second); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(first.CoverPath); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := manager.LookupCoverByURL(url)
+	if !ok || string(got) != "second-cover" {
+		t.Fatalf("duplicate cover lookup = %q, %v", got, ok)
+	}
+}
+
+// Multiple scheduled download saves collapse into one atomic index write.
+func TestDownloadManagerCoalescesScheduledSaves(t *testing.T) {
+	manager := newDownloadManager(filepath.Join(t.TempDir(), "downloads"))
+	writeDownloadFixture(t, manager, 120, []byte("scheduled-audio"))
+	manager.saveDelay = time.Hour
+	before := manager.indexWrites.Load()
+	for i := 0; i < 6; i++ {
+		manager.ScheduleSave()
+	}
+	if got := manager.indexWrites.Load(); got != before {
+		t.Fatalf("scheduled saves wrote %d times before flush", got-before)
+	}
+	if err := manager.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if got := manager.indexWrites.Load(); got != before+1 {
+		t.Fatalf("flushed scheduled saves wrote %d times, want 1", got-before)
+	}
+	if err := manager.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if got := manager.indexWrites.Load(); got != before+1 {
+		t.Fatalf("clean flush wrote again: %d", got-before)
 	}
 }
