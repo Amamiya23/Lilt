@@ -147,14 +147,14 @@ func (a *app) searchField() {
 	// Keep the input flush with field's top, bottom and trailing edges so
 	// cb.Popup (anchored to cb.Input) aligns cleanly under field with Align End.
 	field := ui.Row().Key("search-field").Style(
-		style.Width(420), style.Shrink(1), style.MinWidth(0), style.Height(28), style.Padding(0, 0, 0, 11), style.Gap(6), style.Radius(999), style.Align(style.Center),
+		style.Grow(1), style.MinWidth(0), style.Height(40), style.Padding(0, 0, 0, 14), style.Gap(8), style.Radius(999), style.Align(style.Center),
 		style.Background(restBg), style.BorderWidth(1), style.BorderColor(restBorder),
 		style.Hover(style.Background(hoverBg), style.BorderColor(hoverBorder)),
 		style.FocusWithin(style.Background(focusBg), style.BorderColor(p.accent.Alpha(0.52)),
 			style.Shadow(style.BoxShadow{Spread: 2, Color: p.accent.Alpha(0.15)})),
 		ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 140 * time.Millisecond}, Colors: true, Shadow: true}))
 	field.Children(func() {
-		ui.Icon(iconSearch).Style(style.Width(13), style.Height(13), style.TextColor(func() style.Color {
+		ui.Icon(iconSearch).Style(style.Width(16), style.Height(16), style.TextColor(func() style.Color {
 			if field.FocusWithin() {
 				return p.text
 			}
@@ -190,11 +190,11 @@ func (a *app) searchField() {
 			m.EditItems()
 		})
 		input.Key("search").Ref(&a.searchBox).Label("搜索输入框").Style(
-			style.Grow(1), style.MinWidth(0), style.Height(28), style.Margin(-1, -1, -1, 0),
-			style.BorderWidth(1), style.BorderColor(style.Transparent), style.Padding(0, 30, 0, 0), style.FontSize(13))
+			style.Grow(1), style.MinWidth(0), style.Height(40), style.Margin(-1, -1, -1, 0),
+			style.BorderWidth(1), style.BorderColor(style.Transparent), style.Padding(0, 34, 0, 0), style.FontSize(14))
 		ui.Show(func() bool { return a.searchDraft.Get() != "" }, func() {
-			iconButton(iconX, 11, p.muted, "清除搜索").Style(
-				style.Position(style.Absolute), style.Top(2), style.Right(3), style.Width(22), style.Height(22),
+			iconButton(iconX, 13, p.muted, "清除搜索").Style(
+				style.Position(style.Absolute), style.Top(5), style.Right(4), style.Width(28), style.Height(28),
 			).OnClick(a.action(clearSearch))
 		})
 		ui.OnCleanup(a.dismissSuggestions)

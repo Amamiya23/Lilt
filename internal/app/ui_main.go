@@ -76,11 +76,26 @@ func (a *app) mainView() {
 				a.viewRevision()
 				return a.sidebarColors(c).divider
 			}), s.BorderWidth(0, 0, 0, 1)).Children(func() {
-				ui.DynamicOn(func() route {
+				type pageKey struct {
+					route
+					searchDark bool
+				}
+				ui.DynamicOn(func() pageKey {
 					a.viewRevision()
-					return a.route
-				}, func(r route) {
-					switch r.page {
+					r := a.route
+					searchDark := false
+					if r.page == pageSearch {
+						// Keep the desktop search header and its field mounted while
+						// the query, tabs and results change underneath.
+						r = route{page: pageSearch}
+						searchDark = a.pal.dark
+					}
+					return pageKey{route: r, searchDark: searchDark}
+				}, func(key pageKey) {
+					switch key.page {
+					case pageSearch:
+						a.searchDesktopPage()
+						return
 					case pageSettings:
 						a.settingsPage()
 						return
@@ -558,6 +573,8 @@ func (a *app) insets() (top, bottom float32) {
 		return a.mobileInsets()
 	}
 	if a.route.page == pageSearch {
+		// The desktop Search header owns the space below the window strip; its
+		// scrolling body starts directly beneath that fixed header.
 		return 0, playerBarHeight
 	}
 	return pageInsets(ui.Current())
@@ -647,16 +664,6 @@ func (a *app) pageTop() {
 		return s.Px(top)
 	}), ui.LiveOpacity(shown)).DragWindow().
 		Material(glass.ScrollEdge{Hard: true, Background: a.pal.bg})
-	ui.DynamicOn(func() bool { a.viewRevision(); return a.route.page == pageSearch }, func(active bool) {
-		if !active {
-			return
-		}
-		ui.Row().Style(s.Position(s.Absolute), s.Top(0), s.Left(pagePad), s.Right(140), s.Height(func() s.Length { return s.Px(topBarFor(c)) }), s.Align(s.Center)).PassThrough(true).Children(func() {
-			// Sibling focus target outside search-field so submitting/Escaping clears its FocusWithin ring.
-			ui.Box().Focusable().FocusRing(false).Ref(&a.searchFocus).Style(s.Width(0), s.Height(0))
-			a.searchField()
-		})
-	})
 	ui.Show(func() bool {
 		a.viewRevision()
 		return len(a.history) > 0

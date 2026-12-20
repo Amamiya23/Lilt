@@ -470,8 +470,42 @@ func (a *app) clearSearchHistory() {
 }
 
 func (a *app) searchPage() {
+	if a.mobile {
+		a.mobileSearchTabs()
+		a.searchBody()
+		return
+	}
+	a.searchDesktopPage()
+}
+
+type searchBodyKey struct {
+	rev          uint64
+	query        string
+	kind         qqmusic.SearchType
+	size         ui.Size
+	reduceMotion bool
+}
+
+func (a *app) searchDesktopPage() {
+	c := ui.Current()
+	ui.Column().Key("search-page").Style(style.Width(style.Fill), style.Height(style.Fill), style.MinHeight(0)).Children(func() {
+		a.searchDesktopHeader()
+		ui.DynamicOn(func() searchBodyKey {
+			r := a.route
+			return searchBodyKey{
+				rev:          a.viewRevision(),
+				query:        r.query,
+				kind:         r.kind,
+				size:         c.Size().Get(),
+				reduceMotion: c.Preferences().ReduceMotion,
+			}
+		}, func(searchBodyKey) { a.searchBody() })
+	})
+}
+
+func (a *app) searchBody() {
+	a.setPageScroll(nil)
 	r := a.route
-	a.searchHeader()
 	if r.query == "" {
 		a.searchHistory()
 		return

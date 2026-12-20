@@ -45,33 +45,72 @@ func (a *app) searchTab(kind qqmusic.SearchType) {
 	}
 }
 
-func (a *app) searchHeader() {
-	if a.mobile {
-		a.mobileSearchTabs()
-		return
-	}
+var searchHeaderMotion = ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut}
+
+type searchTabsKey struct {
+	shown bool
+	kind  qqmusic.SearchType
+}
+
+func (a *app) searchDesktopHeader() {
+	c := ui.Current()
 	p := a.pal
-	top, _ := pageInsets(ui.Current())
-	ui.Box().Style(s.Height(top))
-	if a.route.query == "" {
-		return
-	}
-	ui.Row().Style(s.Padding(6, pagePad, 10, pagePad), s.Align(s.Center), s.Gap(6)).Children(func() {
-		for _, tab := range searchKinds {
-			if tab.kind == searchMine {
-				ui.Box().Style(s.Width(1), s.Height(16), s.Background(p.hairline), s.Margin(0, 6))
-			}
-			selected := a.route.kind == tab.kind
-			b := ui.ButtonBase().Label(tab.label).AccessSelected(selected).FocusRing(false).Style(s.Padding(7, 13), s.Radius(16), s.Hover(s.Background(p.hover)), s.TextColor(p.muted),
-				ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 150 * time.Millisecond}, Colors: true}))
-			if selected {
-				b.Style(s.Background(p.accent.Alpha(.12)), s.TextColor(radixGreen(p.dark, 11)))
-			}
-			b.Children(func() { ui.Text(tab.label).Style(s.FontSize(14), s.FontWeight(600)) })
-			b.OnClick(a.action(func() { a.searchTab(tab.kind) }))
+	fade := ui.AnimateTo(func() float32 {
+		a.viewRevision()
+		if a.route.query == "" {
+			return 1
 		}
+		return 0
+	}, searchHeaderMotion)
+	ui.Column().Key("search-header").Style(s.Width(s.Fill), s.NoShrink(true)).Children(func() {
+		ui.Box().Style(s.Height(func() s.Length {
+			top, _ := pageInsets(c)
+			return s.Px(top + pageGap)
+		}))
+		ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Padding(0, pagePad, 0, pagePad)).Children(func() {
+			ui.Box().Key("search-title").Style(
+				s.AlignSelf(s.Start),
+				s.Collapse(func() bool {
+					a.viewRevision()
+					return a.route.query != ""
+				}),
+				ui.Animate(&ui.Transition{Animation: searchHeaderMotion}),
+				ui.LiveOpacity(fade),
+			).Children(func() {
+				ui.Text("搜索").Style(s.FontSize(30), s.FontWeight(700), s.LetterSpacing(-0.6), s.Padding(0, 0, 16, 0))
+			})
+			ui.Row().Key("search-field-row").Style(s.Width(s.Fill), s.MaxWidth(540), s.MinWidth(0), s.AlignSelf(s.Start), s.Align(s.Center)).Children(func() {
+				// Sibling focus target outside search-field so submitting/Escaping clears its FocusWithin ring.
+				ui.Box().Focusable().FocusRing(false).Ref(&a.searchFocus).Style(s.Width(0), s.Height(0))
+				a.searchField()
+			})
+			ui.DynamicOn(func() searchTabsKey {
+				a.viewRevision()
+				r := a.route
+				return searchTabsKey{shown: r.query != "", kind: r.kind}
+			}, func(key searchTabsKey) {
+				if !key.shown {
+					return
+				}
+				ui.Row().Key("search-tabs").Style(s.Padding(16, 0, 12, 0), s.Align(s.Center), s.Gap(6)).Children(func() {
+					for _, tab := range searchKinds {
+						if tab.kind == searchMine {
+							ui.Box().Style(s.Width(1), s.Height(16), s.Background(p.hairline), s.Margin(0, 6))
+						}
+						selected := key.kind == tab.kind
+						b := ui.ButtonBase().Label(tab.label).AccessSelected(selected).FocusRing(false).Style(s.Padding(7, 13), s.Radius(16), s.Hover(s.Background(p.hover)), s.TextColor(p.muted),
+							ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 150 * time.Millisecond}, Colors: true}))
+						if selected {
+							b.Style(s.Background(p.accent.Alpha(.12)), s.TextColor(radixGreen(p.dark, 11)))
+						}
+						b.Children(func() { ui.Text(tab.label).Style(s.FontSize(14), s.FontWeight(600)) })
+						b.OnClick(a.action(func() { a.searchTab(tab.kind) }))
+					}
+				})
+			})
+		})
+		ui.Box().Style(s.Height(1), s.Background(p.hairline), ui.LiveOpacity(edgeShown(a.topEdge)))
 	})
-	ui.Box().Style(s.Height(1), s.Background(p.hairline), ui.LiveOpacity(edgeShown(a.topEdge)))
 }
 
 func (a *app) searchHistory() {
@@ -81,7 +120,6 @@ func (a *app) searchHistory() {
 	if len(hot) > 20 {
 		hot = hot[:20]
 	}
-	a.setPageScroll(nil)
 	if len(history) == 0 && len(hot) == 0 {
 		return
 	}
@@ -146,7 +184,7 @@ func (a *app) searchHistory() {
 			})
 		})
 	}
-	padding := s.Padding(pageGap, pagePad-12, playerBarHeight, pagePad-12)
+	padding := s.Padding(28, pagePad-12, playerBarHeight, pagePad-12)
 	if a.mobile {
 		padding = a.mobileSearchHistoryPadding()
 	}
