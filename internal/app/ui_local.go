@@ -81,7 +81,7 @@ func (a *app) localHeader(rows []localTrack, size int64) {
 				})
 			})
 			ui.Spacer()
-			segmented(&a.route.tab, a.action(func() {}), "已下载", "已缓存", "本地音乐")
+			settingSegmentsSlide(&a.route.tab, &a.localTabSlide, a.action(func() {}), "已下载", "已缓存", "本地音乐")
 		})
 		ui.Row().Style(s.Gap(10), s.Align(s.Center), s.Wrap(true)).Children(func() {
 			disabled := len(rows) == 0

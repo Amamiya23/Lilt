@@ -237,6 +237,7 @@ type app struct {
 	settingsWin                   *mygo.Window
 	settingsPane                  ui.Element
 	appearanceSlide               segmentSlide
+	localTabSlide                 segmentSlide
 	cacheUsed                     int64  // the bytes the song cache takes, -1 until measured
 	cacheDirError                 string // a directory selection that could not be applied
 	cacheMoving                   bool
