@@ -344,6 +344,47 @@ func TestCurrentEntryTogglesPlayback(t *testing.T) {
 	}
 }
 
+// Clicking locate on a rebuilt collection page keeps its scroll target and scrolls to the current song.
+func TestLocateButtonSurvivesPageRebuild(t *testing.T) {
+	for _, mobile := range []bool{false, true} {
+		t.Run(fmt.Sprintf("mobile=%v", mobile), func(t *testing.T) {
+			a := newTestApp()
+			a.settings = defaultSettings()
+			a.mobile = mobile
+			tracks := make([]qqmusic.Track, 150)
+			for i := range tracks {
+				tracks[i] = qqmusic.Track{ID: int64(i + 1), Name: fmt.Sprintf("定位曲目%03d", i+1), Duration: 200000}
+			}
+			pl := qqmusic.Playlist{ID: 7, Name: "测试歌单", Tracks: tracks, TrackCount: len(tracks)}
+			a.playlists[7] = &pl
+			a.route = route{page: pageLibrary}
+			a.open(route{page: pagePlaylist, id: 7})
+			a.pl.Cue([]qqmusic.Track{tracks[89], {ID: 999, Name: "下一首", Duration: 200000}})
+			w, h := float32(1200), float32(800)
+			if mobile {
+				w, h = 390, 844
+			}
+			tt := ui.NewTester(a.view, w, h)
+			defer tt.Close()
+			tt.Advance(time.Second)
+			tt.Frame()
+			a.refreshView()
+			tt.Frame()
+			tt.Frame()
+			if err := tt.Click("定位当前歌曲"); err != nil {
+				t.Fatal(err)
+			}
+			for range 90 {
+				tt.Advance(16 * time.Millisecond)
+				tt.Frame()
+			}
+			if row, ok := tt.Find(tracks[89].Name); !ok || row.Y < 0 || row.Y+row.H > h {
+				t.Fatalf("located track not visible: %+v, found %v", row, ok)
+			}
+		})
+	}
+}
+
 // Locating a distant current song scrolls to it smoothly, including while
 // paused, without replacing its queue or changing playback or progress.
 func TestLocateCurrentTrack(t *testing.T) {
@@ -411,9 +452,30 @@ func TestLocateCurrentTrack(t *testing.T) {
 			if r, ok := tt.Find(tracks[tc.current].Name); !tc.reduced && ok && math.Abs(float64(r.Y+r.H/2-(insets[0]+800-insets[1])/2)) < 2 {
 				t.Fatal("locating jumped to the destination without a transition")
 			}
+			prev := state.scroll.Y()
+			var travel float32
+			quiet := 0
 			for range 90 {
 				tt.Advance(16 * time.Millisecond)
 				tt.Frame()
+				y := state.scroll.Y()
+				dy := y - prev
+				if abs32(dy) <= 0.5 {
+					quiet++
+					continue
+				}
+				if quiet >= 6 && abs32(dy) > 1 {
+					t.Fatalf("locating settled then jumped %v px", dy)
+				}
+				quiet = 0
+				if abs32(dy) > 1 {
+					if travel == 0 {
+						travel = dy
+					} else if travel > 0 && dy < -1 || travel < 0 && dy > 1 {
+						t.Fatalf("locating reversed direction mid-scroll: moved %v then %v", travel, dy)
+					}
+					prev = y
+				}
 			}
 			r, ok := tt.Find(tracks[tc.current].Name)
 			if !ok || r.Y < insets[0] || r.Y+r.H > 800-insets[1] {

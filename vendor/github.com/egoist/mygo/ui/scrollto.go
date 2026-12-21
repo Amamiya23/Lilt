@@ -259,6 +259,9 @@ func (e *engine) scrollOffset(xe *nodeExt) (x, y float32) {
 		return o.ownScroll()
 	}
 	if v := virtualList(xe); v != nil {
+		if g, ok := v.(interface{ glideOffset() float64 }); ok {
+			return 0, float32(g.glideOffset())
+		}
 		off, _, _ := v.bar()
 		return 0, float32(off)
 	}

@@ -435,11 +435,15 @@ func (a *app) trackRowsWithKey(key any, state *listScrollState, tracks []qqmusic
 		}
 	}).EstimatedRowHeight(rowHeight).Style(style.Grow(1), style.Padding(top, a.listInset(), bottom, a.listInset()))
 	view := list.Element.Key(key).TrackScroll(scroll).ScrollbarInsets(style.Pad(top, 0, bottom, 0))
+	state.mount++
+	mount := state.mount
 	state.visible = list.Visible
 	state.bounds = view.Bounds
 	state.scrollTo = list.ScrollTo
 	ui.OnCleanup(func() {
-		state.visible, state.bounds, state.scrollTo = nil, nil, nil
+		if state.mount == mount {
+			state.visible, state.bounds, state.scrollTo = nil, nil, nil
+		}
 	})
 	allowHover = scrollHoverAllowed(view, scroll.Y)
 	glide = hoverGlide(view, quietHoverTint(p), 10, listHoverGlideDuration, top, bottom)

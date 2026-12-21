@@ -18,8 +18,11 @@ type rowHeights struct {
 	// ids are the indexes of the blocks with measured rows, in order.
 	ids    []int
 	blocks []*heights
-	// def is the estimate while no row is measured.
+	// def is the typical height, when EstimatedRowHeight set it; until
+	// rows are measured, or where a typical height is wanted.
 	def float64
+	// hasDef says EstimatedRowHeight set def.
+	hasDef bool
 	// psum and pcount sum the heights and the counts of measured rows of
 	// the blocks before each, up to date unless dirty.
 	psum   []float64
@@ -96,6 +99,50 @@ func (hs *rowHeights) knownHeight(i int, gen uint32, width float32) (float64, bo
 		}
 	}
 	return 0, false
+}
+
+// typicalHeight returns row i's height if measured, else the typical height
+// when EstimatedRowHeight set one, rather than the average of measured rows
+// that one tall row can skew.
+func (hs *rowHeights) typicalHeight(i int) float64 {
+	if k, ok := hs.block(i / heightBlock); ok {
+		if blk := hs.blocks[k]; blk.known&(1<<(i%heightBlock)) != 0 {
+			return float64(blk.h[i%heightBlock])
+		}
+	}
+	if hs.hasDef {
+		return hs.def
+	}
+	return hs.estimate()
+}
+
+// topTypical returns where row i starts like top, taking unmeasured rows to
+// have the typical height when EstimatedRowHeight set one rather than the
+// average of measured rows.
+func (hs *rowHeights) topTypical(i int, gap float64) float64 {
+	i = max(0, min(i, hs.n))
+	est := hs.estimate()
+	if hs.hasDef {
+		est = hs.def
+	} else {
+		return hs.top(i, gap)
+	}
+	b, j := i/heightBlock, i%heightBlock
+	k, ok := hs.block(b)
+	y := hs.psum[k] + float64(b*heightBlock-hs.pcount[k])*est
+	if ok {
+		blk := hs.blocks[k]
+		for at := range j {
+			if blk.known&(1<<at) != 0 {
+				y += float64(blk.h[at])
+			} else {
+				y += est
+			}
+		}
+	} else {
+		y += float64(j) * est
+	}
+	return y + float64(i)*gap
 }
 
 // height returns the height of row i, measured or estimated.

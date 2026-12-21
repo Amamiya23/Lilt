@@ -17,6 +17,7 @@ type listScrollState struct {
 	visible      func() (int, int)
 	bounds       func() ui.Rect
 	scrollTo     func(int, s.Alignment, ...ui.Animation)
+	mount        uint64
 }
 
 func (state *listScrollState) scrollState() *ui.ScrollState {
@@ -73,24 +74,15 @@ func (a *app) locateTrackButton(state *listScrollState, index int, header ui.Rea
 		if direction < 0 {
 			tip = "定位上方的当前歌曲"
 		}
-		dark := a.pal.dark
-		shadow, bg := radixInk.Alpha(0.10), radixSage(false, 1).Alpha(0.86)
-		if dark {
-			shadow, bg = radixBlack(5), radixSage(true, 2).Alpha(0.86)
-		}
 		_, bottom := a.insets()
 		in := s.Transform{Y: 6, Scale: 0.92}
-		hover := s.Of(s.Background(radixGreen(dark, 2).Alpha(0.94)), s.BorderColor(radixGreen(dark, 6).Alpha(0.85)))
 		button := ui.ButtonBase().Key("locate-track").Style(
 			s.Position(s.Absolute), s.Right(20), s.Bottom(bottom+20), s.Width(36), s.Height(36),
-			s.Radius(999), s.Align(s.Center), s.Justify(s.Center), s.TextColor(radixGreen(dark, 11)),
-			s.Background(bg), s.BorderWidth(1), s.BorderColor(radixSage(dark, 6).Alpha(0.85)),
-			s.Shadow(s.BoxShadow{Y: 4, Blur: 14, Spread: -2, Color: shadow}),
-			s.Hover(hover), s.FocusVisible(hover),
-			s.Pressed(s.Background(radixGreen(dark, 4).Alpha(0.94)), s.BorderColor(radixGreen(dark, 7).Alpha(0.85)), s.Scale(0.94)),
+			s.Radius(999), s.Align(s.Center), s.Justify(s.Center), s.TextColor(radixGreen(a.pal.dark, 11)),
+			s.FocusVisible(s.BorderWidth(1.5), s.BorderColor(radixGreen(a.pal.dark, 8))),
 			s.Enter(s.Pose(in)), s.Exit(s.Pose(in)),
 			ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 140 * time.Millisecond}, Colors: true, Pose: true})).
-			FocusRing(false).Label("定位当前歌曲").Tooltip(tip).Material(glass.Blur{Radius: 14})
+			FocusRing(false).Label("定位当前歌曲").Tooltip(tip).Material(glass.Glass{Interactive: true})
 		button.Children(func() { ui.Icon(iconLocate).Style(s.Width(16), s.Height(16)) })
 		button.OnClick(func() {
 			scrollTo(index+1, s.Center, ui.Smooth)

@@ -547,7 +547,7 @@ func (l *ListElement[T, K]) MoveAnimation(a Animation) *ListElement[T, K] {
 // EstimatedRowHeight is how high the list takes rows it has not measured
 // to be, until it has measured some: the height of a typical row.
 func (l *ListElement[T, K]) EstimatedRowHeight(h float32) *ListElement[T, K] {
-	l.v.hs.def = float64(h)
+	l.v.hs.def, l.v.hs.hasDef = float64(h), true
 	return l
 }
 

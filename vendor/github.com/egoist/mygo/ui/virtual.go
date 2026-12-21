@@ -562,6 +562,39 @@ func (v *virtual[T, K]) reveal(y, h float32) {
 	}
 }
 
+// typicalTop returns where row i starts in the content, taking unmeasured
+// rows to have the typical height when EstimatedRowHeight set one rather than
+// the average of measured rows.
+func (v *virtual[T, K]) typicalTop(i int) float64 {
+	if v.fixed > 0 {
+		return v.top(i)
+	}
+	return v.hs.topTypical(i, float64(v.gap))
+}
+
+// typicalHeight returns row i's height, measured or typical.
+func (v *virtual[T, K]) typicalHeight(i int) float64 {
+	if v.fixed > 0 {
+		return v.height(i)
+	}
+	return v.hs.typicalHeight(i)
+}
+
+// typicalDistance is how far row to starts below row from, or above it when
+// to is before from, counting measured rows at their heights and others at
+// the typical row height.
+func (v *virtual[T, K]) typicalDistance(from, to int) float64 {
+	from = max(0, min(from, v.n))
+	to = max(0, min(to, v.n))
+	return v.typicalTop(to) - v.typicalTop(from)
+}
+
+// glideOffset is where the view is in the content, in the typical
+// coordinates glideTo aims in, for the engine to animate scrolls from.
+func (v *virtual[T, K]) glideOffset() float64 {
+	return v.typicalTop(v.anchor) + v.off
+}
+
 // glideTo scrolls to row i at align, as show does, gliding there as a
 // says: to where the heights known put it, the row landing where its own
 // put it as the glide ends.
@@ -571,27 +604,31 @@ func (v *virtual[T, K]) glideTo(i int, align style.Alignment, a []Animation) {
 		v.show(i, align)
 		return
 	}
-	off, total, view := v.bar()
-	top, h := v.top(i), v.height(i)
-	var y float64
+	_, total, view := v.bar()
+	// Measure from the anchor row instead of the top of the list, counting
+	// unmeasured rows at the typical height: the average of measured rows can
+	// be skewed by a tall header row, aiming a far glide past its target.
+	h := v.typicalHeight(i)
+	top := v.typicalDistance(v.anchor, i) - v.off
+	var delta float64
 	switch align {
 	case style.Start:
-		y = top
+		delta = top
 	case style.End:
-		y = top + h - view
+		delta = top + h - view
 	case style.Center:
-		y = top + h/2 - view/2
+		delta = top + h/2 - view/2
 	default:
 		switch {
-		case top < off:
-			y = top
-		case top+h > off+view:
-			y = min(top+h-view, top)
+		case top < 0:
+			delta = top
+		case top+h > view:
+			delta = min(top+h-view, top)
 		default:
 			return
 		}
 	}
-	y = max(0, min(y, total-view))
+	y := max(0, min(v.glideOffset()+delta, total-view))
 	e.scrollTo(v.id, 0, float32(y), a)
 	if m := e.ext[v.id].motion; m != nil && m.tracks[propScroll] != nil {
 		v.land, v.landRow, v.landKey, v.landAlign = m.tracks[propScroll], i, v.keyOf(v.at(i)), align

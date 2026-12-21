@@ -1,0 +1,182 @@
+diff --git a/ui/heights.go b/ui/heights.go
+index 736fdc4..73b8ea0 100644
+--- a/ui/heights.go
++++ b/ui/heights.go
+@@ -18,8 +18,11 @@ type rowHeights struct {
+ 	// ids are the indexes of the blocks with measured rows, in order.
+ 	ids    []int
+ 	blocks []*heights
+-	// def is the estimate while no row is measured.
++	// def is the typical height, when EstimatedRowHeight set it; until
++	// rows are measured, or where a typical height is wanted.
+ 	def float64
++	// hasDef says EstimatedRowHeight set def.
++	hasDef bool
+ 	// psum and pcount sum the heights and the counts of measured rows of
+ 	// the blocks before each, up to date unless dirty.
+ 	psum   []float64
+@@ -98,6 +101,50 @@ func (hs *rowHeights) knownHeight(i int, gen uint32, width float32) (float64, bo
+ 	return 0, false
+ }
+ 
++// typicalHeight returns row i's height if measured, else the typical height
++// when EstimatedRowHeight set one, rather than the average of measured rows
++// that one tall row can skew.
++func (hs *rowHeights) typicalHeight(i int) float64 {
++	if k, ok := hs.block(i / heightBlock); ok {
++		if blk := hs.blocks[k]; blk.known&(1<<(i%heightBlock)) != 0 {
++			return float64(blk.h[i%heightBlock])
++		}
++	}
++	if hs.hasDef {
++		return hs.def
++	}
++	return hs.estimate()
++}
++
++// topTypical returns where row i starts like top, taking unmeasured rows to
++// have the typical height when EstimatedRowHeight set one rather than the
++// average of measured rows.
++func (hs *rowHeights) topTypical(i int, gap float64) float64 {
++	i = max(0, min(i, hs.n))
++	est := hs.estimate()
++	if hs.hasDef {
++		est = hs.def
++	} else {
++		return hs.top(i, gap)
++	}
++	b, j := i/heightBlock, i%heightBlock
++	k, ok := hs.block(b)
++	y := hs.psum[k] + float64(b*heightBlock-hs.pcount[k])*est
++	if ok {
++		blk := hs.blocks[k]
++		for at := range j {
++			if blk.known&(1<<at) != 0 {
++				y += float64(blk.h[at])
++			} else {
++				y += est
++			}
++		}
++	} else {
++		y += float64(j) * est
++	}
++	return y + float64(i)*gap
++}
++
+ // height returns the height of row i, measured or estimated.
+ func (hs *rowHeights) height(i int) float64 {
+ 	if k, ok := hs.block(i / heightBlock); ok {
+diff --git a/ui/list.go b/ui/list.go
+index f28edb3..966af13 100644
+--- a/ui/list.go
++++ b/ui/list.go
+@@ -547,7 +547,7 @@ func (l *ListElement[T, K]) MoveAnimation(a Animation) *ListElement[T, K] {
+ // EstimatedRowHeight is how high the list takes rows it has not measured
+ // to be, until it has measured some: the height of a typical row.
+ func (l *ListElement[T, K]) EstimatedRowHeight(h float32) *ListElement[T, K] {
+-	l.v.hs.def = float64(h)
++	l.v.hs.def, l.v.hs.hasDef = float64(h), true
+ 	return l
+ }
+ 
+diff --git a/ui/scrollto.go b/ui/scrollto.go
+index b9dfcc6..c236b23 100644
+--- a/ui/scrollto.go
++++ b/ui/scrollto.go
+@@ -259,6 +259,9 @@ func (e *engine) scrollOffset(xe *nodeExt) (x, y float32) {
+ 		return o.ownScroll()
+ 	}
+ 	if v := virtualList(xe); v != nil {
++		if g, ok := v.(interface{ glideOffset() float64 }); ok {
++			return 0, float32(g.glideOffset())
++		}
+ 		off, _, _ := v.bar()
+ 		return 0, float32(off)
+ 	}
+diff --git a/ui/virtual.go b/ui/virtual.go
+index 661d640..8df04f2 100644
+--- a/ui/virtual.go
++++ b/ui/virtual.go
+@@ -562,6 +562,39 @@ func (v *virtual[T, K]) reveal(y, h float32) {
+ 	}
+ }
+ 
++// typicalTop returns where row i starts in the content, taking unmeasured
++// rows to have the typical height when EstimatedRowHeight set one rather than
++// the average of measured rows.
++func (v *virtual[T, K]) typicalTop(i int) float64 {
++	if v.fixed > 0 {
++		return v.top(i)
++	}
++	return v.hs.topTypical(i, float64(v.gap))
++}
++
++// typicalHeight returns row i's height, measured or typical.
++func (v *virtual[T, K]) typicalHeight(i int) float64 {
++	if v.fixed > 0 {
++		return v.height(i)
++	}
++	return v.hs.typicalHeight(i)
++}
++
++// typicalDistance is how far row to starts below row from, or above it when
++// to is before from, counting measured rows at their heights and others at
++// the typical row height.
++func (v *virtual[T, K]) typicalDistance(from, to int) float64 {
++	from = max(0, min(from, v.n))
++	to = max(0, min(to, v.n))
++	return v.typicalTop(to) - v.typicalTop(from)
++}
++
++// glideOffset is where the view is in the content, in the typical
++// coordinates glideTo aims in, for the engine to animate scrolls from.
++func (v *virtual[T, K]) glideOffset() float64 {
++	return v.typicalTop(v.anchor) + v.off
++}
++
+ // glideTo scrolls to row i at align, as show does, gliding there as a
+ // says: to where the heights known put it, the row landing where its own
+ // put it as the glide ends.
+@@ -571,27 +604,31 @@ func (v *virtual[T, K]) glideTo(i int, align style.Alignment, a []Animation) {
+ 		v.show(i, align)
+ 		return
+ 	}
+-	off, total, view := v.bar()
+-	top, h := v.top(i), v.height(i)
+-	var y float64
++	_, total, view := v.bar()
++	// Measure from the anchor row instead of the top of the list, counting
++	// unmeasured rows at the typical height: the average of measured rows can
++	// be skewed by a tall header row, aiming a far glide past its target.
++	h := v.typicalHeight(i)
++	top := v.typicalDistance(v.anchor, i) - v.off
++	var delta float64
+ 	switch align {
+ 	case style.Start:
+-		y = top
++		delta = top
+ 	case style.End:
+-		y = top + h - view
++		delta = top + h - view
+ 	case style.Center:
+-		y = top + h/2 - view/2
++		delta = top + h/2 - view/2
+ 	default:
+ 		switch {
+-		case top < off:
+-			y = top
+-		case top+h > off+view:
+-			y = min(top+h-view, top)
++		case top < 0:
++			delta = top
++		case top+h > view:
++			delta = min(top+h-view, top)
+ 		default:
+ 			return
+ 		}
+ 	}
+-	y = max(0, min(y, total-view))
++	y := max(0, min(v.glideOffset()+delta, total-view))
+ 	e.scrollTo(v.id, 0, float32(y), a)
+ 	if m := e.ext[v.id].motion; m != nil && m.tracks[propScroll] != nil {
+ 		v.land, v.landRow, v.landKey, v.landAlign = m.tracks[propScroll], i, v.keyOf(v.at(i)), align

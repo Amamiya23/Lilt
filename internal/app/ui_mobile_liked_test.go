@@ -78,9 +78,30 @@ func TestMobileLikedLocateCurrentTrack(t *testing.T) {
 	if err := tt.Click("定位当前歌曲"); err != nil {
 		t.Fatal(err)
 	}
+	prev := state.scroll.Y()
+	var travel float32
+	quiet := 0
 	for range 90 {
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
+		y := state.scroll.Y()
+		dy := y - prev
+		if abs32(dy) <= 0.5 {
+			quiet++
+			continue
+		}
+		if quiet >= 6 && abs32(dy) > 1 {
+			t.Fatalf("mobile locating settled then jumped %v px", dy)
+		}
+		quiet = 0
+		if abs32(dy) > 1 {
+			if travel == 0 {
+				travel = dy
+			} else if travel > 0 && dy < -1 || travel < 0 && dy > 1 {
+				t.Fatalf("mobile locating reversed direction mid-scroll: moved %v then %v", travel, dy)
+			}
+			prev = y
+		}
 	}
 	row, ok := tt.Find(tracks[45].Name)
 	if !ok || row.Y < 0 || row.Y+row.H > 844-80 {

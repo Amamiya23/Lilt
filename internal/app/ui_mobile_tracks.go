@@ -75,8 +75,8 @@ func (a *app) mobileLocateTrackButton(state *listScrollState, index int, header 
 		if header.Get() == 0 || height == 0 {
 			return 0
 		}
-		top, y := listTop(), rowTop()
-		if y+mobileTrackRowHeight <= top {
+		y := rowTop()
+		if y+mobileTrackRowHeight <= listTop() {
 			return -1
 		}
 		if y >= height-bottom {
@@ -87,22 +87,14 @@ func (a *app) mobileLocateTrackButton(state *listScrollState, index int, header 
 		if direction == 0 {
 			return
 		}
-		fill, rim := radixPaper.Alpha(0.90), radixSage(false, 6).Alpha(0.85)
-		shadow := s.BoxShadow{Y: 4, Blur: 14, Spread: -2, Color: radixInk.Alpha(0.12)}
-		if p.dark {
-			fill, rim = radixSage(true, 3).Alpha(0.90), white.Alpha(0.16)
-			shadow = s.BoxShadow{Y: 5, Blur: 16, Spread: -3, Color: radixInk.Alpha(0.32)}
-		}
 		off := s.Transform{Y: 6, Scale: 0.92}
 		button := ui.ButtonBase().Key("locate-track").Style(
 			s.Position(s.Absolute), s.Right(16), s.Bottom(func() float32 { _, bottom := a.insets(); return bottom + 6 }),
 			s.Width(44), s.Height(44), s.Radius(999), s.Align(s.Center), s.Justify(s.Center),
 			s.TextColor(radixGreen(p.dark, 11)),
-			s.Background(fill), s.BorderWidth(1), s.BorderColor(rim), s.Shadow(shadow),
-			s.Pressed(s.Background(radixGreen(p.dark, 3).Alpha(0.92)), s.BorderColor(radixGreen(p.dark, 6).Alpha(0.85)), s.Scale(0.94)),
 			s.Enter(s.Pose(off)), s.Exit(s.Pose(off)),
 			ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 140 * time.Millisecond}, Colors: true, Pose: true}),
-		).Label("定位当前歌曲").Material(glass.Blur{Radius: 18})
+		).Label("定位当前歌曲").Material(glass.Glass{Interactive: true})
 		button.Children(func() { ui.Icon(iconLocate).Style(s.Width(19), s.Height(19)) })
 		button.OnClick(func() { scrollTo(index+1, s.Center, ui.Smooth) })
 	})
