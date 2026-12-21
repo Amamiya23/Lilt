@@ -22,5 +22,6 @@ RELEASING.md
 !/.agents/skills/mygo-maintenance/
 /.codex/
 /.opencode/
+/.claude/
 /.trellis/
 /.gitattributes
