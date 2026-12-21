@@ -86,6 +86,8 @@ go tool mygo build -platform ios -o build/ios                     # iOS 真机 .
 - [qq-music-api](https://github.com/Rain120/qq-music-api)：提供登录、个人内容获取、歌曲播放等能力
 - [Linux DO](https://linux.do/) 社区
 
+> 特别感谢 [Reims-Go](https://github.com/Nwflower/Reims-Go) 与 [iDroid](https://github.com/tiann/iDroid) 让我更方便地完成 macOS 和 iOS 的测试。
+
 **本项目与 QQ 音乐官方无关，音乐版权归各权利人所有。**
 
 ## 许可证
