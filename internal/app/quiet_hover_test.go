@@ -254,7 +254,7 @@ func TestQuietHoverQueueOverlayDwell(t *testing.T) {
 		a.pal = paletteFor(c.Theme())
 		// An opaque placeholder lets us sample the veil independently of the capsule.
 		a.pal.hover = radixSage(false, 6)
-		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() { a.queueTracks(&list, &lastAt, a.pal, 0) })
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() { a.queueTracks(&list, &lastAt, a.pal, nil) })
 	}, 520, 420)
 	rest := tt.Image()
 	var row ui.Rect
@@ -301,7 +301,7 @@ func TestQuietHoverQueueGlide(t *testing.T) {
 	}
 	a.pl.Cue(tracks)
 	tt := ui.NewTester(func() {
-		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(radixSage(true, 1))).Children(func() { a.queuePane() })
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(radixSage(true, 1))).Children(func() { a.queuePane(func() float32 { return 0 }, func() bool { return true }) })
 	}, 520, 360)
 	tt.Advance(time.Second)
 	first, okFirst := tt.Find(tracks[4].Name)

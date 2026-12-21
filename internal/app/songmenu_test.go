@@ -203,7 +203,7 @@ func TestSongMenuPlayNext(t *testing.T) {
 						case "song shelf":
 							a.songShelf(&qqmusic.SongShelf{Title: "歌曲推荐", Tracks: tracks}, func() bool { return true })
 						case "queue":
-							a.queuePane()
+							a.queuePane(func() float32 { return 0 }, func() bool { return true })
 						case "more":
 							a.songMenu(&tracks[2], 20, a.pal.text)
 						}
@@ -299,7 +299,7 @@ func TestCurrentEntryTogglesPlayback(t *testing.T) {
 					case "song shelf":
 						a.songShelf(&qqmusic.SongShelf{Title: "歌曲推荐", Tracks: listed}, func() bool { return true })
 					case "queue":
-						a.queuePane()
+						a.queuePane(func() float32 { return 0 }, func() bool { return true })
 					}
 				})
 			}

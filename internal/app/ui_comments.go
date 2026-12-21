@@ -172,7 +172,9 @@ func count(n int) string {
 }
 
 // commentsPane lists the hot comments and pages in the latest ones as they enter view.
-func (a *app) commentsPane(tr *qqmusic.Track) {
+// spriteTop is the cover's top edge in the pane, which the list pads its
+// content by so its first heading rests level with the cover.
+func (a *app) commentsPane(tr *qqmusic.Track, spriteTop func() float32) {
 	cs := a.commentsFor(tr)
 	type emptyState struct {
 		hasRows, loading bool
@@ -188,11 +190,13 @@ func (a *app) commentsPane(tr *qqmusic.Track) {
 	}, func(state emptyState) {
 		switch {
 		case state.hasRows:
-			a.commentList(cs)
+			a.commentList(cs, spriteTop)
 		case state.loading:
-			ui.Column().Style(style.Grow(1), style.Padding(4, 8, 0, 0), style.Gap(2)).Children(func() {
+			ui.Column().Style(style.Grow(1), style.Dynamic(func() style.Attr {
+				return style.Padding(spriteTop(), 8, 0, 0)
+			}), style.Gap(2)).Children(func() {
 				s := npShimmer()
-				s.text(13, 1.3).Style(style.Width(56), style.Margin(18, 12, 6, 12))
+				s.text(13, 1.3).Style(style.Width(56), style.Margin(0, 12, 6, 12))
 				commentSkeleton(s, 6)
 			})
 		default:
@@ -209,7 +213,7 @@ func (a *app) commentsPane(tr *qqmusic.Track) {
 	})
 }
 
-func (a *app) commentList(cs *commentState) {
+func (a *app) commentList(cs *commentState, spriteTop func() float32) {
 	now := ui.Current().Now()
 	if cs.scroll == nil {
 		cs.scroll = ui.NewScrollState()
@@ -217,14 +221,22 @@ func (a *app) commentList(cs *commentState) {
 	commentID := func(cm qqmusic.Comment) int64 { return cm.ID }
 	row := func(cm qqmusic.Comment) { a.commentRow(&cm, now) }
 	a.npPaneEdges("comments", cs.scroll, func() ui.Element {
-		view := ui.ScrollView().Key("comments").ScrollbarStyle(glassScrollbarStyle()).Style(style.Grow(1), style.Padding(4, 8, 48, 0)).TrackScroll(cs.scroll)
+		view := ui.ScrollView().Key("comments").ScrollbarStyle(glassScrollbarStyle()).Style(style.Grow(1), style.Dynamic(func() style.Attr {
+			return style.Padding(spriteTop(), 8, 48, 0)
+		})).TrackScroll(cs.scroll)
 		view.Children(func() {
+			hotShown := func() bool { a.viewRevision(); a.commentsRevision(); return len(cs.hot) > 0 }
 			ui.Column().Style(style.Gap(2)).Children(func() {
-				ui.Show(func() bool { a.viewRevision(); a.commentsRevision(); return len(cs.hot) > 0 }, func() {
-					commentHeading(func() string { return "精彩评论" })
+				ui.Show(hotShown, func() {
+					commentHeading(func() string { return "精彩评论" }, func() float32 { return 0 })
 					ui.For(func() []qqmusic.Comment { a.viewRevision(); a.commentsRevision(); return cs.hot }, commentID, row)
 				})
-				commentHeading(func() string { a.viewRevision(); a.commentsRevision(); return "最新评论 " + count(cs.total) })
+				commentHeading(func() string { a.viewRevision(); a.commentsRevision(); return "最新评论 " + count(cs.total) }, func() float32 {
+					if hotShown() {
+						return 18
+					}
+					return 0
+				})
 				ui.For(func() []qqmusic.Comment { a.viewRevision(); a.commentsRevision(); return cs.latest }, commentID, row)
 				ui.Show(func() bool { a.viewRevision(); a.commentsRevision(); return cs.loading }, func() { commentSkeleton(npShimmer(), 2) })
 				foot := ui.Row().Key("foot").Style(style.Height(56), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
@@ -253,8 +265,11 @@ func (a *app) commentList(cs *commentState) {
 	})
 }
 
-func commentHeading(title func() string) {
-	ui.Text(title).Style(style.FontSize(13), style.FontWeight(700), style.TextColor(white.Alpha(0.55)), style.LetterSpacing(0.2), style.Padding(18, 12, 6, 12))
+// commentHeading is a section title; top is its top padding, 0 for the first
+// heading so it rests level with the cover.
+func commentHeading(title func() string, top func() float32) {
+	ui.Text(title).Style(style.FontSize(13), style.FontWeight(700), style.TextColor(white.Alpha(0.55)), style.LetterSpacing(0.2),
+		style.Dynamic(func() style.Attr { return style.Padding(top(), 12, 6, 12) }))
 }
 
 // commentRow is a comment: who wrote it, what, and what it replies to,

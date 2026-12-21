@@ -459,11 +459,7 @@ func (a *app) nowPlayingBody(track func() *qqmusic.Track, selectedPane func() in
 		paneSize := pane.Size()
 		pane.Children(func() {
 			spriteTop := ui.NewSignal(float32(16))
-			ui.Show(func() bool {
-				return selectedPane() != paneLyrics
-			}, func() {
-				ui.Box().Style(mygostyle.Height(spriteTop.Get))
-			})
+			paneReady := ui.NewSignal(false)
 			// The pane aligns with the cover after their first layout.
 			layout := ui.OnFrame(func(ui.Frame) bool {
 				if pane.LayoutBounds().H <= 0 || leftSize.Peek().Height <= 0 {
@@ -473,6 +469,7 @@ func (a *app) nowPlayingBody(track func() *qqmusic.Track, selectedPane func() in
 				top := max(rawTop, 16)
 				a.npPaneTop = top
 				spriteTop.Set(top)
+				paneReady.Set(true)
 				return false
 			})
 			ui.Effect(func() { leftSize.Get(); paneSize.Get(); spriteTop.Get(); layout.Start() })
@@ -489,13 +486,13 @@ func (a *app) nowPlayingBody(track func() *qqmusic.Track, selectedPane func() in
 			}, func(parts paneContent) {
 				switch parts.kind {
 				case paneQueue:
-					a.queuePane()
+					a.queuePane(spriteTop.Get, paneReady.Get)
 				case paneLyrics:
 					if parts.track != nil {
 						a.lyricsPaneIn(parts.track, w, h, spriteTop.Get)
 					}
 				case paneComments:
-					a.commentsPane(parts.track)
+					a.commentsPane(parts.track, spriteTop.Get)
 				}
 			})
 		})
@@ -522,10 +519,10 @@ func npSideX(w float32) float32 {
 const npTabsHeight = 28
 
 // Desktop Now Playing panes dissolve their content into the backdrop at their
-// top and foot. Queue and comments have no clearance above their first row,
-// so their edges appear only while content is clipped there.
+// top and foot. The top fade appears only once a pane scrolls off its cover-
+// aligned rest position, so at rest its first row or heading stays crisp.
 const (
-	npPaneFadeTop    float32 = 40
+	npPaneFadeTop    float32 = 48
 	npPaneFadeBottom float32 = 60
 	npPaneFadeRamp   float32 = 24
 )
@@ -1386,22 +1383,33 @@ func lyricsFollowButton(up func() bool, frameSize ui.Reader[ui.Size]) ui.Element
 }
 
 // Desktop queue rows: their height, gap and the pane's top padding, for
-// landing the current row clear of the top edge fade.
+// landing the current row level with the cover beside it.
 const (
 	queuePaneRowHeight float32 = 58
 	queuePaneRowGap    float32 = 2
-	queuePaneTopPad    float32 = 8
 )
 
+// queueLanding aligns the Now Playing queue pane with the cover beside it:
+// topPad is the pane's top padding (the cover's top edge), clear is the
+// height of the pane's top edge fade so a short window still lands the
+// current row below it, and ready reports whether that top has settled.
+type queueLanding struct {
+	topPad func() float32
+	clear  float32
+	ready  func() bool
+}
+
 // queuePane lists the whole queue in play order.
-func (a *app) queuePane() {
+func (a *app) queuePane(spriteTop func() float32, ready func() bool) {
 	if a.queueList == nil {
 		a.queueList = ui.NewScrollState()
 	}
 	a.npPaneEdges("queue", a.queueList, func() ui.Element {
 		return a.queueTracks(&a.queueList, &a.queueAt, palette{
 			dark: true, glass: true, text: white, muted: white.Alpha(0.55), faint: white.Alpha(0.4), hover: white.Alpha(0.08),
-		}, npPaneFadeTop).Style(mygostyle.Padding(queuePaneTopPad, 0, 40, 0))
+		}, &queueLanding{topPad: spriteTop, clear: npPaneFadeTop, ready: ready}).Style(mygostyle.Dynamic(func() mygostyle.Attr {
+			return mygostyle.Padding(spriteTop(), 0, 40, 0)
+		}))
 	})
 }
 
@@ -1411,9 +1419,10 @@ type playingQueueRow struct {
 }
 
 // queueTracks shares the queue between the page and its floating panel.
-// edgeClear, when positive, leaves room above the current row on entry for
-// the Now Playing pane's top edge fade.
-func (a *app) queueTracks(scroll **ui.ScrollState, lastAt *int, p palette, edgeClear float32) ui.Element {
+// land, when not nil, aligns the Now Playing pane's top padding with the
+// cover and lands the current row there (or below the top fade on a short
+// window) on entry.
+func (a *app) queueTracks(scroll **ui.ScrollState, lastAt *int, p palette, land *queueLanding) ui.Element {
 	pl := a.pl
 	if *scroll == nil {
 		*scroll = ui.NewScrollState()
@@ -1536,22 +1545,28 @@ func (a *app) queueTracks(scroll **ui.ScrollState, lastAt *int, p palette, edgeC
 	ui.Effect(func() {
 		a.viewRevision()
 		_, at := pl.PlayOrder()
-		if at >= 0 && at != *lastAt {
-			align := mygostyle.Alignment(0)
-			if *lastAt < 0 {
-				align = mygostyle.Start
-				if edgeClear > 0 {
-					// Land the current row below the top edge fade rather than
-					// flush with it, where the fade would wash out the row.
-					target := max(0, float32(at)*(queuePaneRowHeight+queuePaneRowGap)+queuePaneTopPad-edgeClear)
-					(*scroll).ScrollTo(0, target)
-					*lastAt = at
-					return
-				}
-			}
-			list.ScrollTo(at, align)
-			*lastAt = at
+		if at < 0 || at == *lastAt {
+			return
 		}
+		if *lastAt < 0 {
+			if land != nil {
+				if land.ready != nil && !land.ready() {
+					return // Wait for the cover's top to settle before landing on it.
+				}
+				// Land the current row level with the cover top, but clear of
+				// the top edge fade when the cover sits close to the pane top.
+				top := max(0, land.topPad())
+				target := float32(at)*(queuePaneRowHeight+queuePaneRowGap) + top - max(top, land.clear)
+				(*scroll).ScrollTo(0, max(0, target))
+				*lastAt = at
+				return
+			}
+			list.ScrollTo(at, mygostyle.Start)
+			*lastAt = at
+			return
+		}
+		list.ScrollTo(at, 0)
+		*lastAt = at
 	})
 	return view
 }

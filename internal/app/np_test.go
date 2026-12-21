@@ -88,8 +88,67 @@ func TestQueueStaysAsATrackIsPlayed(t *testing.T) {
 	}
 }
 
-// Entering the desktop queue on a later current song leaves that row below the top edge fade instead of washing it out.
-func TestQueueEntryKeepsCurrentRowClearOfTopFade(t *testing.T) {
+// Entering the desktop queue on a later current song lands that row level with the cover top, with the row before it showing in the reclaimed space above.
+func TestQueueEntryAlignsCurrentRowWithCover(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		w, h int
+	}{
+		{"regular", 1200, 800},
+		{"short", 860, 560},
+		{"tiny", 860, 360},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := newTestApp()
+			a.settings = defaultSettings()
+			var tracks []qqmusic.Track
+			for i := range 30 {
+				tracks = append(tracks, qqmusic.Track{ID: int64(i + 1), Name: fmt.Sprintf("歌%02d", i), Duration: 200000})
+			}
+			a.pl.Cue(tracks)
+			a.pl.Jump(5)
+			a.nowPlaying, a.npPane = true, paneQueue
+			tt := ui.NewTester(a.view, float32(tc.w), float32(tc.h))
+			tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+			tt.Frame()
+			tt.Advance(time.Second)
+			tt.Frame()
+			if a.queueList.Y() <= 0 {
+				t.Fatalf("queue did not scroll to the current row: y=%v", a.queueList.Y())
+			}
+			next, ok := tt.Find("歌06")
+			if !ok {
+				t.Fatal("missing row after the current one")
+			}
+			prev, ok := tt.Find("歌04")
+			if !ok {
+				t.Fatal("missing row before the current one")
+			}
+			cover, ok := tt.Find("专辑封面")
+			if !ok {
+				t.Fatal("missing cover beside the queue")
+			}
+			currentTop := next.Y - (queuePaneRowHeight + queuePaneRowGap)
+			if a.npPaneTop >= npPaneFadeTop {
+				if off := currentTop - cover.Y; off < -1 || off > 1 {
+					t.Fatalf("current row top is %v from the cover top %v, want aligned", currentTop, cover.Y)
+				}
+			} else {
+				// The cover sits below the pane top, up to the 16 DIP clamp:
+				// the row lands at the top fade's foot, clear of the fade.
+				if diff := currentTop - cover.Y; diff < npPaneFadeTop-16-1 {
+					t.Fatalf("current row top is only %v below the cover top, want clear of the %v top fade", diff, npPaneFadeTop)
+				}
+			}
+			if prev.Y >= cover.Y {
+				t.Fatalf("row above the current one starts at %v, not above the cover top %v", prev.Y, cover.Y)
+			}
+		})
+	}
+}
+
+// A resize after the queue entry landed must not re-land the current row over the listener's own scrolling.
+func TestQueueEntryLeavesLaterScrollAlone(t *testing.T) {
 	a := newTestApp()
 	a.settings = defaultSettings()
 	var tracks []qqmusic.Track
@@ -104,27 +163,78 @@ func TestQueueEntryKeepsCurrentRowClearOfTopFade(t *testing.T) {
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Frame()
-	if a.queueList.Y() <= 0 {
-		t.Fatalf("queue did not scroll to the current row: y=%v", a.queueList.Y())
+	landed := a.queueList.Y()
+	if landed <= 0 {
+		t.Fatalf("queue did not land on the current row: y=%v", landed)
 	}
-	next, ok := tt.Find("歌06")
-	if !ok {
-		t.Fatal("missing row after the current one")
+	tt.Scroll(ui.Point{X: 900, Y: 400}, 0, 120)
+	tt.Frame()
+	scrolled := a.queueList.Y()
+	if scrolled <= landed+1 {
+		t.Fatalf("user scroll did not move the queue: y=%v", scrolled)
 	}
-	prev, ok := tt.Find("歌04")
-	if !ok {
-		t.Fatal("missing row before the current one")
+	// Resizing narrows the cover and moves its top, updating the pane's top padding.
+	tt.Resize(900, 900)
+	tt.Frame()
+	tt.Advance(200 * time.Millisecond)
+	tt.Frame()
+	if got := a.queueList.Y(); abs32(got-scrolled) > 1 {
+		t.Fatalf("queue moved from %v to %v after resize, want the user's scroll kept", scrolled, got)
 	}
-	cover, ok := tt.Find("专辑封面")
-	if !ok {
-		t.Fatal("missing cover beside the queue")
-	}
-	currentTop := next.Y - (queuePaneRowHeight + queuePaneRowGap)
-	if offset := currentTop - cover.Y; offset < npPaneFadeTop-2 {
-		t.Fatalf("current row top is %v below the pane top, want at least %v", offset, npPaneFadeTop)
-	}
-	if bottom := prev.Y + queuePaneRowHeight - cover.Y; bottom > npPaneFadeTop+2 {
-		t.Fatalf("row above the current one reaches %v below the pane top, want clipped within the %v fade", bottom, npPaneFadeTop)
+}
+
+// The comments pane pads its content to the cover top, so its first heading rests level with the cover and later sections keep their spacing.
+func TestCommentsHeadingAlignsWithCoverTop(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		hot   []qqmusic.Comment
+		first string
+		next  string
+	}{
+		{"hot", []qqmusic.Comment{{ID: 1, Content: "热门评论"}}, "精彩评论", "最新评论 2"},
+		{"latest only", nil, "最新评论 2", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := newTestApp()
+			a.settings = defaultSettings()
+			tr := qqmusic.Track{ID: 7, Name: "宝船", Duration: 200000}
+			a.pl.Cue([]qqmusic.Track{tr})
+			a.pl.SetLyrics(nil)
+			a.comments = commentState{
+				track: tr.ID, loaded: true, total: 2, hot: tc.hot,
+				latest: []qqmusic.Comment{{ID: 2, Content: "最新评论内容"}},
+			}
+			a.nowPlaying, a.npPane = true, paneComments
+			tt := ui.NewTester(a.view, 1200, 800)
+			tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+			tt.Frame()
+			tt.Advance(time.Second)
+			tt.Frame()
+			first, ok := tt.Find(tc.first)
+			if !ok {
+				t.Fatalf("missing heading %q", tc.first)
+			}
+			cover, ok := tt.Find("专辑封面")
+			if !ok {
+				t.Fatal("missing cover beside the comments")
+			}
+			if off := first.Y - cover.Y; off < -1 || off > 1 {
+				t.Fatalf("first heading top is %v from the cover top %v, want aligned", first.Y, cover.Y)
+			}
+			if tc.next != "" {
+				next, ok := tt.Find(tc.next)
+				if !ok {
+					t.Fatalf("missing heading %q", tc.next)
+				}
+				if next.Y <= first.Y+first.H {
+					t.Fatalf("second heading at %v did not follow the first ending at %v", next.Y, first.Y+first.H)
+				}
+				// The latest heading keeps its regular 18 DIP top padding below the hot section.
+				if next.H-first.H < 17 || next.H-first.H > 19 {
+					t.Fatalf("second heading height %v differs from the first %v by %v, want its 18 DIP top padding", next.H, first.H, next.H-first.H)
+				}
+			}
+		})
 	}
 }
 
@@ -247,7 +357,7 @@ func TestNowPlayingCommentPagination(t *testing.T) {
 			t.Fatal("评论分页请求未完成")
 		}
 	}
-	tt := ui.NewTester(func() { a.commentsPane(&tr) }, 640, 420)
+	tt := ui.NewTester(func() { a.commentsPane(&tr, func() float32 { return 4 }) }, 640, 420)
 	apply()
 	tt.Frame()
 	if a.comments.loading || len(a.comments.latest) != 30 || !tt.HasText("第 1 条评论") {
