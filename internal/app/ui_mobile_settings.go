@@ -247,7 +247,7 @@ func (a *app) mobileSettings() {
 						if flow.Peek() {
 							cfg.setBackdropStyle(backdropFlow)
 						} else {
-							cfg.setBackdropStyle(backdropFrosted)
+							cfg.setBackdropStyle(backdropStill)
 						}
 						save()
 					}).Children(func() {

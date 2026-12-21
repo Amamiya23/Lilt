@@ -23,7 +23,7 @@ func backdropTestView(art *artwork, tint s.Color, style string) *ui.Tester {
 
 // HiDPI backdrops keep native 1:1 physical pixel size for dither/grain fidelity while capping outgoing trails on rapid skips.
 func TestBackdropCapsTexturesDuringRapidSkips(t *testing.T) {
-	for _, mode := range []string{backdropFrosted, backdropFlow} {
+	for _, mode := range []string{backdropStill, backdropFlow} {
 		t.Run(mode, func(t *testing.T) {
 			a := newTestApp()
 			a.settings.setBackdropStyle(mode)
@@ -257,13 +257,17 @@ func TestBackdropOverlayFollowsSongFade(t *testing.T) {
 				tt.Frame()
 				tt.Advance(backdropFade + 100*time.Millisecond)
 				before := tt.Image()
+				beforeCanvas := a.backdropCache.canvas
 				a.settings.setBackdropStyle(backdropFlow)
 				a.refreshView()
 				tt.Frame()
+				if bd := &a.backdropCache; bd.style != backdropFlow || bd.canvas == nil || bd.canvas == beforeCanvas {
+					t.Error("changing backdrop style did not rebuild the canvas")
+				}
 				after := tt.Image()
 				for i, band := range bands(width, height) {
-					if before.RGBAAt(band.Min.X, band.Min.Y) == after.RGBAAt(band.Min.X, band.Min.Y) {
-						t.Errorf("strip %d did not repaint after changing backdrop style", i)
+					if before.RGBAAt(band.Min.X, band.Min.Y) != after.RGBAAt(band.Min.X, band.Min.Y) {
+						t.Errorf("strip %d changed between the static default and paused flow", i)
 					}
 				}
 				tt.Resize(width+80, height+40)
@@ -285,9 +289,29 @@ func checkBackdropPixel(t *testing.T, phase string, got *image.RGBA, at image.Po
 	}
 }
 
+// The default backdrop holds the same first frame as Flow so switching styles does not change its look.
+func TestBackdropDefaultMatchesFlowStart(t *testing.T) {
+	cover := image.NewRGBA(image.Rect(0, 0, 64, 64))
+	for y := range 64 {
+		for x := range 64 {
+			cover.SetRGBA(x, y, color.RGBA{R: uint8(4 * x), G: uint8(4 * y), B: uint8(200 - 3*x), A: 255})
+		}
+	}
+	art := &artwork{backdrop: ui.NewBitmap(blurImage(cover))}
+	still := backdropTestView(art, radixGray(true, 2), backdropStill).Image()
+	flow := backdropTestView(art, radixGray(true, 2), backdropFlow).Image()
+	for y := range still.Bounds().Dy() {
+		for x := range still.Bounds().Dx() {
+			if still.RGBAAt(x, y) != flow.RGBAAt(x, y) {
+				t.Fatalf("default and flow differ at (%d, %d): %v vs %v", x, y, still.RGBAAt(x, y), flow.RGBAAt(x, y))
+			}
+		}
+	}
+}
+
 // Black covers keep a shadow floor and white covers brighten the backdrop within a readable range.
 func TestBackdropCoverTones(t *testing.T) {
-	for _, style := range []string{backdropFrosted, backdropFlow} {
+	for _, style := range []string{backdropStill, backdropFlow} {
 		t.Run(style, func(t *testing.T) { testBackdropCoverTones(t, style) })
 	}
 }
@@ -305,7 +329,7 @@ func testBackdropCoverTones(t *testing.T, style string) {
 
 // Missing artwork and artwork without a blurred cover both show the tinted fallback.
 func TestBackdropFallback(t *testing.T) {
-	for _, style := range []string{backdropFrosted, backdropFlow} {
+	for _, style := range []string{backdropStill, backdropFlow} {
 		t.Run(style, func(t *testing.T) { testBackdropFallback(t, style) })
 	}
 }
@@ -325,7 +349,7 @@ func testBackdropFallback(t *testing.T, style string) {
 
 // A smooth dark cover varies at the physical pixel scale and keeps the same grain on redraw.
 func TestBackdropPhysicalGrain(t *testing.T) {
-	for _, style := range []string{backdropFrosted, backdropFlow} {
+	for _, style := range []string{backdropStill, backdropFlow} {
 		t.Run(style, func(t *testing.T) { testBackdropPhysicalGrain(t, style) })
 	}
 }

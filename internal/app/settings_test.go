@@ -308,8 +308,8 @@ func TestProgressEffectSettings(t *testing.T) {
 func TestSettingsBackdropStyle(t *testing.T) {
 	a := newTestApp()
 	a.settings = defaultSettings()
-	if got := a.settings.backdropStyle(); got != backdropFrosted {
-		t.Fatalf("default backdrop = %q, want %q", got, backdropFrosted)
+	if got := a.settings.backdropStyle(); got != backdropStill {
+		t.Fatalf("default backdrop = %q, want %q", got, backdropStill)
 	}
 	for _, saved := range []string{`{"fog":true}`, `{"fog":true,"backdropStyle":"unknown"}`} {
 		var legacy settings
@@ -324,7 +324,7 @@ func TestSettingsBackdropStyle(t *testing.T) {
 	a.settings.path = filepath.Join(t.TempDir(), "settings.json")
 	tt := ui.NewTester(a.settingsView, 900, 2000)
 	for _, choice := range []struct{ label, style string }{
-		{"流光", backdropFlow}, {"烟雾", backdropFog}, {"关闭", backdropFrosted},
+		{"流光", backdropFlow}, {"烟雾", backdropFog}, {"关闭", backdropStill},
 	} {
 		if err := tt.Click("选择动态背景"); err != nil {
 			t.Fatal(err)

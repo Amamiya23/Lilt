@@ -12,9 +12,11 @@ import (
 	"lilt/internal/player"
 )
 
-// Now Playing paints the softened cover through a frosted glass treatment.
-// It caches the result at native physical pixel resolution so triangular dither
-// and 1px grain stay 1:1 with the display before the canvas rounds to 8 bits.
+// Now Playing paints the cover's flowing colors behind it. The flow drifts
+// with the music; the default backdrop is the same shader held still on its
+// first frame. It caches the result at native physical pixel resolution so
+// triangular dither and 1px grain stay 1:1 with the display before the canvas
+// rounds to 8 bits.
 //
 // The experimental fog makes it alive, as NetEase's mobile
 // player's is: fog of the cover's color, billowing as it rises slowly
@@ -44,40 +46,6 @@ func grain(pixel vec2) float {
 	return fract((p.x + p.y) * p.z) * 2.0 - 1.0
 }
 `
-
-const backdropSource = `package main
-
-var Top vec4
-var Foot vec4
-var Shade vec4
-var Cover vec4
-var Base vec3
-` + backdropDither + backdropGrain + `
-
-func Fragment(dst vec4, pos vec2) vec4 {
-	uv := pos / rectSize()
-	c := mix(Top.rgb, Foot.rgb, uv.y)
-	size := image0Size()
-	if size.x > 0 {
-		at := (pos - Cover.xy) / Cover.zw * size
-		body := image0Sample(at).rgb
-		// Let the outer cover colors come through even in a wide crop.
-		wide := image0Sample((uv * 0.9 + vec2(0.05)) * size).rgb
-		cover := clamp(mix(body, wide, 0.18), vec3(0), vec3(1))
-		luma := dot(cover, vec3(0.2126, 0.7152, 0.0722))
-		// Lift shadows with charcoal, compress highlights, and soften chroma.
-		tone := 0.44 * luma * (1.45 - 0.45*luma)
-		c = Base + vec3(tone) + 0.38*(cover - vec3(luma))
-	}
-	c = mix(c, Shade.rgb, Shade.a * smoothstep(0.62, 1.0, uv.y))
-	c = mix(c, Shade.rgb, 0.06 * smoothstep(0.25, 0.75, length(uv - vec2(0.5))))
-	pixel := floor(dst.xy)
-	n := dither(pixel) + 2.0*grain(pixel)
-	return vec4(clamp(c + vec3(n / 255.0), vec3(0), vec3(1)), 1)
-}
-`
-
-var backdropShader = sync.OnceValue(func() *shader.Shader { return shader.MustCompile(backdropSource) })
 
 const flowSource = `package main
 
@@ -505,10 +473,11 @@ func (a *app) backdropWithOpacity(art *artwork, tint mygostyle.Color, opacity *u
 				switch style {
 				case backdropFog:
 					drawFogInto(cp, box, tint, float32(bd.drift), bd.level.group(0, 6), bd.uniforms)
-				case backdropFlow:
-					drawFlowInto(cp, box, art, tint, float32(bd.drift), bd.uniforms)
+				case backdropStill:
+					// The default backdrop is the flow held still at its first frame.
+					drawFlowInto(cp, box, art, tint, 0, bd.uniforms)
 				default:
-					drawBackdrop(cp, box, art, tint)
+					drawFlowInto(cp, box, art, tint, float32(bd.drift), bd.uniforms)
 				}
 			})
 		}
@@ -529,25 +498,6 @@ func (bd *backdropCache) step(now time.Time, playing bool, lv [player.Bands]floa
 	bd.stepDrift(now, playing)
 	bd.level.step(now, lv, live)
 	return bd.speed > 0 || bd.level.group(0, 6) > 0.004
-}
-
-// drawBackdrop paints the still backdrop in r.
-func drawBackdrop(p *ui.Painter, r ui.Rect, art *artwork, tint mygostyle.Color) {
-	top, foot := backdropColors(tint)
-	var blurred *ui.Bitmap
-	var cover ui.Rect
-	if art != nil && art.backdrop != nil {
-		blurred = art.backdrop
-		w, h := blurred.Size()
-		cover = coverRect(r, float32(w), float32(h))
-	}
-	backdropShader().Draw(p, r, shader.Options{
-		Uniforms: map[string]any{
-			"Top": top, "Foot": foot, "Shade": radixInk.Alpha(0.22), "Base": radixGray(true, 2),
-			"Cover": [4]float32{cover.X - r.X, cover.Y - r.Y, cover.W, cover.H},
-		},
-		Images: [4]*ui.Bitmap{blurred},
-	})
 }
 
 // drawFlow paints the overlapping cover colors at drift seconds.

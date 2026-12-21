@@ -106,12 +106,10 @@ func (a *app) nowPlayingLayer() {
 		return a.settings.backdropStyle()
 	}, func(style, _ string) {
 		switch style {
-		case backdropFrosted:
-			go backdropShader()
-		case backdropFlow:
-			go flowShader()
 		case backdropFog:
 			go fogShader()
+		case backdropStill, backdropFlow:
+			go flowShader()
 		}
 	})
 	open := func() bool { return a.npOpenFlag() && hasTrack.Get() }

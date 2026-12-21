@@ -1017,7 +1017,7 @@ func TestMobileSettingsBackdropSwitch(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.settings.backdropStyle() != backdropFrosted {
+	if a.settings.backdropStyle() != backdropStill {
 		t.Fatalf("backdrop = %q after turning flow off", a.settings.backdropStyle())
 	}
 }

@@ -181,26 +181,28 @@ func (s *settings) setProgressEffect(effect string) {
 }
 
 const (
-	backdropFrosted = "frosted"
-	backdropFlow    = "flow"
-	backdropFog     = "fog"
+	// backdropStill holds the flow on its first frame. Its saved id stays
+	// "frosted" so settings written before the default matched the flow still load.
+	backdropStill = "frosted"
+	backdropFlow  = "flow"
+	backdropFog   = "fog"
 )
 
 var backdropStyles = []struct{ id, label string }{
-	{backdropFrosted, "关闭"},
+	{backdropStill, "关闭"},
 	{backdropFlow, "流光"},
 	{backdropFog, "烟雾"},
 }
 
 func (s settings) backdropStyle() string {
 	switch s.BackdropStyle {
-	case backdropFrosted, backdropFlow, backdropFog:
+	case backdropStill, backdropFlow, backdropFog:
 		return s.BackdropStyle
 	}
 	if s.Fog {
 		return backdropFog
 	}
-	return backdropFrosted
+	return backdropStill
 }
 
 func (s *settings) setBackdropStyle(style string) {

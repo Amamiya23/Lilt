@@ -115,10 +115,8 @@ func (a *app) mobileView() {
 		switch style {
 		case "":
 			return
-		case backdropFlow:
+		case backdropStill, backdropFlow, backdropFog:
 			go flowShader()
-		default:
-			go mobileBackdropShader()
 		}
 	})
 	ui.Show(func() bool {
