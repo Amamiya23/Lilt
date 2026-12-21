@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"image/color"
 	"image/png"
 	"math"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/audio"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"lilt/internal/qqmusic"
@@ -83,6 +85,138 @@ func TestQueueStaysAsATrackIsPlayed(t *testing.T) {
 		if !tt.HasText(s) {
 			t.Errorf("missing %q in %q", s, tt.Texts())
 		}
+	}
+}
+
+// Entering the desktop queue on a later current song leaves that row below the top edge fade instead of washing it out.
+func TestQueueEntryKeepsCurrentRowClearOfTopFade(t *testing.T) {
+	a := newTestApp()
+	a.settings = defaultSettings()
+	var tracks []qqmusic.Track
+	for i := range 30 {
+		tracks = append(tracks, qqmusic.Track{ID: int64(i + 1), Name: fmt.Sprintf("歌%02d", i), Duration: 200000})
+	}
+	a.pl.Cue(tracks)
+	a.pl.Jump(5)
+	a.nowPlaying, a.npPane = true, paneQueue
+	tt := ui.NewTester(a.view, 1200, 800)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	tt.Frame()
+	tt.Advance(time.Second)
+	tt.Frame()
+	if a.queueList.Y() <= 0 {
+		t.Fatalf("queue did not scroll to the current row: y=%v", a.queueList.Y())
+	}
+	next, ok := tt.Find("歌06")
+	if !ok {
+		t.Fatal("missing row after the current one")
+	}
+	prev, ok := tt.Find("歌04")
+	if !ok {
+		t.Fatal("missing row before the current one")
+	}
+	cover, ok := tt.Find("专辑封面")
+	if !ok {
+		t.Fatal("missing cover beside the queue")
+	}
+	currentTop := next.Y - (queuePaneRowHeight + queuePaneRowGap)
+	if offset := currentTop - cover.Y; offset < npPaneFadeTop-2 {
+		t.Fatalf("current row top is %v below the pane top, want at least %v", offset, npPaneFadeTop)
+	}
+	if bottom := prev.Y + queuePaneRowHeight - cover.Y; bottom > npPaneFadeTop+2 {
+		t.Fatalf("row above the current one reaches %v below the pane top, want clipped within the %v fade", bottom, npPaneFadeTop)
+	}
+}
+
+// Desktop queue and comments fade content into the backdrop only while it is clipped at an edge, and the edges let clicks through.
+func TestDesktopPaneEdgeFade(t *testing.T) {
+	const width, height = 320, 240
+	tint := radixSage(true, 9)
+	art := &artwork{backdrop: solidBitmap(tint)}
+
+	backdropApp := newTestApp()
+	backdropApp.settings = defaultSettings()
+	backdropApp.settings.setBackdropStyle(backdropStill)
+	refTester := ui.NewTester(func() { backdropApp.backdrop(art, tint) }, width, height)
+	refTester.SetPreferences(ui.Preferences{ReduceMotion: true})
+	refTester.Frame()
+	ref := refTester.Image()
+
+	taps := 0
+	scroll := ui.NewScrollState()
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.settings.setBackdropStyle(backdropStill)
+	tt := ui.NewTester(func() {
+		ui.Column().Style(fullPlaybackLayer()).Children(func() {
+			a.backdrop(art, tint)
+			a.npPaneEdges("test", scroll, func() ui.Element {
+				view := ui.ScrollView().Scrollbars(false).TrackScroll(scroll).Style(s.Width(s.Fill), s.Height(s.Fill))
+				view.Children(func() {
+					ui.ButtonBase().Label("row").Style(s.Width(s.Fill), s.Height(1000), s.Background(white), s.Radius(0)).OnClick(func() { taps++ })
+				})
+				return view
+			})
+		})
+	}, width, height)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	tt.Frame()
+	tt.Frame()
+
+	near := func(p, q color.RGBA) bool {
+		return abs32(float32(p.R)-float32(q.R)) <= 4 && abs32(float32(p.G)-float32(q.G)) <= 4 && abs32(float32(p.B)-float32(q.B)) <= 4
+	}
+	whiteAt := func(img interface{ RGBAAt(int, int) color.RGBA }, x, y int) bool {
+		p := img.RGBAAt(x, y)
+		return p.R > 248 && p.G > 248 && p.B > 248
+	}
+	x := width - 10
+
+	// At rest the first row stays crisp; the foot fades because more rows lie below.
+	rest := tt.Image()
+	if !whiteAt(rest, x, 2) {
+		t.Errorf("rest top pixel = %v, want uncovered content", rest.RGBAAt(x, 2))
+	}
+	if !near(rest.RGBAAt(x, height-2), ref.RGBAAt(x, height-2)) {
+		t.Errorf("rest bottom pixel = %v, want backdrop %v", rest.RGBAAt(x, height-2), ref.RGBAAt(x, height-2))
+	}
+	mid := rest.RGBAAt(x, height-int(npPaneFadeBottom/2))
+	if mid.R == 255 && mid.G == 255 && mid.B == 255 || near(mid, ref.RGBAAt(x, height-int(npPaneFadeBottom/2))) {
+		t.Errorf("bottom fade midpoint = %v, want a blend of content and backdrop", mid)
+	}
+
+	// Scrolling brings the top fade in and lets clicks in the fade reach the row.
+	scroll.ScrollTo(0, 200)
+	tt.Frame()
+	tt.Frame()
+	scrolled := tt.Image()
+	if !near(scrolled.RGBAAt(x, 2), ref.RGBAAt(x, 2)) {
+		t.Errorf("scrolled top pixel = %v, want backdrop %v", scrolled.RGBAAt(x, 2), ref.RGBAAt(x, 2))
+	}
+	if !whiteAt(scrolled, x, int(npPaneFadeTop)+20) {
+		t.Errorf("below top fade = %v, want uncovered content", scrolled.RGBAAt(x, int(npPaneFadeTop)+20))
+	}
+	tt.ClickAt(ui.Point{X: width / 2, Y: 10})
+	tt.Frame()
+	if taps != 1 {
+		t.Fatalf("click in top fade reached the row %d times, want 1", taps)
+	}
+
+	// At the end of the list the foot clears so the last row stays crisp.
+	scroll.ScrollTo(0, scroll.MaxY())
+	tt.Frame()
+	tt.Frame()
+	end := tt.Image()
+	if !whiteAt(end, x, height-2) {
+		t.Errorf("end bottom pixel = %v, want uncovered content", end.RGBAAt(x, height-2))
+	}
+	if !near(end.RGBAAt(x, 2), ref.RGBAAt(x, 2)) {
+		t.Errorf("end top pixel = %v, want backdrop %v", end.RGBAAt(x, 2), ref.RGBAAt(x, 2))
+	}
+	tt.ClickAt(ui.Point{X: width / 2, Y: height - 10})
+	tt.Frame()
+	if taps != 2 {
+		t.Fatalf("click in bottom fade reached the row %d times, want 2", taps)
 	}
 }
 

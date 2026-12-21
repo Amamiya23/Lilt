@@ -43,6 +43,6 @@ func (a *app) queueButton() {
 			ui.Text(func() string { a.viewRevision(); return strconv.Itoa(len(a.pl.Queue())) }).
 				Style(s.FontSize(12), s.FontFeatures("tnum"), s.TextColor(p.muted))
 		})
-		a.queueTracks(&a.queuePopup, &a.queuePopupAt, p).Style(s.Padding(4, inset, 8, inset)).ScrollbarInsets(s.Pad(4, 0, 8, 0))
+		a.queueTracks(&a.queuePopup, &a.queuePopupAt, p, 0).Style(s.Padding(4, inset, 8, inset)).ScrollbarInsets(s.Pad(4, 0, 8, 0))
 	}, ui.Placement{Side: ui.SideTop, Align: s.End, Offset: (playerBarHeight-32)/2 + 8})
 }

@@ -254,7 +254,7 @@ func TestQuietHoverQueueOverlayDwell(t *testing.T) {
 		a.pal = paletteFor(c.Theme())
 		// An opaque placeholder lets us sample the veil independently of the capsule.
 		a.pal.hover = radixSage(false, 6)
-		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() { a.queueTracks(&list, &lastAt, a.pal) })
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() { a.queueTracks(&list, &lastAt, a.pal, 0) })
 	}, 520, 420)
 	rest := tt.Image()
 	var row ui.Rect

@@ -216,36 +216,40 @@ func (a *app) commentList(cs *commentState) {
 	}
 	commentID := func(cm qqmusic.Comment) int64 { return cm.ID }
 	row := func(cm qqmusic.Comment) { a.commentRow(&cm, now) }
-	ui.ScrollView().Key("comments").ScrollbarStyle(glassScrollbarStyle()).Style(style.Grow(1), style.Padding(4, 8, 48, 0)).TrackScroll(cs.scroll).Children(func() {
-		ui.Column().Style(style.Gap(2)).Children(func() {
-			ui.Show(func() bool { a.viewRevision(); a.commentsRevision(); return len(cs.hot) > 0 }, func() {
-				commentHeading(func() string { return "精彩评论" })
-				ui.For(func() []qqmusic.Comment { a.viewRevision(); a.commentsRevision(); return cs.hot }, commentID, row)
-			})
-			commentHeading(func() string { a.viewRevision(); a.commentsRevision(); return "最新评论 " + count(cs.total) })
-			ui.For(func() []qqmusic.Comment { a.viewRevision(); a.commentsRevision(); return cs.latest }, commentID, row)
-			ui.Show(func() bool { a.viewRevision(); a.commentsRevision(); return cs.loading }, func() { commentSkeleton(npShimmer(), 2) })
-			foot := ui.Row().Key("foot").Style(style.Height(56), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-				ui.Show(func() bool { a.viewRevision(); a.commentsRevision(); return cs.err != "" }, func() {
-					retry := ui.ButtonBase().Key("retry").Style(style.Padding(6, 14), style.Radius(999), style.Background(white.Alpha(0.1))).Label("重试")
-					retry.Children(func() {
-						ui.Text("加载失败，点按重试").Style(style.FontSize(12.5), style.TextColor(white.Alpha(0.7)))
-					})
-					retry.OnClick(a.commentAction(a.loadComments))
-				}, func() {
-					ui.Show(func() bool { a.viewRevision(); a.commentsRevision(); return !cs.loading && !cs.more }, func() {
-						ui.Text("没有更多评论了").Style(style.FontSize(12), style.TextColor(white.Alpha(0.35)))
+	a.npPaneEdges("comments", cs.scroll, func() ui.Element {
+		view := ui.ScrollView().Key("comments").ScrollbarStyle(glassScrollbarStyle()).Style(style.Grow(1), style.Padding(4, 8, 48, 0)).TrackScroll(cs.scroll)
+		view.Children(func() {
+			ui.Column().Style(style.Gap(2)).Children(func() {
+				ui.Show(func() bool { a.viewRevision(); a.commentsRevision(); return len(cs.hot) > 0 }, func() {
+					commentHeading(func() string { return "精彩评论" })
+					ui.For(func() []qqmusic.Comment { a.viewRevision(); a.commentsRevision(); return cs.hot }, commentID, row)
+				})
+				commentHeading(func() string { a.viewRevision(); a.commentsRevision(); return "最新评论 " + count(cs.total) })
+				ui.For(func() []qqmusic.Comment { a.viewRevision(); a.commentsRevision(); return cs.latest }, commentID, row)
+				ui.Show(func() bool { a.viewRevision(); a.commentsRevision(); return cs.loading }, func() { commentSkeleton(npShimmer(), 2) })
+				foot := ui.Row().Key("foot").Style(style.Height(56), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+					ui.Show(func() bool { a.viewRevision(); a.commentsRevision(); return cs.err != "" }, func() {
+						retry := ui.ButtonBase().Key("retry").Style(style.Padding(6, 14), style.Radius(999), style.Background(white.Alpha(0.1))).Label("重试")
+						retry.Children(func() {
+							ui.Text("加载失败，点按重试").Style(style.FontSize(12.5), style.TextColor(white.Alpha(0.7)))
+						})
+						retry.OnClick(a.commentAction(a.loadComments))
+					}, func() {
+						ui.Show(func() bool { a.viewRevision(); a.commentsRevision(); return !cs.loading && !cs.more }, func() {
+							ui.Text("没有更多评论了").Style(style.FontSize(12), style.TextColor(white.Alpha(0.35)))
+						})
 					})
 				})
-			})
-			shown := foot.InView(ui.InViewOptions{Margin: style.Pad(0, 0, 200, 0)})
-			ui.Watch(shown.Get, func(in, _ bool) {
-				if in && cs.more && !cs.loading && cs.err == "" {
-					a.loadComments()
-					a.refreshComments()
-				}
+				shown := foot.InView(ui.InViewOptions{Margin: style.Pad(0, 0, 200, 0)})
+				ui.Watch(shown.Get, func(in, _ bool) {
+					if in && cs.more && !cs.loading && cs.err == "" {
+						a.loadComments()
+						a.refreshComments()
+					}
+				})
 			})
 		})
+		return view
 	})
 }
 
