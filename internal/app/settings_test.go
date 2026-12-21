@@ -304,32 +304,29 @@ func TestProgressEffectSettings(t *testing.T) {
 	}
 }
 
-// The backdrop menu migrates legacy Fog and saves both fields for every selection.
+// The backdrop switch defaults off, saves the flow choice across launches, and
+// loads the removed fog backdrop and legacy Fog switch as flow.
 func TestSettingsBackdropStyle(t *testing.T) {
 	a := newTestApp()
 	a.settings = defaultSettings()
 	if got := a.settings.backdropStyle(); got != backdropStill {
 		t.Fatalf("default backdrop = %q, want %q", got, backdropStill)
 	}
-	for _, saved := range []string{`{"fog":true}`, `{"fog":true,"backdropStyle":"unknown"}`} {
+	for _, saved := range []string{`{"fog":true}`, `{"fog":true,"backdropStyle":"unknown"}`, `{"backdropStyle":"fog"}`} {
 		var legacy settings
 		if err := json.Unmarshal([]byte(saved), &legacy); err != nil {
 			t.Fatal(err)
 		}
-		if got := legacy.backdropStyle(); got != backdropFog {
-			t.Fatalf("%s resolved to %q, want %q", saved, got, backdropFog)
+		if got := legacy.backdropStyle(); got != backdropFlow {
+			t.Fatalf("%s resolved to %q, want %q", saved, got, backdropFlow)
 		}
 	}
 	a.settings.Fog = true
 	a.settings.path = filepath.Join(t.TempDir(), "settings.json")
 	tt := ui.NewTester(a.settingsView, 900, 2000)
-	for _, choice := range []struct{ label, style string }{
-		{"流光", backdropFlow}, {"烟雾", backdropFog}, {"关闭", backdropStill},
-	} {
-		if err := tt.Click("选择动态背景"); err != nil {
-			t.Fatal(err)
-		}
-		if err := tt.Click(choice.label); err != nil {
+	tt.Frame()
+	for _, style := range []string{backdropStill, backdropFlow} {
+		if err := tt.Click("切换播放页动态背景"); err != nil {
 			t.Fatal(err)
 		}
 		tt.Frame()
@@ -342,8 +339,8 @@ func TestSettingsBackdropStyle(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, s := range []settings{a.settings, restored} {
-			if s.BackdropStyle != choice.style || s.Fog != (choice.style == backdropFog) {
-				t.Fatalf("after choosing %q, style = %q, fog = %t", choice.label, s.BackdropStyle, s.Fog)
+			if s.BackdropStyle != style || s.Fog {
+				t.Fatalf("after toggling, style = %q, fog = %t, want %q", s.BackdropStyle, s.Fog, style)
 			}
 		}
 	}

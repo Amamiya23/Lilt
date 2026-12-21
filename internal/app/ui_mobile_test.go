@@ -1003,17 +1003,17 @@ func TestMobileSettingsBackdropSwitch(t *testing.T) {
 	a.route = route{page: pageSettings}
 	tt := ui.NewTester(a.view, 390, 800)
 	tt.Advance(time.Second)
-	if _, ok := tt.Find("动态背景"); !ok {
+	if _, ok := tt.Find("播放页动态背景"); !ok {
 		t.Fatal("missing backdrop setting")
 	}
-	if err := tt.Click("切换动态背景"); err != nil {
+	if err := tt.Click("切换播放页动态背景"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
 	if a.settings.backdropStyle() != backdropFlow {
 		t.Fatalf("backdrop = %q after turning flow on", a.settings.backdropStyle())
 	}
-	if err := tt.Click("切换动态背景"); err != nil {
+	if err := tt.Click("切换播放页动态背景"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()

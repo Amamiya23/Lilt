@@ -105,10 +105,7 @@ func (a *app) nowPlayingLayer() {
 		a.viewRevision()
 		return a.settings.backdropStyle()
 	}, func(style, _ string) {
-		switch style {
-		case backdropFog:
-			go fogShader()
-		case backdropStill, backdropFlow:
+		if style == backdropStill || style == backdropFlow {
 			go flowShader()
 		}
 	})
@@ -201,9 +198,7 @@ func (a *app) nowPlayingLayer() {
 			shift.Jump(0)
 			closeVelocity = 0
 			a.backdropCache.clearFade()
-			if a.backdropCache.style != backdropFog {
-				a.backdropCache.canvas = nil
-			}
+			a.backdropCache.canvas = nil
 			a.queueList, a.queueAt, a.wallState.track = nil, -1, 0
 		})
 		inset := func() (ui.Rect, ui.Size) {

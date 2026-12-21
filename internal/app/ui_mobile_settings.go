@@ -241,9 +241,9 @@ func (a *app) mobileSettings() {
 					})
 				})
 				choice("进度条特效", cfg.progressEffect(), progressEffects, cfg.setProgressEffect)
-				mobileSettingRow(p, "动态背景", func() {
+				mobileSettingRow(p, "播放页动态背景", func() {
 					flow := ui.NewSignal(cfg.backdropStyle() == backdropFlow)
-					ui.SwitchBase(flow).Label("切换动态背景").Style(s.Width(48), s.Height(48), s.Align(s.Center), s.Justify(s.Center)).OnChange(func() {
+					ui.SwitchBase(flow).Label("切换播放页动态背景").Style(s.Width(48), s.Height(48), s.Align(s.Center), s.Justify(s.Center)).OnChange(func() {
 						if flow.Peek() {
 							cfg.setBackdropStyle(backdropFlow)
 						} else {

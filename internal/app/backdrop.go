@@ -8,8 +8,6 @@ import (
 	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/shader"
-
-	"lilt/internal/player"
 )
 
 // Now Playing paints the cover's flowing colors behind it. The flow drifts
@@ -17,14 +15,6 @@ import (
 // first frame. It caches the result at native physical pixel resolution so
 // triangular dither and 1px grain stay 1:1 with the display before the canvas
 // rounds to 8 bits.
-//
-// The experimental fog makes it alive, as NetEase's mobile
-// player's is: fog of the cover's color, billowing as it rises slowly
-// through a deep shade of it, with specks of dust glinting in it, brighter
-// and thicker with the bass. A shader paints it into a canvas, half the
-// window across on the GPU, thirty times a second while the music plays;
-// the CPU paints it still. Paused, the fog glides to a stop, and the
-// canvas stays as it is.
 //
 // Another song's backdrop fades in from the backdrops still on screen.
 // Each outgoing song keeps its own canvas until it has faded away.
@@ -166,78 +156,6 @@ func Fragment(dst vec4, pos vec2) vec4 {
 
 var flowShader = sync.OnceValue(func() *shader.Shader { return shader.MustCompile(flowSource) })
 
-// fogSource paints the fog: noise of five octaves, warped by noise of
-// its own so that it billows rather than slides, rising with Time, Fog
-// over Deep where it is thick; thickest a little above the middle, and
-// thinning toward the top and the controls at the foot.
-const fogSource = `package main
-
-var Time float
-var Bass float
-var Deep vec4
-var Fog vec4
-` + backdropDither + `
-
-func hash(p vec2) float {
-	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453)
-}
-
-func noise(p vec2) float {
-	i := floor(p)
-	f := fract(p)
-	u := f * f * (3.0 - 2.0*f)
-	a := hash(i)
-	b := hash(i + vec2(1, 0))
-	c := hash(i + vec2(0, 1))
-	d := hash(i + vec2(1, 1))
-	return mix(mix(a, b, u.x), mix(c, d, u.x), u.y)
-}
-
-func fbm(p vec2) float {
-	v := 0.0
-	amp := 0.5
-	for i := 0; i < 5; i++ {
-		v += amp * noise(p)
-		p = p*2.03 + vec2(1.7, 9.2)
-		amp *= 0.5
-	}
-	return v
-}
-
-func Fragment(dst vec4, pos vec2) vec4 {
-	size := rectSize()
-	uv := pos / size
-	p := pos / size.y * 2.4
-	t := Time
-	rise := vec2(0, t*0.1)
-	q := vec2(fbm(p+rise+vec2(0, t*0.04)), fbm(p+rise+vec2(5.2, 1.3)-vec2(t*0.05, 0)))
-	f := fbm(p + rise + 0.9*q)
-	// Broad banks of it, and the puffs within them.
-	bank := fbm(p*0.45 + rise*0.6 + vec2(3.7, 0))
-	cloud := smoothstep(0.3-0.06*Bass, 0.78, f) * (0.45 + 0.75*smoothstep(0.3, 0.65, bank))
-	// Thickest a little above the middle.
-	m := smoothstep(-0.1, 0.4, uv.y) * (1.0 - 0.5*smoothstep(0.65, 1.0, uv.y))
-	c := mix(Deep.rgb, Fog.rgb, min(cloud*m*(0.85+0.35*Bass), 1.0))
-	// A broad glow behind it all, darker at the corners.
-	g := length((uv - vec2(0.5, 0.42)) * vec2(1.0, 1.25))
-	c *= 1.08 - 0.45*smoothstep(0.2, 0.85, g)
-	// Specks of dust, rising with the fog, each glinting in its own time.
-	cell := size.y / 22
-	sp := (pos + vec2(0, t*cell*0.9)) / cell
-	id := floor(sp)
-	h := hash(id + vec2(3.1, 7.7))
-	if h > 0.93 {
-		at := vec2(hash(id+vec2(1.3, 2.9)), hash(id+vec2(8.1, 4.3)))*0.8 + 0.1
-		d := length((fract(sp)-at)*cell) / max(cell*0.05, 0.7)
-		glint := 0.5 + 0.5*sin(t*(1.5+2.0*h)+h*40.0)
-		c += vec3(0.75, 0.82, 1.0) * exp(-d*d) * glint * (0.25 + 0.3*m)
-	}
-	return vec4(clamp(c + vec3(dither(floor(dst.xy)) / 255.0), vec3(0), vec3(1)), 1)
-}
-`
-
-var fogShader = sync.OnceValue(func() *shader.Shader { return shader.MustCompile(fogSource) })
-
 // backdropFrame is how often an animated backdrop is painted while it moves.
 const backdropFrame = time.Second / 30
 
@@ -293,8 +211,7 @@ func (f *flowDrift) stepDrift(now time.Time, playing bool) {
 	f.drift += f.speed * dt
 }
 
-// backdropCache is the backdrop as last painted, and where the fog's
-// drift and its pulse are.
+// backdropCache is the backdrop as last painted, and where its flow has drifted.
 type backdropCache struct {
 	canvas *ui.Canvas
 	before *ui.Canvas // the most recently retired canvas, while it fades
@@ -304,7 +221,6 @@ type backdropCache struct {
 	style  string
 	at     time.Time // when it was painted
 	flowDrift
-	level    barState
 	uniforms map[string]any
 }
 
@@ -384,14 +300,7 @@ func paintBackdropLayers(p *ui.Painter, layers []backdropLayer, src, dst ui.Rect
 	}
 }
 
-func backdropCanvasSize(r ui.Rect, scale float32, mode string, gpu bool) (int, int) {
-	if mode == backdropFog {
-		div := float32(8)
-		if gpu {
-			div = 2
-		}
-		return int(r.W/div) + 1, int(r.H/div) + 1
-	}
+func backdropCanvasSize(r ui.Rect, scale float32) (int, int) {
 	w := int(math.Ceil(float64(r.W * scale)))
 	h := int(math.Ceil(float64(r.H * scale)))
 	return max(1, w), max(1, h)
@@ -434,7 +343,7 @@ func (a *app) backdropWithOpacity(art *artwork, tint mygostyle.Color, opacity *u
 		prefs := settings.Peek()
 		style, still := prefs.style, prefs.still
 		gpu := p.Accelerated()
-		cw, ch := backdropCanvasSize(r, p.Scale(), style, gpu)
+		cw, ch := backdropCanvasSize(r, p.Scale())
 		bd := &a.backdropCache
 		if bd.style != style {
 			*bd = backdropCache{style: style}
@@ -451,13 +360,8 @@ func (a *app) backdropWithOpacity(art *artwork, tint mygostyle.Color, opacity *u
 			bd.startFade(now)
 		}
 		moved := false
-		moving := gpu && !still
-		switch style {
-		case backdropFog:
-			lv, live := pl.Levels()
-			moved = bd.step(now, pl.Playing() && moving, lv, live && moving)
-		case backdropFlow:
-			moved = bd.stepFlow(now, pl.Playing(), moving && art != nil && art.backdrop != nil)
+		if style == backdropFlow {
+			moved = bd.stepFlow(now, pl.Playing(), gpu && !still && art != nil && art.backdrop != nil)
 		}
 		due := now.Sub(bd.at) >= backdropFrame-2*time.Millisecond
 		if bd.canvas == nil || moved && due {
@@ -468,15 +372,12 @@ func (a *app) backdropWithOpacity(art *artwork, tint mygostyle.Color, opacity *u
 			bd.canvas.Draw(p, func(cp *ui.Painter) {
 				box := ui.Rect{W: float32(cw), H: float32(ch)}
 				if bd.uniforms == nil {
-					bd.uniforms = make(map[string]any, 6)
+					bd.uniforms = make(map[string]any, 5)
 				}
-				switch style {
-				case backdropFog:
-					drawFogInto(cp, box, tint, float32(bd.drift), bd.level.group(0, 6), bd.uniforms)
-				case backdropStill:
+				if style == backdropStill {
 					// The default backdrop is the flow held still at its first frame.
 					drawFlowInto(cp, box, art, tint, 0, bd.uniforms)
-				default:
+				} else {
 					drawFlowInto(cp, box, art, tint, float32(bd.drift), bd.uniforms)
 				}
 			})
@@ -490,14 +391,6 @@ func (a *app) backdropWithOpacity(art *artwork, tint mygostyle.Color, opacity *u
 			p.RepaintAfter(backdropFrame)
 		}
 	})
-}
-
-// step moves the drift and the pulse on to now, and reports whether
-// either still moves.
-func (bd *backdropCache) step(now time.Time, playing bool, lv [player.Bands]float32, live bool) bool {
-	bd.stepDrift(now, playing)
-	bd.level.step(now, lv, live)
-	return bd.speed > 0 || bd.level.group(0, 6) > 0.004
 }
 
 // drawFlow paints the overlapping cover colors at drift seconds.
@@ -549,32 +442,6 @@ func backdropColors(tint mygostyle.Color) (top, foot mygostyle.Color) {
 		s = min(max(s*1.3, 0.45), 0.66)
 	}
 	return hsvColor(h, s, 0.35), hsvColor(h, min(s*1.05, 0.7), 0.24)
-}
-
-// drawFog paints the fog of tint in r at drift seconds, lit by bass.
-func drawFog(p *ui.Painter, r ui.Rect, tint mygostyle.Color, drift, bass float32) {
-	drawFogInto(p, r, tint, drift, bass, make(map[string]any, 4))
-}
-
-func drawFogInto(p *ui.Painter, r ui.Rect, tint mygostyle.Color, drift, bass float32, uniforms map[string]any) {
-	deep, fog := fogColors(tint)
-	clear(uniforms)
-	uniforms["Time"] = drift
-	uniforms["Bass"] = min(bass, 1)
-	uniforms["Deep"] = deep
-	uniforms["Fog"] = fog
-	fogShader().Draw(p, r, shader.Options{Uniforms: uniforms})
-}
-
-// fogColors returns the deep shade behind the fog and the fog's own for a
-// cover of tint: its hue, rich, at the same depths whatever the cover, so
-// that white reads over them. A gray cover stays gray.
-func fogColors(tint mygostyle.Color) (deep, fog mygostyle.Color) {
-	h, s, _ := hsv(float64(tint.R)/255, float64(tint.G)/255, float64(tint.B)/255)
-	if s > 0.12 {
-		s = min(max(s*1.3, 0.6), 0.85)
-	}
-	return hsvColor(h, s, 0.3), hsvColor(h, s*0.6, 0.72)
 }
 
 // hsvColor is the color of hue h (degrees), saturation s and value v.

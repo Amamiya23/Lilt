@@ -112,10 +112,7 @@ func (a *app) mobileView() {
 		}
 		return a.settings.backdropStyle()
 	}, func(style, _ string) {
-		switch style {
-		case "":
-			return
-		case backdropStill, backdropFlow, backdropFog:
+		if style == backdropStill || style == backdropFlow {
 			go flowShader()
 		}
 	})

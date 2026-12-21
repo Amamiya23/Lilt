@@ -89,9 +89,11 @@ type settings struct {
 	Normalize bool `json:"volumeBalance"`
 	// VolumeBalance selects how far QQ's measured loudness is lifted.
 	VolumeBalance string `json:"volumeBalanceMode,omitempty"`
-	// Fog is the old backdrop switch, kept for settings saved before the selector.
+	// Fog is the old backdrop switch, kept so settings saved before the
+	// selector still load; it now selects the flow.
 	Fog bool `json:"fog"`
-	// BackdropStyle selects how Now Playing paints the cover behind it.
+	// BackdropStyle selects how Now Playing paints the cover behind it:
+	// still, or flow when the backdrop switch is on.
 	BackdropStyle string `json:"backdropStyle,omitempty"`
 	// AppIcon is where the app's icon shows on macOS (appIcons); elsewhere
 	// it is always in the notification area.
@@ -185,29 +187,27 @@ const (
 	// "frosted" so settings written before the default matched the flow still load.
 	backdropStill = "frosted"
 	backdropFlow  = "flow"
-	backdropFog   = "fog"
+	// legacyBackdropFog is the removed fog backdrop; it was animated, so it
+	// loads as the flow.
+	legacyBackdropFog = "fog"
 )
-
-var backdropStyles = []struct{ id, label string }{
-	{backdropStill, "关闭"},
-	{backdropFlow, "流光"},
-	{backdropFog, "烟雾"},
-}
 
 func (s settings) backdropStyle() string {
 	switch s.BackdropStyle {
-	case backdropStill, backdropFlow, backdropFog:
+	case backdropStill, backdropFlow:
 		return s.BackdropStyle
+	case legacyBackdropFog:
+		return backdropFlow
 	}
 	if s.Fog {
-		return backdropFog
+		return backdropFlow
 	}
 	return backdropStill
 }
 
 func (s *settings) setBackdropStyle(style string) {
 	s.BackdropStyle = style
-	s.Fog = style == backdropFog
+	s.Fog = false
 }
 
 func settingsPath() (string, error) {
