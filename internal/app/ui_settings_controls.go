@@ -87,6 +87,16 @@ func settingButton(label string) ui.Element {
 	})
 }
 
+func settingLinkButton(label string) ui.Element {
+	p := paletteFor(ui.Current().Theme())
+	return ui.ButtonBase().Label(label).FocusRingColor(p.accent).Style(
+		settingControlStyle(p), style.MinWidth(80), style.Padding(0, 12), style.Gap(4),
+	).Children(func() {
+		ui.Text(label).Style(style.SingleLine(true))
+		ui.Icon(iconArrowUpRight).Style(style.Width(13), style.Height(13), style.TextColor(p.muted))
+	})
+}
+
 func settingDangerButton(label string) ui.Element {
 	p := paletteFor(ui.Current().Theme())
 	hoverBg, pressBg := radixRed(false, 2), radixRed(false, 3)

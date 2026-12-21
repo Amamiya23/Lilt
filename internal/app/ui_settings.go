@@ -467,7 +467,7 @@ func (a *app) settingsContent(dark bool) {
 			})
 		})
 		row("问题反馈", "", func() {
-			settingButton("打开").Key("feedback").Label("打开问题反馈").OnClick(func() {
+			settingLinkButton("GitHub").Key("feedback").Label("打开问题反馈").OnClick(func() {
 				c.OpenURL("https://github.com/Amamiya23/Lilt/issues")
 			})
 		})

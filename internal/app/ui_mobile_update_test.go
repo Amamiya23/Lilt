@@ -369,6 +369,13 @@ func TestMobileUpdateFrames(t *testing.T) {
 		{"android-permission-dark", "android", true, pageLibrary, updateReady, true, true, 1, ""},
 		{"ios-available-light", "ios", false, pageLibrary, updateAvailable, true, false, 0, ""},
 		{"settings-update-light", "android", false, pageSettings, updateAvailable, false, false, 0, ""},
+		{"settings-update-dark", "android", true, pageSettings, updateAvailable, false, false, 0, ""},
+		{"settings-idle-light", "android", false, pageSettings, updateIdle, false, false, 0, ""},
+		{"settings-idle-dark", "android", true, pageSettings, updateIdle, false, false, 0, ""},
+		{"settings-ready-light", "android", false, pageSettings, updateReady, false, false, 1, ""},
+		{"settings-ready-dark", "android", true, pageSettings, updateReady, false, false, 1, ""},
+		{"settings-failed-light", "android", false, pageSettings, updateFailed, false, false, 0, "下载失败，请检查网络后重试"},
+		{"settings-failed-dark", "android", true, pageSettings, updateFailed, false, false, 0, "下载失败，请检查网络后重试"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

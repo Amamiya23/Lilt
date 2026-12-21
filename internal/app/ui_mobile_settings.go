@@ -292,12 +292,14 @@ func (a *app) mobileSettings() {
 				})
 				mobileSettingRow(p, "问题反馈", func() {
 					ui.ButtonBase().Label("打开问题反馈").Style(
-						s.Height(48), s.MinWidth(48), s.NoShrink(true), s.Padding(0, 8), s.Margin(0, -8, 0, 0),
-						s.Align(s.Center), s.Justify(s.Center), s.Radius(12), s.Pressed(s.Background(p.press)),
+						s.Height(48), s.NoShrink(true), s.Padding(0, 8), s.Margin(0, -8, 0, 0),
+						s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.Center), s.Gap(4), s.Radius(12),
+						s.Pressed(s.Background(p.press), s.Scale(0.975)),
 					).OnClick(func() {
 						ui.Current().OpenURL("https://github.com/Amamiya23/Lilt/issues")
 					}).Children(func() {
-						ui.Text("打开").Style(s.FontSize(14), s.FontWeight(500), s.TextColor(p.accent))
+						ui.Text("GitHub").Style(s.FontSize(14), s.FontWeight(400), s.TextColor(p.muted), s.SingleLine(true))
+						ui.Icon(iconArrowUpRight).Style(s.Width(15), s.Height(15), s.TextColor(p.muted), s.Opacity(0.8))
 					})
 				})
 			})
@@ -307,7 +309,7 @@ func (a *app) mobileSettings() {
 }
 
 func (a *app) mobileSettingsUpdateRow(p palette) {
-	ui.Row().Key("update").Style(s.MinHeight(64), s.Padding(10, 0), s.Align(s.Center), s.Gap(10)).Children(func() {
+	ui.Row().Key("update").Style(s.MinHeight(68), s.Padding(12, 0), s.Align(s.Center), s.Gap(10)).Children(func() {
 		ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(3), s.Align(s.Start)).Children(func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(7), s.MinWidth(0)).Children(func() {
 				ui.Text("软件更新").Style(s.FontSize(15), s.FontWeight(500), s.TextColor(p.text), s.SingleLine(true))
@@ -349,30 +351,43 @@ func (a *app) mobileSettingsUpdateRow(p palette) {
 			a.viewRevision()
 			return a.update.checking && a.update.state == updateIdle
 		}).Style(
-			s.Height(36), s.MinWidth(60), s.NoShrink(true), s.Padding(0, 12),
+			s.Height(32), s.MinWidth(60), s.NoShrink(true), s.Padding(0, 13),
 			s.Align(s.Center), s.Justify(s.Center), s.Radius(999),
 			s.Dynamic(func() s.Attr {
 				a.viewRevision()
 				switch a.update.state {
-				case updateAvailable, updateDownloading, updateInstalling, updateReady:
+				case updateAvailable, updateDownloading, updateInstalling:
 					return s.Of(s.Background(radixGreen(p.dark, 3)), s.BorderWidth(1), s.BorderColor(radixGreen(p.dark, 6)))
+				case updateReady:
+					return s.Of(s.Background(radixGreen(p.dark, 9)), s.BorderWidth(1), s.BorderColor(s.Transparent))
 				case updateFailed:
 					return s.Of(s.Background(radixRed(p.dark, 3)), s.BorderWidth(1), s.BorderColor(radixRed(p.dark, 6)))
 				default:
-					return s.Of(s.Background(s.Transparent), s.BorderWidth(0))
+					bg := radixSage(false, 3)
+					if p.dark {
+						bg = radixSage(true, 4)
+					}
+					return s.Of(s.Background(bg), s.BorderWidth(1), s.BorderColor(p.hairline))
 				}
 			}),
+			s.Disabled(s.Opacity(0.55)),
 			s.Pressed(s.Background(p.press), s.Scale(0.96)),
 			ui.Animate(&ui.Transition{Animation: ui.Snappy, Colors: true, Pose: true}),
 		).OnClick(a.action(a.mobileUpdateActionClick)).Children(func() {
 			ui.Text(func() string { a.viewRevision(); return mobileUpdateAction(a) }).Style(
-				s.FontSize(13.5), s.FontWeight(600), s.FontFeatures("tnum"), s.SingleLine(true),
+				s.FontSize(13), s.FontWeight(600), s.FontFeatures("tnum"), s.SingleLine(true),
 				s.TextColor(func() s.Color {
 					a.viewRevision()
-					if a.update.state == updateFailed {
+					switch a.update.state {
+					case updateReady:
+						return radixPaper
+					case updateFailed:
 						return radixRed(p.dark, 11)
+					case updateAvailable, updateDownloading, updateInstalling:
+						return radixGreen(p.dark, 11)
+					default:
+						return p.text
 					}
-					return radixGreen(p.dark, 11)
 				}),
 			)
 		})
