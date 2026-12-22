@@ -37,30 +37,6 @@ func (a *app) isLikedPlaylist(id int64) bool {
 	return id > 0 && a.likedPlaylist() == id
 }
 
-// likedCoverColor is the red of the liked songs cover, shared by mobile and desktop.
-func likedCoverColor(dark bool) s.Color { return radixRed(dark, 9) }
-
-// likedCover fills its parent with the liked songs' red heart cover, matching mobile.
-func (a *app) likedCover(radius, heart float32) {
-	ui.Box().Style(
-		s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Bottom(0),
-		s.Radius(radius), s.Background(likedCoverColor(a.pal.dark)),
-		s.Align(s.Center), s.Justify(s.Center),
-	).Children(func() {
-		ui.Icon(iconHeartFill).Style(s.Width(heart), s.Height(heart), s.TextColor(radixPaper))
-	})
-}
-
-// likedCoverThumb is the liked songs cover as a small list thumbnail.
-func (a *app) likedCoverThumb(size, radius, heart float32) ui.Element {
-	return ui.Box().Style(
-		s.Width(size), s.Height(size), s.NoShrink(true), s.Radius(radius),
-		s.Background(likedCoverColor(a.pal.dark)), s.Align(s.Center), s.Justify(s.Center),
-	).Children(func() {
-		ui.Icon(iconHeartFill).Style(s.Width(heart), s.Height(heart), s.TextColor(radixPaper))
-	})
-}
-
 func (a *app) loadLikedAlbums(again bool) {
 	if a.profile == nil || a.likedAlbums != nil && !again {
 		return

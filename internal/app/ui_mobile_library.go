@@ -151,11 +151,11 @@ func (a *app) mobileLibraryLikedHero() {
 		s.Grow(1), s.Basis(0), s.MinWidth(0), s.Height(124),
 		s.Padding(12, 14), s.Radius(18), s.Direction(s.Vertical),
 		s.Align(s.Stretch), s.Justify(s.SpaceBetween), s.Overflow(s.Clip),
-		s.Background(likedCoverColor(p.dark)), s.TextColor(white), s.Pressed(s.Scale(0.985)),
+		s.Background(radixRed(p.dark, 9)), s.TextColor(white), s.Pressed(s.Scale(0.985)),
 		ui.Animate(&ui.Transition{Animation: ui.Snappy, Colors: true, Pose: true}),
 	)
 	if !p.dark {
-		card.Style(s.Shadow(s.BoxShadow{Y: 5, Blur: 14, Spread: -6, Color: likedCoverColor(p.dark).Alpha(0.24)}))
+		card.Style(s.Shadow(s.BoxShadow{Y: 5, Blur: 14, Spread: -6, Color: radixRed(p.dark, 9).Alpha(0.24)}))
 	}
 	card.OnClick(func() {
 		if id > 0 {

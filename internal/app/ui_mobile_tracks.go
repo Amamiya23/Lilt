@@ -120,7 +120,7 @@ func (a *app) mobileCollection(kind, title, by, url string, songs []qqmusic.Trac
 	tint := func() s.Color {
 		switch kind {
 		case "收藏":
-			return likedCoverColor(p.dark)
+			return radixRed(p.dark, 9)
 		case "每日推荐":
 			return radixGreen(p.dark, 9)
 		}
@@ -170,7 +170,7 @@ func (a *app) mobileCollection(kind, title, by, url string, songs []qqmusic.Trac
 			case "收藏":
 				ui.Box().Style(
 					s.Width(156), s.Height(156), s.NoShrink(true), s.Radius(18),
-					s.Background(likedCoverColor(p.dark)), s.Shadow(artShadow),
+					s.Background(radixRed(p.dark, 9)), s.Shadow(artShadow),
 					s.Align(s.Center), s.Justify(s.Center),
 				).Children(func() {
 					ui.Icon(iconHeartFill).Style(s.Width(68), s.Height(68), s.TextColor(radixPaper))
