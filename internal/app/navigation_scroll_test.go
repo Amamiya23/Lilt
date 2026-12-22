@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"image"
+	"image/color"
 	"image/draw"
 	"image/png"
 	"math"
@@ -240,6 +241,183 @@ func TestShortPageHasNoEdges(t *testing.T) {
 	tt.Frame()
 	if a.topEdge() || a.bottomEdge() {
 		t.Errorf("edges on a page that fits: top %v bottom %v", a.topEdge(), a.bottomEdge())
+	}
+}
+
+// The desktop top fade stays clear at rest, eases in with scroll, holds a
+// near-opaque tint of the background at the top edge, and softens out to
+// transparent just below the bar with no blur material.
+func TestDesktopTopFade(t *testing.T) {
+	if got := desktopTopScrimOpacity(0); got != 0 {
+		t.Fatalf("top fade opacity at rest = %v, want 0", got)
+	}
+	if got := desktopTopScrimOpacity(desktopTopScrimFade); got != 1 {
+		t.Fatalf("top fade opacity past its range = %v, want 1", got)
+	}
+	var prev float32
+	for y := float32(0); y <= desktopTopScrimFade+10; y += 2 {
+		got := desktopTopScrimOpacity(y)
+		if got < prev || got < 0 || got > 1 {
+			t.Fatalf("top fade opacity at scroll %v = %v, previous %v", y, got, prev)
+		}
+		prev = got
+	}
+	if mid := desktopTopScrimOpacity(desktopTopScrimFade / 2); mid <= 0 || mid >= 1 {
+		t.Fatalf("top fade opacity mid-range = %v, want between 0 and 1", mid)
+	}
+	if got := desktopTopScrimHeight(46); got != 56 {
+		t.Fatalf("top fade height over a 46 DIP bar = %v, want 56", got)
+	}
+	if desktopTopScrimTint != 0.98 || desktopTopScrimHold != 12 {
+		t.Fatalf("top scrim look = (%.2f, %.1f), want (0.98, 12)", desktopTopScrimTint, desktopTopScrimHold)
+	}
+	lightBg := paletteForDark(false).bg
+	stops := softFadeStops(lightBg, 56, desktopTopScrimHold, desktopTopScrimTint)
+	if len(stops) != 18 {
+		t.Fatalf("soft fade stops = %d, want hold plus 16 smooth steps", len(stops))
+	}
+	if topStop := stops[0]; topStop.At != 0 || topStop.Color != lightBg.Alpha(desktopTopScrimTint) {
+		t.Fatalf("top stop = %+v, want the background tint at 0", topStop)
+	}
+	if holdStop := stops[1]; holdStop.Color != lightBg.Alpha(desktopTopScrimTint) || holdStop.At != desktopTopScrimHold/56 {
+		t.Fatalf("hold stop = %+v, want the same tint at %.3f", holdStop, desktopTopScrimHold/56)
+	}
+	if last := stops[len(stops)-1]; last.At != 1 || last.Color.A != 0 {
+		t.Fatalf("fade end stop = %+v, want transparent at 1", last)
+	}
+	for i := 1; i < len(stops); i++ {
+		if stops[i].At <= stops[i-1].At || stops[i].Color.A > stops[i-1].Color.A {
+			t.Fatalf("fade stops not monotonic at %d: %+v after %+v", i, stops[i], stops[i-1])
+		}
+	}
+
+	delta := func(c, base color.RGBA) int {
+		channel := func(a, b uint8) int {
+			if a > b {
+				return int(a - b)
+			}
+			return int(b - a)
+		}
+		return channel(c.R, base.R) + channel(c.G, base.G) + channel(c.B, base.B)
+	}
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.pal = paletteForDark(false)
+	scroll := ui.NewScrollState()
+	a.pageScrollSignal().Set(scroll)
+	background := radixRed(false, 9)
+	var top float32
+	tt := ui.NewTester(func() {
+		top, _ = pageInsets(ui.Current())
+		ui.Column().Style(fullPlaybackLayer(), style.Background(background)).Children(func() {
+			ui.ScrollView().Scrollbars(false).TrackScroll(scroll).Style(
+				style.Width(style.Fill), style.Height(style.Fill), style.Background(background),
+			).Children(func() {
+				ui.Box().Style(style.Width(style.Fill), style.Height(2000), style.Background(background))
+			})
+			a.pageTop()
+		})
+	}, 400, 300)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+	tt.Frame()
+	rest := tt.Image()
+	base := rest.RGBAAt(20, 290)
+	band := int(top + desktopTopScrimExtend)
+	hold := int(desktopTopScrimHold)
+	for _, y := range []int{3, int(top) - 2, int(top) + 4, band - 1} {
+		if got := rest.RGBAAt(20, y); got != base {
+			t.Fatalf("unscrolled top fade changed pixel at y=%d: got %v, want %v", y, got, base)
+		}
+	}
+	scrollTo := func(y float32) {
+		t.Helper()
+		scroll.ScrollTo(0, y)
+		tt.Frame()
+		tt.Frame()
+		if got := scroll.Y(); got != y {
+			t.Fatalf("scrollY = %.1f, want %.1f", got, y)
+		}
+	}
+	scrollTo(desktopTopScrimFade / 2)
+	mid := tt.Image().RGBAAt(20, int(top/2))
+	if delta(mid, base) == 0 {
+		t.Fatal("top fade did not appear while scrolling")
+	}
+	scrollTo(desktopTopScrimFade)
+	full := tt.Image()
+	fullTop := full.RGBAAt(20, int(top/2))
+	if delta(fullTop, base) <= delta(mid, base) {
+		t.Fatal("top fade did not strengthen with scroll")
+	}
+	if got := full.RGBAAt(20, 3); delta(got, base) == 0 {
+		t.Fatal("held top of the fade did not cover the window edge")
+	}
+	if got := full.RGBAAt(20, hold-1); delta(got, base) < delta(fullTop, base) {
+		t.Fatal("top fade hold was weaker than the fade below it")
+	}
+	feather := full.RGBAAt(20, int(float32(hold+band)/2))
+	if delta(feather, base) == 0 || delta(feather, base) >= delta(fullTop, base) {
+		t.Fatal("top fade feather did not fade toward transparent")
+	}
+	if got := full.RGBAAt(20, band+1); got != base {
+		t.Fatalf("scrolled top fade reached pixel below its band: got %v, want %v", got, base)
+	}
+	tt.Advance(500 * time.Millisecond)
+	before := tt.Stats().Frames
+	tt.Advance(500 * time.Millisecond)
+	if frames := tt.Stats().Frames - before; frames != 0 {
+		t.Fatalf("idle top fade painted %d frames", frames)
+	}
+}
+
+// The desktop top fade lets clicks through its 10 DIP extend zone to the rows
+// scrolling beneath it, while the title bar strip only drags the window.
+func TestDesktopTopFadePassesClicks(t *testing.T) {
+	a := newTestApp()
+	a.settings = defaultSettings()
+	tracks := make([]qqmusic.Track, 100)
+	for i := range tracks {
+		tracks[i] = qqmusic.Track{ID: int64(i + 1), Name: fmt.Sprintf("淡出曲目%03d", i+1)}
+	}
+	a.playlists[42] = &qqmusic.Playlist{ID: 42, Name: "淡出歌单", Tracks: tracks}
+	a.switchRoot(route{page: pagePlaylist, id: 42})
+	var top float32
+	tt := ui.NewTester(func() {
+		top, _ = pageInsets(ui.Current())
+		a.view()
+	}, 1200, 800)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+	scroll := a.pageState().tracks.scrollState()
+	scroll.ScrollTo(0, 500)
+	tt.Frame()
+	tt.Frame()
+	if got := scroll.Y(); got < desktopTopScrimFade {
+		t.Fatalf("scroll = %.1f, want past the fade range %.1f", got, desktopTopScrimFade)
+	}
+	if !a.topEdge() {
+		t.Fatal("page did not report scrolling after scrolling")
+	}
+	target := top + desktopTopScrimExtend*0.4
+	var track qqmusic.Track
+	var row ui.Rect
+	found := false
+	for _, tr := range tracks {
+		r, ok := tt.Find(tr.Name)
+		if ok && r.Y <= target && target < r.Y+r.H {
+			track, row, found = tr, r, true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("no row under the feather zone at y=%.1f", target)
+	}
+	// Click in the row's index gutter, inside the extend zone below the drag strip.
+	tt.ClickAt(ui.Point{X: row.X + 22, Y: target})
+	tt.Frame()
+	if cur := a.pl.Current(); cur == nil || cur.ID != track.ID {
+		t.Fatalf("click in the feathered zone played %+v, want %s", cur, track.Name)
 	}
 }
 

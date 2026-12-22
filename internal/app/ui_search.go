@@ -535,20 +535,57 @@ type searchBodyKey struct {
 	reduceMotion bool
 }
 
+const (
+	searchTopScrimHeight float32 = 18
+	searchTopScrimFade   float32 = 20
+	searchTopScrimTint   float32 = 0.96
+	searchTopScrimHold   float32 = 0
+)
+
+func searchTopScrimOpacity(scrollY float32) float32 {
+	return smoothstep(0, searchTopScrimFade, scrollY)
+}
+
+// searchDesktopTopScrim fades results into the page background as they
+// scroll under the fixed search header, matching the soft edge over desktop
+// pages.
+func (a *app) searchDesktopTopScrim() {
+	scrollSig := a.pageScrollSignal()
+	scrim := ui.Box().Key("search-top-scrim").PassThrough(true).Style(
+		style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Height(style.Px(searchTopScrimHeight)),
+		ui.LiveOpacity(func() float32 {
+			scroll := scrollSig.Get()
+			if scroll == nil {
+				return 0
+			}
+			return searchTopScrimOpacity(scroll.Y())
+		}),
+	).Draw(func(p *ui.Painter, r ui.Rect) {
+		p.FillGradient(r, ui.LinearGradient{Angle: 180, Stops: softFadeStops(a.pal.bg, r.H, 0, searchTopScrimTint)}, 0)
+	})
+	ui.Effect(func() {
+		a.viewRevision()
+		scrim.Repaint()
+	})
+}
+
 func (a *app) searchDesktopPage() {
 	c := ui.Current()
 	ui.Column().Key("search-page").Style(style.Width(style.Fill), style.Height(style.Fill), style.MinHeight(0)).Children(func() {
 		a.searchDesktopHeader()
-		ui.DynamicOn(func() searchBodyKey {
-			r := a.route
-			return searchBodyKey{
-				rev:          a.viewRevision(),
-				query:        r.query,
-				kind:         r.kind,
-				size:         c.Size().Get(),
-				reduceMotion: c.Preferences().ReduceMotion,
-			}
-		}, func(searchBodyKey) { a.searchBody() })
+		ui.Box().Style(style.Grow(1), style.MinHeight(0), style.Width(style.Fill)).Children(func() {
+			ui.DynamicOn(func() searchBodyKey {
+				r := a.route
+				return searchBodyKey{
+					rev:          a.viewRevision(),
+					query:        r.query,
+					kind:         r.kind,
+					size:         c.Size().Get(),
+					reduceMotion: c.Preferences().ReduceMotion,
+				}
+			}, func(searchBodyKey) { a.searchBody() })
+			a.searchDesktopTopScrim()
+		})
 	})
 }
 
