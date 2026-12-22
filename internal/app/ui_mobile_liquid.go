@@ -74,13 +74,6 @@ func (m mobileLiquidLensMaterial) PaintMaterial(p *ui.Painter, box ui.Rect, radi
 	p.Border(box, radixWhite(7).Alpha(.08+.22*shine), 1, radii[0])
 }
 
-func mobileDockRestTint(dark bool) s.Color {
-	if dark {
-		return radixGreen(true, 4)
-	}
-	return radixGreen(false, 5)
-}
-
 func mobileDockPressPoint(ev ui.PointerEvent, index int, width, height float32) ui.Point {
 	w, h := max(width, 1), max(height, 1)
 	return ui.Point{

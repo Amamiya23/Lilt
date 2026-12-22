@@ -94,7 +94,7 @@ func (a *app) mobileLocateTrackButton(state *listScrollState, index int, header 
 			s.TextColor(radixGreen(p.dark, 11)),
 			s.Enter(s.Pose(off)), s.Exit(s.Pose(off)),
 			ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 140 * time.Millisecond}, Colors: true, Pose: true}),
-		).Label("定位当前歌曲").Material(glass.Glass{Interactive: true})
+		).Label("定位当前歌曲").Material(glass.Glass{Tint: locateGlassTint(p.dark), Interactive: true})
 		button.Children(func() { ui.Icon(iconLocate).Style(s.Width(19), s.Height(19)) })
 		button.OnClick(func() { scrollTo(index+1, s.Center, ui.Smooth) })
 	})

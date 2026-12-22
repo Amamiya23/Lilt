@@ -573,7 +573,7 @@ func (a *app) mobileNav(morph *ui.Animated, liquid bool) {
 			}
 			rest := ui.Box().PassThrough(true).Style(s.Position(s.Absolute), s.Top(0), s.Bottom(0), s.Left(0), s.Width(func() s.Length { return s.Px(buttonWidth()) }), s.Radius(22), s.BorderWidth(0), ui.LivePose(lensPose), ui.LiveOpacity(restOpacity))
 			if liquid {
-				rest.Material(glass.Glass{Tint: mobileDockRestTint(p.dark)})
+				rest.Material(glass.Glass{Tint: greenGlassTint(p.dark)})
 			} else {
 				rest.Style(s.Background(pill))
 			}

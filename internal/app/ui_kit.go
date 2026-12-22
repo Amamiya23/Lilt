@@ -51,6 +51,25 @@ func paletteForDark(dark bool) palette {
 	}
 }
 
+// greenGlassTint colors the mobile dock's selected Liquid Glass tab in the
+// accent green.
+func greenGlassTint(dark bool) style.Color {
+	if dark {
+		return radixGreen(true, 4)
+	}
+	return radixGreen(false, 5)
+}
+
+// locateGlassTint keeps the locate-current-song button green while leaving
+// roughly half the frosted, refracted backdrop showing through the glass.
+// The light mode uses a deeper green than the dock so it reads at lower alpha.
+func locateGlassTint(dark bool) style.Color {
+	if dark {
+		return radixGreen(true, 4).Alpha(.55)
+	}
+	return radixGreen(false, 6).Alpha(.5)
+}
+
 // applyAppTheme configures Lilt's accent, selection, and restrained Sage
 // overlay scrollbars on a MyGo theme. Leaving ScrollbarStyle.Thumb unset lets
 // MyGo's High Contrast mode scale Theme.Scrollbar automatically.
