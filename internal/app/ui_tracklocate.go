@@ -6,9 +6,79 @@ import (
 	"github.com/egoist/mygo/plugins/glass"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"lilt/internal/qqmusic"
 )
 
-const trackRowHeight = 54
+const (
+	trackRowHeight      = 54
+	locateFlashDuration = 1500 * time.Millisecond
+)
+
+// trackLocateTarget is a playlist track a search jump is locating, waiting
+// for that playlist's rows to render.
+type trackLocateTarget struct {
+	playlistID int64
+	trackID    int64
+}
+
+// trackLocateFlash tints the located row briefly and fades it out.
+type trackLocateFlash struct {
+	playlistID int64
+	trackID    int64
+	start      time.Time
+	duration   time.Duration
+}
+
+// hasPlaylist reports whether lists contains playlist id.
+func hasPlaylist(lists []qqmusic.Playlist, id int64) bool {
+	for i := range lists {
+		if lists[i].ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// jumpToPlaylistTrack opens playlist playlistID at track trackID from search,
+// promoting it to the sidebar root, and reveals its sidebar section when
+// collapsed so the selected playlist is visible.
+func (a *app) jumpToPlaylistTrack(playlistID, trackID int64) {
+	a.trackLocate = &trackLocateTarget{playlistID: playlistID, trackID: trackID}
+	if a.mineCollapsed && hasPlaylist(a.mine, playlistID) {
+		a.mineCollapsed = false
+	}
+	if a.savedCollapsed && hasPlaylist(a.saved, playlistID) {
+		a.savedCollapsed = false
+	}
+	a.switchRoot(route{page: pagePlaylist, id: playlistID})
+}
+
+// takeTrackLocate consumes the pending target when playlistID's loaded rows
+// render, beginning the highlight and returning the track's row index.
+func (a *app) takeTrackLocate(c *ui.Context, playlistID int64, tracks []qqmusic.Track) int {
+	target := a.trackLocate
+	if target == nil || target.playlistID != playlistID {
+		return -1
+	}
+	a.trackLocate = nil
+	index := -1
+	for i := range tracks {
+		if tracks[i].ID == target.trackID {
+			index = i
+			break
+		}
+	}
+	if index >= 0 {
+		a.locateFlash = trackLocateFlash{
+			playlistID: playlistID,
+			trackID:    target.trackID,
+			start:      c.Now(),
+			duration:   locateFlashDuration,
+		}
+	}
+	return index
+}
 
 // listScrollState preserves the virtual row anchor when a page is revisited.
 type listScrollState struct {

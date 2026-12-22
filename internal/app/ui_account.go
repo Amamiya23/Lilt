@@ -1787,24 +1787,27 @@ func (a *app) menuItem(icon *ui.SVG, label, shortcut string) ui.Element {
 // myPlaylists lists the listener's playlists under a header that opens
 // and closes them: those they made, if mine, with a button to make one
 // and a menu to rename them.
-func (a *app) myPlaylists(title string, lists []qqmusic.Playlist, mine bool, collapsed *bool, allowHover bool, glide *hoverGlideTarget) {
+func (a *app) myPlaylists(title string, lists []qqmusic.Playlist, mine bool, collapsed *bool, allowHover bool, glide *hoverGlideTarget, pick sidebarPickTarget) {
 	if len(lists) == 0 {
 		return
 	}
 	p := a.pal
-	expanded := ui.NewSignal(!*collapsed)
+	expanded := func() bool {
+		a.viewRevision()
+		return !*collapsed
+	}
 	ui.Row().Key(title).Style(style.Align(style.Center), style.Margin(18, 4, 6, 6)).Children(func() {
 		b := ui.ButtonBase().Key("toggle").Style(style.Grow(1), style.Height(26), style.Padding(0, 4, 0, 4), style.Gap(6), style.Radius(6), style.Align(style.Center), style.Justify(style.Start)).Role(ui.RoleDisclosure).Label(title)
 		b.OnClick(func() {
 			*collapsed = !*collapsed
-			expanded.Set(!*collapsed)
+			a.refreshView()
 		})
-		b.Expanded(expanded.Get)
+		b.Expanded(expanded)
 		b.Style(sidebarForeground(p, p.faint, allowHover))
 		b.Children(func() {
 			ui.Text(title).Style(style.FontSize(11.5), style.FontWeight(600), style.Grow(1))
 			ui.Icon(func() *ui.SVG {
-				if expanded.Get() {
+				if expanded() {
 					return iconDown
 				}
 				return iconForward
@@ -1819,11 +1822,14 @@ func (a *app) myPlaylists(title string, lists []qqmusic.Playlist, mine bool, col
 	ui.Show(expanded, func() {
 		for i := range lists {
 			pl := &lists[i]
-			root := a.root()
-			routeSelected := root.page == pagePlaylist && root.id == pl.ID
-			selected := func() bool { return routeSelected && !a.npOpenFlag() }
+			selected := func() bool {
+				a.viewRevision()
+				root := a.root()
+				return root.page == pagePlaylist && root.id == pl.ID && !a.npOpenFlag()
+			}
 			b := ui.ButtonBase().Key(pl.ID).Style(style.Height(34), style.Padding(0, 7, 0, 7), style.Gap(10), style.Radius(8), style.Align(style.Center), style.Justify(style.Start)).FocusRing(false).Label(pl.Name)
 			glide.bind(b, selected, func() bool { return allowHover })
+			pick.bind(b, selected)
 			a.styleSidebarItem(b, selected, allowHover)
 			b.Children(func() {
 				a.cover(pl.Cover(), 80, 22, 5)

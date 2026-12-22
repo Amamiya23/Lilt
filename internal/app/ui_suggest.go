@@ -12,18 +12,26 @@ import (
 	"lilt/internal/qqmusic"
 )
 
-// suggestDelay is how long typing pauses before suggestions are asked for.
-const suggestDelay = 220 * time.Millisecond
+const (
+	// suggestDelay is how long typing pauses before suggestions are asked for.
+	suggestDelay = 220 * time.Millisecond
+	// suggestPlaylistTrackLimit caps playlist-track matches in the popup.
+	suggestPlaylistTrackLimit = 4
+	// suggestOnlineWithTracks is how many online suggestions share the popup
+	// with playlist-track matches.
+	suggestOnlineWithTracks = 6
+)
 
 // suggestState is what a search may be after, as its query is typed.
 type suggestState struct {
-	query   string // what they are for
-	items   []suggestion
-	loading bool
-	failed  bool
-	timer   *time.Timer // waiting for typing to pause
-	cancel  context.CancelFunc
-	gen     uint64 // survives dismissal so an old reply cannot match a later identical query
+	query          string // what they are for
+	items          []suggestion
+	playlistTracks []playlistTrackMatch // matching tracks in the listener's playlists
+	loading        bool
+	failed         bool
+	timer          *time.Timer // waiting for typing to pause
+	cancel         context.CancelFunc
+	gen            uint64 // survives dismissal so an old reply cannot match a later identical query
 }
 
 // suggestion is a page a query may be after: a song's search, or an
@@ -47,12 +55,96 @@ func (a *app) suggest(q string) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s.cancel = cancel
 	gen, fetch := s.gen, searchSuggest
+	// The listener's own playlists match right away; online suggestions wait
+	// for typing to pause.
+	a.suggestMine(q, gen)
+	if len(s.playlistTracks) > 0 {
+		a.refreshView()
+	}
 	s.timer = time.AfterFunc(suggestDelay, func() {
 		res, err := fetch(ctx, q)
 		a.post(func() {
 			a.finishSuggestions(gen, q, res, err)
 		})
 	})
+}
+
+// suggestMine matches q against the listener's loaded playlists immediately and
+// silently loads the others, sharing in-flight reads with searchMine.
+func (a *app) suggestMine(q string, gen uint64) {
+	s := &a.suggestions
+	if a.profile == nil {
+		s.playlistTracks = nil
+		return
+	}
+	epoch := a.plEpoch
+	lists := make([]*qqmusic.Playlist, len(a.mine))
+	names := make([]string, len(a.mine))
+	pending := make([]*minePlaylistLoad, len(a.mine))
+	var start []*minePlaylistLoad
+	hasPending := false
+	if a.mineLoads == nil {
+		a.mineLoads = make(map[int64]*minePlaylistLoad)
+	}
+	for i, pl := range a.mine {
+		names[i] = pl.Name
+		if p := a.playlists[pl.ID]; p != nil {
+			snapshot := *p
+			if snapshot.Name == "" {
+				snapshot.Name = pl.Name
+			}
+			lists[i] = &snapshot
+			continue
+		}
+		load := a.mineLoads[pl.ID]
+		if load == nil || !a.samePlaylistGen(pl.ID, load.epoch, load.gen) {
+			load = &minePlaylistLoad{id: pl.ID, epoch: epoch, gen: a.plGen[pl.ID], done: make(chan struct{})}
+			a.mineLoads[pl.ID] = load
+			start = append(start, load)
+		}
+		pending[i] = load
+		hasPending = true
+	}
+	if len(start) > 0 {
+		a.loadMineDetails(start)
+	}
+	s.playlistTracks = playlistTrackMatches(lists, q, suggestPlaylistTrackLimit)
+	if !hasPending {
+		return
+	}
+	go func() {
+		for i, load := range pending {
+			if load == nil {
+				continue
+			}
+			<-load.done
+			if load.list == nil {
+				continue
+			}
+			snapshot := *load.list
+			if snapshot.Name == "" {
+				snapshot.Name = names[i]
+			}
+			lists[i] = &snapshot
+		}
+		matches := playlistTrackMatches(lists, q, suggestPlaylistTrackLimit)
+		a.post(func() {
+			for _, load := range pending {
+				if load == nil || a.mineLoads[load.id] != load {
+					continue
+				}
+				delete(a.mineLoads, load.id)
+				if load.list != nil && a.samePlaylistGen(load.id, load.epoch, load.gen) && a.playlists[load.id] == nil && len(a.playlists) < maxCachedPlaylists {
+					snapshot := *load.list
+					a.putPlaylist(&snapshot)
+				}
+			}
+			if a.plEpoch != epoch || s.gen != gen || s.query != q {
+				return
+			}
+			s.playlistTracks = matches
+		})
+	}()
 }
 
 func (a *app) finishSuggestions(gen uint64, q string, res qqmusic.Suggestions, err error) {
@@ -231,7 +323,12 @@ func (a *app) searchField() {
 					ui.Text("搜索“"+q+"”").Style(style.FontSize(13), style.FontWeight(500), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
 				})
 				if a.suggestions.query == q {
-					for _, sg := range a.suggestions.items {
+					items := a.suggestions.items
+					tracks := a.suggestions.playlistTracks
+					if len(tracks) > 0 && len(items) > suggestOnlineWithTracks {
+						items = items[:suggestOnlineWithTracks]
+					}
+					for _, sg := range items {
 						value := draft
 						if sg.route.page == pageSearch {
 							value = sg.route.query
@@ -256,6 +353,30 @@ func (a *app) searchField() {
 							})
 							ui.Text(sg.kind).Style(style.FontSize(11.5), style.TextColor(p.faint))
 						})
+					}
+					if len(tracks) > 0 {
+						ui.Box().Style(style.Height(1), style.Width(style.Fill), style.Background(p.hairline), style.Margin(4, 6))
+						ui.Text("歌单歌曲").Style(style.FontSize(11.5), style.FontWeight(600), style.TextColor(p.faint),
+							style.Padding(6, 10, 2, 10))
+						for _, match := range tracks {
+							label := match.track.Name + "（" + match.playlistName + "）"
+							key := fmt.Sprintf("playlist-track:%d:%d", match.playlistID, match.track.ID)
+							option(key, draft, label, func() {
+								a.rememberSearch(q)
+								a.dismissSuggestions()
+								a.jumpToPlaylistTrack(match.playlistID, match.track.ID)
+							}).Children(func() {
+								ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+									musicText(match.track.Name).Style(style.FontSize(13), style.SingleLine(true), style.Ellipsis("…"))
+									if artists := match.track.ArtistNames(); artists != "" {
+										musicText(artists).Style(style.FontSize(11.5), style.TextColor(p.muted),
+											style.SingleLine(true), style.Ellipsis("…"))
+									}
+								})
+								musicText(match.playlistName).Style(style.FontSize(11.5), style.TextColor(p.faint),
+									style.SingleLine(true), style.Ellipsis("…"), style.MaxWidth(140), style.Shrink(1), style.MinWidth(0))
+							})
+						}
 					}
 				}
 			})

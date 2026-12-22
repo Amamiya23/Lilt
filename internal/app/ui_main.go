@@ -256,6 +256,9 @@ func (a *app) show(r route) {
 		}
 	}
 	enteringHome := a.route.page != pageHome && r.page == pageHome
+	if a.trackLocate != nil && (r.page != pagePlaylist || r.id != a.trackLocate.playlistID) {
+		a.trackLocate = nil
+	}
 	a.route = r
 	if r.page == pageSearch {
 		a.query, a.searched = r.query, r
@@ -328,8 +331,6 @@ func (a *app) popPage() {
 }
 
 type sidebarNavKey struct {
-	page        pageKind
-	id          int64
 	mineDigest  uint64
 	savedDigest uint64
 }
@@ -359,10 +360,7 @@ func playlistListDigest(lists []qqmusic.Playlist) uint64 {
 
 func (a *app) sidebarNavKey() sidebarNavKey {
 	a.viewRevision()
-	root := a.root()
 	return sidebarNavKey{
-		page:        root.page,
-		id:          root.id,
 		mineDigest:  playlistListDigest(a.mine),
 		savedDigest: playlistListDigest(a.saved),
 	}
@@ -382,35 +380,39 @@ func (a *app) sidebar() {
 		}
 		return s.Padding(pad, 14, 14, 14)
 	}), s.Gap(4)).DragWindow()
-	glide := hoverGlide(side, a.sidebarColorsPeek(c).hoverFill, 8, 220*time.Millisecond, 0, 0)
+	colors := a.sidebarColorsPeek(c)
+	sel := a.sidebarSelection()
+	glide := hoverGlideWith(side, colors.hoverFill, 8, 220*time.Millisecond, 0, 0, func(p *ui.Painter, r ui.Rect) {
+		sel.paint(p, r, side, colors.selectedBg, 8)
+	})
+	ui.Effect(func() {
+		sel.current.Get()
+		side.Repaint()
+	})
 	if a.navScroll == nil {
 		a.navScroll = ui.NewScrollState()
 	}
 	side.Children(func() {
 		nav := ui.ScrollView().Key("nav").TrackScroll(a.navScroll).ScrollbarStyle(compactScrollbarStyle()).Style(s.Grow(1), s.Margin(0, -6), s.Padding(0, 6), s.Gap(4))
 		navGlide := glide.within(nav)
+		navPick := sel.within(nav)
 		nav.Children(func() {
 			ui.DynamicOn(a.sidebarNavKey, func(sidebarNavKey) {
 				allowHover := true
-				a.navItem(iconHome, iconHomeActive, "首页", route{page: pageHome}, allowHover, navGlide)
-				a.navItem(iconSearch, iconSearchActive, "搜索", route{page: pageSearch}, allowHover, navGlide)
-				a.navItem(iconRadio, iconRadioActive, "电台", route{page: pageFM}, allowHover, navGlide)
-				a.navItem(iconCharts, iconChartsActive, "排行榜", route{page: pageCharts}, allowHover, navGlide)
-				a.navItem(iconRecent, iconRecentActive, "最近播放", route{page: pageRecent}, allowHover, navGlide)
-				a.navItem(iconDownload, iconDownloadActive, "本地与下载", route{page: pageLocal}, allowHover, navGlide)
-				a.navItem(iconPurchased, iconPurchasedActive, "已购音乐", route{page: pagePurchased, tab: purchasedAlbums}, allowHover, navGlide)
-				a.myPlaylists("我的歌单", a.mine, true, &a.mineCollapsed, allowHover, navGlide)
-				a.myPlaylists("收藏的歌单", a.saved, false, &a.savedCollapsed, allowHover, navGlide)
+				a.navItem(iconHome, iconHomeActive, "首页", route{page: pageHome}, allowHover, navGlide, navPick)
+				a.navItem(iconSearch, iconSearchActive, "搜索", route{page: pageSearch}, allowHover, navGlide, navPick)
+				a.navItem(iconRadio, iconRadioActive, "电台", route{page: pageFM}, allowHover, navGlide, navPick)
+				a.navItem(iconCharts, iconChartsActive, "排行榜", route{page: pageCharts}, allowHover, navGlide, navPick)
+				a.navItem(iconRecent, iconRecentActive, "最近播放", route{page: pageRecent}, allowHover, navGlide, navPick)
+				a.navItem(iconDownload, iconDownloadActive, "本地与下载", route{page: pageLocal}, allowHover, navGlide, navPick)
+				a.navItem(iconPurchased, iconPurchasedActive, "已购音乐", route{page: pagePurchased, tab: purchasedAlbums}, allowHover, navGlide, navPick)
+				a.myPlaylists("我的歌单", a.mine, true, &a.mineCollapsed, allowHover, navGlide, navPick)
+				a.myPlaylists("收藏的歌单", a.saved, false, &a.savedCollapsed, allowHover, navGlide, navPick)
 			})
 		})
 
 		ui.Box().Key("sidebar-settings-row").Style(s.Width(s.Fill), s.Height(34)).Children(func() {
-			ui.DynamicOn(func() bool {
-				a.viewRevision()
-				return a.root().page == pageSettings
-			}, func(_ bool) {
-				a.navItem(iconSettings, iconSettingsActive, "设置", route{page: pageSettings}, true, glide).Style(s.Width(s.Fill))
-			})
+			a.navItem(iconSettings, iconSettingsActive, "设置", route{page: pageSettings}, true, glide, sel.unclipped()).Style(s.Width(s.Fill))
 			a.sidebarUpdateButton()
 		})
 		type accountView struct {
@@ -427,20 +429,32 @@ func (a *app) sidebar() {
 	})
 }
 
-func (a *app) navItem(icon, activeIcon *ui.SVG, label string, r route, allowHover bool, glide *hoverGlideTarget) ui.Element {
+func (a *app) navItem(icon, activeIcon *ui.SVG, label string, r route, allowHover bool, glide *hoverGlideTarget, pick sidebarPickTarget) ui.Element {
 	p := a.pal
-	routeSelected := a.root().page == r.page
-	selected := func() bool { return routeSelected && !a.npOpenFlag() }
+	selected := func() bool {
+		a.viewRevision()
+		return a.root().page == r.page && !a.npOpenFlag()
+	}
 	b := ui.ButtonBase().Key(label).Style(s.Height(34), s.Padding(0, 9, 0, 9), s.Gap(10), s.Radius(8), s.Align(s.Center), s.Justify(s.Start)).FocusRing(false).Label(label)
-	glide.bind(b, selected, func() bool { return allowHover })
+	hovered := glide.bind(b, selected, func() bool { return allowHover })
+	pick.bind(b, selected)
 	a.styleSidebarItem(b, selected, allowHover)
 	b.Children(func() {
+		resting := p.muted.Mix(p.text, 0.22)
 		ui.Icon(func() *ui.SVG {
 			if selected() && activeIcon != nil {
 				return activeIcon
 			}
 			return icon
-		}).Style(s.Width(18), s.Height(18), s.When(selected, s.TextColor(p.accent)))
+		}).Style(s.Width(18), s.Height(18), s.TextColor(func() s.Color {
+			if selected() {
+				return p.accent
+			}
+			if hovered() || b.FocusVisible() {
+				return p.text
+			}
+			return resting
+		}), ui.Animate(&ui.Transition{Colors: true, Animation: ui.Animation{Duration: 120 * time.Millisecond}}))
 		ui.Text(label).Style(s.FontSize(13.5), s.FontWeight(500), s.SingleLine(true))
 	})
 	b.OnClick(a.action(func() {
@@ -457,17 +471,18 @@ func (a *app) navItem(icon, activeIcon *ui.SVG, label string, r route, allowHove
 }
 
 // styleSidebarItem gives navigation and playlists the same selection cue,
-// distinct from hover across solid, Mica and Acrylic surfaces.
+// distinct from hover across solid, Mica and Acrylic surfaces. The sliding
+// pill paints the selection background; this animates the row foreground.
 func (a *app) styleSidebarItem(b ui.Element, selected func() bool, allowHover bool) {
 	p := a.pal
-	selectedStyle := s.Of(s.Background(a.sidebarColorsPeek(ui.Current()).selectedBg), s.TextColor(p.text))
-	restingStyle := s.Of(s.Background(s.Transparent), sidebarForeground(p, p.muted.Mix(p.text, 0.22), allowHover))
+	resting := p.muted.Mix(p.text, 0.22)
+	transition := ui.Animate(&ui.Transition{Colors: true, Animation: ui.Animation{Duration: 120 * time.Millisecond}})
 	// Keep the existing inset without drawing a frame around the selection.
-	b.Checked(selected).Style(s.BorderWidth(1), s.BorderColor(s.Transparent), s.Dynamic(func() s.Attr {
+	b.Checked(selected).Style(s.Background(s.Transparent), s.BorderWidth(1), s.BorderColor(s.Transparent), s.Dynamic(func() s.Attr {
 		if selected() {
-			return selectedStyle
+			return s.Of(s.TextColor(p.text), transition)
 		}
-		return restingStyle
+		return sidebarForeground(p, resting, allowHover)
 	}))
 }
 

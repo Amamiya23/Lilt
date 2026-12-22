@@ -394,6 +394,14 @@ func (a *app) trackRowsWithKey(key any, state *listScrollState, tracks []qqmusic
 	}
 	wide := c.Size().Peek().Width-sidebarWidth > 820 && a.route.page != pageAlbum
 	top, bottom := a.insets()
+	locateRow := -1
+	if pid != 0 {
+		locateRow = a.takeTrackLocate(c, pid, tracks)
+		if locateRow >= 0 {
+			// A fresh state keeps TrackScroll from restoring the old row over the jump.
+			state.scroll = ui.NewScrollState()
+		}
+	}
 	scroll := state.scrollState()
 	a.setPageScroll(scroll)
 	rowHeight := float32(trackRowHeight)
@@ -447,6 +455,9 @@ func (a *app) trackRowsWithKey(key any, state *listScrollState, tracks []qqmusic
 	})
 	allowHover = scrollHoverAllowed(view, scroll.Y)
 	glide = hoverGlide(view, quietHoverTint(p), 10, listHoverGlideDuration, top, bottom)
+	if locateRow >= 0 {
+		list.ScrollTo(locateRow+1, style.Center, ui.Smooth)
+	}
 	if current >= 0 {
 		if a.mobile {
 			a.mobileLocateTrackButton(state, current, headerHeight, currentRow, list.ScrollTo)
@@ -486,6 +497,26 @@ func (a *app) trackRowWithSource(tracks []qqmusic.Track, i int, pid int64, playi
 	p := a.pal
 	row := ui.ButtonBase().Style(style.Height(trackRowHeight), style.Padding(0, 12, 0, 12), style.Gap(14), style.Radius(10), style.Align(style.Center)).
 		FocusRing(false).Label(tr.Name).ContextMenu(a.songItems(tr, pid))
+	if flash := a.locateFlash; pid != 0 && flash.playlistID == pid && flash.trackID == tr.ID && flash.duration > 0 {
+		start, duration, tint := flash.start, flash.duration, p.accent
+		row.Draw(func(painter *ui.Painter, r ui.Rect) {
+			elapsed := painter.Now().Sub(start)
+			if elapsed < 0 {
+				elapsed = 0
+			}
+			if elapsed >= duration {
+				return
+			}
+			fade := 1 - float32(elapsed)/float32(duration)
+			if painter.ReduceMotion() {
+				fade = 1
+				painter.RepaintAfter(duration - elapsed)
+			} else {
+				painter.AnimationFrame()
+			}
+			painter.Fill(r, tint.Alpha(0.16*fade), 10)
+		})
+	}
 	hovered := glide.background(row, p, func() bool { return playing }, allowHover)
 	revealed := rowHoverReveal(row, hovered)
 	if !tr.Playable() {

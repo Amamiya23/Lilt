@@ -245,6 +245,12 @@ func (st *hoverGlideState) step(omega, dt float64) bool {
 
 // hoverGlide draws one highlight that follows the current hover target.
 func hoverGlide(container ui.Element, fill s.Color, radius float32, duration time.Duration, top, bottom float32) *hoverGlideTarget {
+	return hoverGlideWith(container, fill, radius, duration, top, bottom, nil)
+}
+
+// hoverGlideWith is hoverGlide with behind painted first in the same element,
+// under its children, so another highlight can share the layer.
+func hoverGlideWith(container ui.Element, fill s.Color, radius float32, duration time.Duration, top, bottom float32, behind func(p *ui.Painter, r ui.Rect)) *hoverGlideTarget {
 	c := ui.Current()
 	st := &hoverGlideState{}
 	target := &hoverGlideTarget{current: ui.NewSignal(hoverGlideRow{})}
@@ -254,6 +260,9 @@ func hoverGlide(container ui.Element, fill s.Color, radius float32, duration tim
 		container.Repaint()
 	})
 	container.Draw(func(p *ui.Painter, r ui.Rect) {
+		if behind != nil {
+			behind(p, r)
+		}
 		current := target.current.Peek()
 		row, active := current.row, current.active
 		anchor := !active && row.Valid()

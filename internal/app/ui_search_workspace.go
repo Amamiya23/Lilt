@@ -458,7 +458,7 @@ func (a *app) sourceLabel(tr *qqmusic.Track) {
 	if len(sources) > 1 {
 		label = fmt.Sprintf("%s 等 %d 个歌单", label, len(sources))
 	}
-	ui.ButtonBase().Label(label).Style(s.MaxWidth(180), s.Shrink(1), s.Padding(4, 9), s.Radius(12), s.Background(a.pal.hover)).OnClick(a.action(func() { a.open(route{page: pagePlaylist, id: first.id}) })).Children(func() {
+	ui.ButtonBase().Label(label).Style(s.MaxWidth(180), s.Shrink(1), s.Padding(4, 9), s.Radius(12), s.Background(a.pal.hover)).OnClick(a.action(func() { a.jumpToPlaylistTrack(first.id, tr.ID) })).Children(func() {
 		musicText(label).Style(s.SingleLine(true), s.FontSize(12), s.TextColor(a.pal.muted), s.Shrink(1))
 	})
 }

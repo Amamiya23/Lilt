@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -121,6 +122,124 @@ func TestSearchMine(t *testing.T) {
 	}
 	if a.route.page != pagePlaylist || a.route.id != 10 {
 		t.Fatalf("source opened %+v", a.route)
+	}
+}
+
+// Clicking a 我的歌单 source pill jumps straight to that playlist at the song,
+// expanding a collapsed section, switching the sidebar root, and not playing.
+func TestSearchMineSourcePillJumpsToTrack(t *testing.T) {
+	tracks := make([]qqmusic.Track, 60)
+	for i := range tracks {
+		name := fmt.Sprintf("填充曲目%02d", i+1)
+		if i == 42 {
+			name = "目标歌曲"
+		}
+		tracks[i] = qqmusic.Track{ID: int64(i + 1), Name: name, Artists: []qqmusic.Artist{{Name: "MyGO!!!!!"}}, Duration: 200000}
+	}
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.profile = &qqmusic.Profile{UserID: 1}
+	a.mine = []qqmusic.Playlist{{ID: 10, Name: "我喜欢"}, {ID: 11, Name: "练习"}}
+	a.playlists[10] = &qqmusic.Playlist{ID: 10, Name: "我喜欢", Tracks: tracks}
+	a.playlists[11] = &qqmusic.Playlist{ID: 11, Name: "练习", Tracks: []qqmusic.Track{tracks[42]}}
+	a.mineCollapsed = true
+	r := route{page: pageSearch, query: "目标", kind: searchMine}
+	a.searches[r] = &searchData{
+		res:     qqmusic.SearchResult{Songs: []qqmusic.Track{tracks[42]}, Total: 1},
+		sources: map[int64][]playlistSource{43: {{10, "我喜欢"}, {11, "练习"}}},
+		page:    paged{loaded: true},
+	}
+	a.route = r
+
+	tt := ui.NewTester(a.view, 1200, 800)
+	defer tt.Close()
+	tt.Frame()
+	if err := tt.Click("我喜欢 等 2 个歌单"); err != nil {
+		t.Fatal(err)
+	}
+	for range 60 {
+		tt.Advance(16 * time.Millisecond)
+		tt.Frame()
+	}
+	if a.route != (route{page: pagePlaylist, id: 10}) {
+		t.Fatalf("source pill opened %+v", a.route)
+	}
+	if len(a.history) != 0 || a.root() != a.route {
+		t.Fatalf("source pill did not switch the sidebar root: history=%v root=%+v", a.history, a.root())
+	}
+	if a.mineCollapsed {
+		t.Fatal("jumping to a playlist left its collapsed sidebar section closed")
+	}
+	if !tt.Checked("我喜欢") {
+		t.Fatal("sidebar did not select the jumped-to playlist")
+	}
+	if a.trackLocate != nil {
+		t.Fatal("pending locate target was not consumed")
+	}
+	if a.locateFlash.playlistID != 10 || a.locateFlash.trackID != 43 {
+		t.Fatalf("highlighted %+v", a.locateFlash)
+	}
+	if y := a.pageState().tracks.scroll.Y(); y <= 0 {
+		t.Fatalf("playlist did not scroll to the song: %v", y)
+	}
+	if row, ok := tt.Find("目标歌曲"); !ok || row.Y < 0 || row.Y+row.H > 800 {
+		t.Fatalf("located song not visible: %+v found=%v", row, ok)
+	}
+	if len(a.pl.Queue()) != 0 || a.pl.Playing() || a.pl.Current() != nil {
+		t.Fatalf("source pill started playback: %+v playing=%v", a.pl.Queue(), a.pl.Playing())
+	}
+}
+
+// Jumping to a playlist uncollapses its sidebar section when the listener had
+// collapsed it, keeping the other section as it was.
+func TestJumpToPlaylistTrackUncollapsesSection(t *testing.T) {
+	for _, tc := range []struct {
+		name, header, row string
+		id                int64
+		targetMine        bool
+	}{
+		{"mine", "我的歌单", "我的练习", 10, true},
+		{"saved", "收藏的歌单", "收藏练习", 20, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := newTestApp()
+			a.settings = defaultSettings()
+			a.profile = &qqmusic.Profile{UserID: 1}
+			a.mine = []qqmusic.Playlist{{ID: 10, Name: "我的练习"}}
+			a.saved = []qqmusic.Playlist{{ID: 20, Name: "收藏练习"}}
+			a.playlists[tc.id] = &qqmusic.Playlist{ID: tc.id, Name: tc.row, Tracks: []qqmusic.Track{
+				{ID: 31, Name: "目标歌曲", Duration: 200000},
+			}}
+			tt := ui.NewTester(a.view, 1200, 800)
+			defer tt.Close()
+			tt.Frame()
+			if err := tt.Click(tc.header); err != nil {
+				t.Fatal(err)
+			}
+			tt.Frame()
+			if tc.targetMine != a.mineCollapsed || tc.targetMine == a.savedCollapsed {
+				t.Fatalf("collapsing %s: mineCollapsed=%v savedCollapsed=%v", tc.header, a.mineCollapsed, a.savedCollapsed)
+			}
+			if _, ok := tt.Find(tc.row); ok {
+				t.Fatal("collapsed section still built its playlist rows")
+			}
+			a.jumpToPlaylistTrack(tc.id, 31)
+			for range 3 {
+				tt.Frame()
+			}
+			if a.mineCollapsed || a.savedCollapsed {
+				t.Fatalf("jump did not reveal the target section: mine=%v saved=%v", a.mineCollapsed, a.savedCollapsed)
+			}
+			if a.route != (route{page: pagePlaylist, id: tc.id}) || len(a.history) != 0 {
+				t.Fatalf("opened %+v history=%v", a.route, a.history)
+			}
+			if !tt.Checked(tc.row) {
+				t.Fatal("sidebar did not show and select the jumped-to playlist")
+			}
+			if a.trackLocate != nil || a.locateFlash.trackID != 31 {
+				t.Fatalf("track locate not applied: pending=%v flash=%+v", a.trackLocate != nil, a.locateFlash)
+			}
+		})
 	}
 }
 

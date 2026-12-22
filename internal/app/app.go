@@ -165,6 +165,7 @@ type app struct {
 	pageStates map[route]*pageScrollState
 	pageLRU    visitedPageLRU
 	navScroll  *ui.ScrollState
+	sidebarSel *sidebarSelection // sidebar's selected-item highlight, gliding between items
 
 	mineCollapsed, savedCollapsed bool
 
@@ -176,6 +177,8 @@ type app struct {
 	searches    map[route]*searchData // the results of each search, by its page
 	searched    route                 // the search last shown, which the sidebar goes back to
 	suggestions suggestState          // what the search field's query may be after
+	trackLocate *trackLocateTarget    // playlist track a search jump is locating
+	locateFlash trackLocateFlash      // brief highlight on the located track row
 	hotSearches hotSearchState        // PC hot search keywords shown on the empty search page
 	mineLoads   map[int64]*minePlaylistLoad
 	mineSlots   chan struct{}

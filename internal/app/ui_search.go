@@ -387,6 +387,30 @@ type mineResult struct {
 	sources map[int64][]playlistSource
 }
 
+// trackMatches reports whether every lowercased word of the query appears in
+// the track's name, aliases, artists or album.
+func trackMatches(t *qqmusic.Track, words []string, b *strings.Builder) bool {
+	if len(words) == 0 {
+		return false
+	}
+	b.Reset()
+	b.WriteString(t.Name)
+	for _, s := range t.Alias {
+		b.WriteString("\n" + s)
+	}
+	for _, ar := range t.Artists {
+		b.WriteString("\n" + ar.Name)
+	}
+	b.WriteString("\n" + t.Album.Name)
+	text := strings.ToLower(b.String())
+	for _, w := range words {
+		if !strings.Contains(text, w) {
+			return false
+		}
+	}
+	return true
+}
+
 // Match each song once and retain all its sources in sidebar order.
 func mineMatches(lists []*qqmusic.Playlist, q string) mineResult {
 	words := strings.Fields(strings.ToLower(q))
@@ -404,30 +428,55 @@ func mineMatches(lists []*qqmusic.Playlist, q string) mineResult {
 				}
 				continue
 			}
-			b.Reset()
-			b.WriteString(t.Name)
-			for _, s := range t.Alias {
-				b.WriteString("\n" + s)
-			}
-			for _, ar := range t.Artists {
-				b.WriteString("\n" + ar.Name)
-			}
-			b.WriteString("\n" + t.Album.Name)
-			text := strings.ToLower(b.String())
-			match := len(words) > 0
-			for _, w := range words {
-				if !strings.Contains(text, w) {
-					match = false
-					break
-				}
-			}
-			if match {
+			if trackMatches(&t, words, &b) {
 				sources[t.ID] = []playlistSource{{pl.ID, pl.Name}}
 				songs = append(songs, t)
 			}
 		}
 	}
 	return mineResult{songs, sources}
+}
+
+// playlistTrackMatch is one track in one of the listener's playlists.
+type playlistTrackMatch struct {
+	playlistID   int64
+	playlistName string
+	track        qqmusic.Track
+}
+
+// playlistTrackMatches finds every matching track in sidebar and track order,
+// keeping the same song once per playlist it is in. A positive limit stops
+// collecting after that many entries.
+func playlistTrackMatches(lists []*qqmusic.Playlist, q string, limit int) []playlistTrackMatch {
+	words := strings.Fields(strings.ToLower(q))
+	if len(words) == 0 {
+		return nil
+	}
+	var out []playlistTrackMatch
+	var b strings.Builder
+	for _, pl := range lists {
+		if pl == nil {
+			continue
+		}
+		seen := map[int64]bool{}
+		for i := range pl.Tracks {
+			t := &pl.Tracks[i]
+			if t.ID > 0 {
+				if seen[t.ID] {
+					continue
+				}
+				seen[t.ID] = true
+			}
+			if !trackMatches(t, words, &b) {
+				continue
+			}
+			out = append(out, playlistTrackMatch{playlistID: pl.ID, playlistName: pl.Name, track: *t})
+			if limit > 0 && len(out) >= limit {
+				return out
+			}
+		}
+	}
+	return out
 }
 
 func searchErrorMessage(err error) string {
