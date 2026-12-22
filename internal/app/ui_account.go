@@ -1832,7 +1832,11 @@ func (a *app) myPlaylists(title string, lists []qqmusic.Playlist, mine bool, col
 			pick.bind(b, selected)
 			a.styleSidebarItem(b, selected, allowHover)
 			b.Children(func() {
-				a.cover(pl.Cover(), 80, 22, 5)
+				if pl.SpecialType == 5 {
+					a.likedCoverThumb(22, 5, 10)
+				} else {
+					a.cover(pl.Cover(), 80, 22, 5)
+				}
 				ui.Text(pl.Name).Style(style.FontSize(13), style.FontWeight(500), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
 			})
 			if mine && pl.SpecialType != 5 {
