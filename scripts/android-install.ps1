@@ -2,6 +2,8 @@ param(
     [string]$Out = "build/mobile-dev",
     [string]$Platform = "android/arm64",
     [string]$Serial = "",
+    [string]$ReleaseCredentials = "",
+    [switch]$UseDebugKey,
     [switch]$DebugBuild,
     [switch]$BuildOnly,
     [switch]$SkipBuild,
@@ -102,20 +104,64 @@ if (-not $apk) {
     throw "No APK found under $apkDir"
 }
 
+function Read-SigningCredentials([string]$CredPath) {
+    $map = @{}
+    foreach ($line in Get-Content $CredPath) {
+        if ($line -match '^\s*([^:=]+?)\s*[:=]\s*(.+?)\s*$') {
+            $map[$Matches[1].Trim()] = $Matches[2].Trim()
+        }
+    }
+    return $map
+}
+
 if (-not $SkipResign) {
-    $keystore = Join-Path $env:USERPROFILE ".android\debug.keystore"
-    if (Test-Path $keystore) {
+    $defaultReleaseCreds = Join-Path $env:USERPROFILE ".android\lilt-release-credentials.txt"
+    $defaultReleaseKs = Join-Path $env:USERPROFILE ".android\lilt-release.jks"
+    $credFile = if ($ReleaseCredentials) { $ReleaseCredentials } else { $defaultReleaseCreds }
+
+    if (-not $UseDebugKey -and (Test-Path $credFile)) {
+        $creds = Read-SigningCredentials $credFile
+        $keystore = if ($creds.ContainsKey("Keystore")) { $creds["Keystore"] } else { $defaultReleaseKs }
+        $alias = $creds["Alias"]
+        $storePass = $creds["StorePassword"]
+        $keyPass = if ($creds.ContainsKey("KeyPassword")) { $creds["KeyPassword"] } else { $storePass }
+        if (-not (Test-Path $keystore)) {
+            throw "Release keystore not found at $keystore (referenced by $credFile)."
+        }
+        if (-not $alias -or -not $storePass) {
+            throw "Release credentials file $credFile is missing Alias or StorePassword."
+        }
         $apksigner = Resolve-ApkSigner
         if (-not $apksigner) {
             throw "Found $keystore but could not locate apksigner.bat in Android SDK build-tools."
         }
-        Write-Host "Re-signing $($apk.FullName) with $keystore"
-        & $apksigner sign --ks $keystore --ks-pass pass:android --ks-key-alias androiddebugkey --key-pass pass:android $apk.FullName
-        if ($LASTEXITCODE -ne 0) {
-            exit $LASTEXITCODE
+        Write-Host "Re-signing $($apk.FullName) with release keystore $keystore (alias: $alias)"
+        $env:LILT_KS_PASS = $storePass
+        $env:LILT_KEY_PASS = $keyPass
+        try {
+            & $apksigner sign --ks $keystore --ks-key-alias $alias --ks-pass env:LILT_KS_PASS --key-pass env:LILT_KEY_PASS $apk.FullName
+            if ($LASTEXITCODE -ne 0) {
+                exit $LASTEXITCODE
+            }
+        } finally {
+            Remove-Item Env:\LILT_KS_PASS -ErrorAction SilentlyContinue
+            Remove-Item Env:\LILT_KEY_PASS -ErrorAction SilentlyContinue
         }
     } else {
-        Write-Warning "Local debug keystore not found at $keystore; keeping build signature."
+        $keystore = Join-Path $env:USERPROFILE ".android\debug.keystore"
+        if (Test-Path $keystore) {
+            $apksigner = Resolve-ApkSigner
+            if (-not $apksigner) {
+                throw "Found $keystore but could not locate apksigner.bat in Android SDK build-tools."
+            }
+            Write-Host "Re-signing $($apk.FullName) with $keystore"
+            & $apksigner sign --ks $keystore --ks-pass pass:android --ks-key-alias androiddebugkey --key-pass pass:android $apk.FullName
+            if ($LASTEXITCODE -ne 0) {
+                exit $LASTEXITCODE
+            }
+        } else {
+            Write-Warning "Local keystore not found; keeping build signature."
+        }
     }
 }
 
