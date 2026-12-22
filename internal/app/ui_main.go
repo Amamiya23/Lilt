@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/plugins/glass"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -667,84 +668,17 @@ func edgeShown(under func() bool) *ui.Animated {
 	}, ui.Animation{Duration: 180 * time.Millisecond})
 }
 
-const (
-	// The optical fade reaches desktopTopScrimExtend DIPs below the bar,
-	// easing the background tint to nothing below it with no hard shelf.
-	desktopTopScrimExtend float32 = 10
-	// The edge fades in over the first DIPs of scroll.
-	desktopTopScrimFade float32 = 24
-	// The near-opaque top hold blends the bar into the page background, then
-	// eases smoothly to transparent across the remaining extend zone.
-	desktopTopScrimTint float32 = 0.98
-	desktopTopScrimHold float32 = 12
-)
-
-func desktopTopScrimHeight(top float32) float32 {
-	return top + desktopTopScrimExtend
-}
-
-func desktopTopScrimOpacity(scrollY float32) float32 {
-	return smoothstep(0, desktopTopScrimFade, scrollY)
-}
-
-// softFadeStops returns a vertical gradient of bg at tint over the top hold
-// DIPs, easing with smoothstep to transparent at height DIPs, so the fade
-// has no visible banding or hairline.
-func softFadeStops(bg s.Color, height, hold, tint float32) []ui.GradientStop {
-	if height <= 0 {
-		return nil
-	}
-	hold = min(max(hold, 0), height)
-	tint = clamp01(tint)
-	const steps = 16
-	stops := []ui.GradientStop{{Color: bg.Alpha(tint), At: 0}}
-	if hold > 0 {
-		stops = append(stops, ui.GradientStop{Color: bg.Alpha(tint), At: hold / height})
-	}
-	for i := 1; i <= steps; i++ {
-		t := float32(i) / steps
-		stops = append(stops, ui.GradientStop{
-			Color: bg.Alpha(tint * (1 - smoothstep(0, 1, t))),
-			At:    (hold + (height-hold)*t) / height,
-		})
-	}
-	return stops
-}
-
-// pageTop is the soft edge over the top of a page: what scrolls under it
-// fades into the page background through a crisp optical gradient. It drags
-// the window over the title bar strip, and holds the back button once there
-// is a page to go back to.
+// pageTop is the strip over the top of a page, frosting what scrolls under
+// it as macOS 26's hard scroll edge does: it drags the window, and holds
+// the back button once there is a page to go back to.
 func (a *app) pageTop() {
 	c := ui.Current()
-	scrollSig := a.pageScrollSignal()
-	scrim := ui.Box().Key("top-edge").PassThrough(true).Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Height(func() s.Length {
-		top, _ := pageInsets(c)
-		return s.Px(desktopTopScrimHeight(top))
-	}), ui.LiveOpacity(func() float32 {
-		// Search has its own fade below the fixed header; nothing scrolls
-		// under the window strip there.
-		if a.route.page == pageSearch {
-			return 0
-		}
-		scroll := scrollSig.Get()
-		if scroll == nil {
-			return 0
-		}
-		return desktopTopScrimOpacity(scroll.Y())
-	})).Draw(func(p *ui.Painter, r ui.Rect) {
-		p.FillGradient(r, ui.LinearGradient{Angle: 180, Stops: softFadeStops(a.pal.bg, r.H, min(desktopTopScrimHold, r.H), desktopTopScrimTint)}, 0)
-	})
-	ui.Effect(func() {
-		a.viewRevision()
-		scrim.Repaint()
-	})
-	// Only the title bar strip drags the window, so the feathered zone
-	// below stays clickable.
-	ui.Box().Key("top-edge-drag").Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Height(func() s.Length {
+	shown := edgeShown(a.topEdge)
+	ui.Box().Key("top-edge").Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Height(func() s.Length {
 		top, _ := pageInsets(c)
 		return s.Px(top)
-	})).DragWindow()
+	}), ui.LiveOpacity(shown)).DragWindow().
+		Material(glass.ScrollEdge{Hard: true, Background: a.pal.bg})
 	ui.Show(func() bool {
 		a.viewRevision()
 		return len(a.history) > 0
