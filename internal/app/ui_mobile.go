@@ -524,6 +524,10 @@ func (a *app) mobileNav(morph *ui.Animated, liquid bool) {
 			if focus && i < len(buttons) {
 				buttons[i].Focus()
 			}
+			if mobileTabs[i].page == pageSearch {
+				a.openSearch()
+				return
+			}
 			a.switchRoot(route{page: mobileTabs[i].page})
 		}
 		track := ui.Row().Role(ui.RoleTabList).Label("底部导航").FocusGroup(ui.Horizontal).Style(s.Width(func() s.Length { return s.Px(buttonWidth() * float32(len(mobileTabs))) }), s.Height(s.Fill), s.Align(s.Stretch))
