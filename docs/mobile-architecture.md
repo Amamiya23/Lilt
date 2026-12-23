@@ -76,4 +76,4 @@ Lilt 最初是桌面客户端，Android 版作为同一应用在移动平台上�
 2. 共享页面需要移动端差异时，只保留单行分发；不要在两处各写一份桌面/移动端实现。
 3. 新移动端状态放 `app` 字段或独立移动端状态文件，避免污染共享缓存/播放逻辑。
 4. 测试写入 `ui_mobile*_test.go`；不要改动 `perf_test.go` 的桌面帧预算测试，移动端帧预算按既有约定放在其中。
-5. 构建与真机安装见 `scripts/android-install.ps1`、`README.md` 的构建说明及本地 `.trellis/spec/guides/android-build.md`。
+5. 构建与真机安装见 `scripts/android-install.ps1`、`README.md` 的构建说明及本地 `docs/local/android-build.md`。

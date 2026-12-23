@@ -25,4 +25,5 @@ RELEASING.md
 /.claude/
 /.trellis/
 /.impeccable/
+/docs/local/
 /.gitattributes
