@@ -24,9 +24,11 @@ Lilt 最初是桌面客户端，Android 版作为同一应用在移动平台上�
 | `app_desktop.go` | 桌面端启动前设置与窗口/托盘/桌面歌词等初始化（`prepareDesktop`、`startDesktop`） |
 | `ui_main.go` | 视图入口，按 `a.mobile` 分发到 `mobileView()` 或 `mainView()` |
 | `ui_mobile.go` | 移动端主壳、页面切换、底部 Dock、迷你播放条、搜索栏、通用移动端辅助 |
+| `ui_mobile_liquid.go` | 移动端底部导航液态玻璃镜片材质、按压光效与切换动画 |
 | `ui_mobile_search.go` | 移动端搜索内联建议：纯文字统一列表、关键词高亮、歌单歌曲匹配、滚动收起键盘与硬件键盘高亮 |
 | `ui_mobile_home.go` | 移动端首页、榜单、歌单广场与移动端卡片 |
 | `ui_mobile_library.go` | 移动端“我的”：个人资料、喜欢/最近入口、快捷列表与歌单封面条 |
+| `ui_mobile_recent.go` | 移动端“最近播放”页、曲目计数页头与播放操作 |
 | `ui_mobile_purchased.go` | 移动端“已购音乐”页、专辑网格与单曲列表 |
 | `ui_mobile_player.go` | 移动端全屏播放页、封面/歌词切换、转场与移动端歌词样式 |
 | `ui_mobile_queue.go` | 移动端播放队列面板与手势排序/滑出 |
