@@ -127,7 +127,7 @@ func TestSearchRootNavigation(t *testing.T) {
 	}
 }
 
-// The English search menu should use Chinese commands and submit the text restored by Undo.
+// The search input opens the localized native edit menu and submits text restored by Undo.
 func TestSearchEditMenu(t *testing.T) {
 	asked := fakeSearch(t)
 	a := newTestApp()
@@ -145,8 +145,11 @@ func TestSearchEditMenu(t *testing.T) {
 			t.Fatal(err)
 		}
 		tt.Frame()
-		if err := tt.Click(label); err != nil {
-			t.Fatal(err)
+		if tt.SystemMenu() == nil {
+			t.Fatal("search input did not open a native system edit menu")
+		}
+		if err := tt.ChooseMenuItem(label); err != nil {
+			t.Fatalf("%v; menu shows %q", err, tt.Menu())
 		}
 		tt.Frame()
 	}
@@ -708,6 +711,61 @@ func TestSuggestionOpensPage(t *testing.T) {
 	if a.route != (route{page: pageAlbum, id: 8}) || !slices.Equal(a.settings.SearchHistory, []string{"迷跡"}) {
 		t.Fatalf("opened %+v, history %q", a.route, a.settings.SearchHistory)
 	}
+}
+
+// Desktop search suggestions glide one shared highlight capsule on both pointer hover and keyboard navigation.
+func TestSearchSuggestionsHoverGlide(t *testing.T) {
+	old := searchSuggest
+	searchSuggest = func(context.Context, string) (qqmusic.Suggestions, error) { return qqmusic.Suggestions{}, nil }
+	defer func() { searchSuggest = old }()
+
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.albums[8] = &albumData{loading: true}
+	a.artists[9] = &artistData{loading: true}
+	tt := ui.NewTester(a.view, 1200, 800)
+	defer tt.Close()
+	defer a.dismissSuggestions()
+
+	tt.Frame()
+	if err := tt.Click("搜索"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("迷跡")
+	tt.Frame()
+	a.suggestions.loading = false
+	a.suggestions.items = suggestionList(qqmusic.Suggestions{
+		Albums:  []qqmusic.AlbumProfile{{Album: qqmusic.Album{ID: 8, Name: "迷跡波"}}},
+		Artists: []qqmusic.Artist{{ID: 9, Name: "MyGO!!!!!"}},
+		Order:   []string{"albums", "artists"},
+	})
+	a.refreshView()
+	tt.Frame()
+	tt.Advance(400 * time.Millisecond)
+
+	queryRow, okQ := tt.Find("搜索“迷跡”")
+	albumRow, okA := tt.Find("专辑：迷跡波")
+	artistRow, okR := tt.Find("歌手：MyGO!!!!!")
+	if !okQ || !okA || !okR {
+		t.Fatalf("suggestion rows missing: query=%v album=%v artist=%v", okQ, okA, okR)
+	}
+	// Capture rest colors while queryRow holds the initial highlight; albumRow and artistRow are at rest.
+	rest := tt.Image()
+	tt.MoveTo(ui.Point{X: albumRow.X + 20, Y: albumRow.Y + albumRow.H/2})
+	tt.Advance(400 * time.Millisecond)
+	tt.MoveTo(ui.Point{X: artistRow.X + 20, Y: artistRow.Y + artistRow.H/2})
+	assertHoverHidden(t, tt, rest, artistRow)
+	assertHoverGlides(t, tt, rest, albumRow, artistRow)
+
+	// Keyboard Up glides back to the album suggestion and Enter opens it.
+	tt.Key(0, ui.KeyUp)
+	assertHoverGlides(t, tt, rest, artistRow, albumRow)
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	if a.route != (route{page: pageAlbum, id: 8}) {
+		t.Fatalf("Enter after Up opened %+v, want album 8", a.route)
+	}
+	_ = queryRow
 }
 
 // Choosing an artist's albums loads them, and clicking an album opens it.

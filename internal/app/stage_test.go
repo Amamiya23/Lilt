@@ -156,6 +156,39 @@ func TestStageStyleMenuDismissal(t *testing.T) {
 	}
 }
 
+// Moving across the stage style menu slides one shared highlight capsule across styles and sparks without committing.
+func TestStageStyleMenuHoverGlide(t *testing.T) {
+	a, tt, _ := playingApp()
+	a.nowPlaying, a.npPane = true, paneStage
+	a.refreshView()
+	a.pl.Seek(2 * time.Second)
+	tt.Frame()
+	tt.Advance(time.Second)
+
+	if err := tt.Click("律动效果"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(400 * time.Millisecond)
+
+	from, okFrom := tt.Find("云阶")
+	to, okTo := tt.Find("倾诉")
+	sparks, okSparks := tt.Find("火花")
+	if !okFrom || !okTo || !okSparks {
+		t.Fatal("stage style menu items missing")
+	}
+	rest := tt.Image()
+	tt.MoveTo(ui.Point{X: from.X + 20, Y: from.Y + from.H/2})
+	tt.Advance(400 * time.Millisecond)
+	tt.MoveTo(ui.Point{X: to.X + 20, Y: to.Y + to.H/2})
+	assertHoverHidden(t, tt, rest, to)
+	assertHoverGlides(t, tt, rest, from, to)
+	tt.MoveTo(ui.Point{X: sparks.X + 20, Y: sparks.Y + sparks.H/2})
+	assertHoverGlides(t, tt, rest, to, sparks)
+	if !tt.Focused("火花") || a.settings.StageStyle != "" || a.settings.StageSparks {
+		t.Fatalf("hover changed committed stage settings: style=%q sparks=%v", a.settings.StageStyle, a.settings.StageSparks)
+	}
+}
+
 func words(texts ...string) []lyrics.Word {
 	out := make([]lyrics.Word, len(texts))
 	for i, s := range texts {

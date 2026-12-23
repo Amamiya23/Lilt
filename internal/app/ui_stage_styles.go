@@ -85,14 +85,18 @@ func (a *app) stageStyleButton() {
 	m.Popup(func(panel ui.Element) {
 		panel.Style(mygostyle.Enter(mygostyle.Y(-6), mygostyle.Scale(0.96), mygostyle.Opacity(0)), npPopoverMotion()).
 			Label("律动效果菜单")
-		ui.Column().Style(mygostyle.Width(208), mygostyle.Padding(6), mygostyle.Gap(2), npGlassSurfaceAttrs(),
+		surface := ui.Column().Style(mygostyle.Width(208), mygostyle.Padding(6), mygostyle.Gap(2), npGlassSurfaceAttrs(),
 			mygostyle.Exit(mygostyle.Y(-4), mygostyle.Scale(0.97), mygostyle.Opacity(0)), npPopoverMotion()).
-			Material(glass.Blur{Radius: 28}).Children(func() {
+			Material(glass.Blur{Radius: 28})
+		// MenuBase moves focus on both hover and keyboard navigation.
+		// Observe it without replacing the item's own input handlers.
+		glide := hoverGlide(surface, white.Alpha(0.10), 9, listHoverGlideDuration, 0, 0)
+		surface.Children(func() {
 			ui.Text("律动样式").Style(mygostyle.FontSize(11), mygostyle.FontWeight(600), mygostyle.TextColor(white.Alpha(0.4)),
 				mygostyle.Padding(4, 10, 4, 10))
 			for _, style := range stageStyles {
 				selected := func() bool { return choice.Get() == style.id }
-				item := stageMenuRow(m.RadioItem(choice, style.id)).Label(style.label)
+				item := stageMenuRow(m.RadioItem(choice, style.id), glide, selected).Label(style.label)
 				item.Style(mygostyle.When(selected, mygostyle.Background(white.Alpha(0.12))))
 				item.Children(func() {
 					ui.Row().Style(mygostyle.Grow(1), mygostyle.Align(mygostyle.Center), mygostyle.Gap(6)).Children(func() {
@@ -107,7 +111,7 @@ func (a *app) stageStyleButton() {
 				})
 			}
 			ui.Box().Style(mygostyle.Height(0.5), mygostyle.Margin(4, 10), mygostyle.Background(white.Alpha(0.10)))
-			item := stageMenuRow(m.CheckItem(sparks)).Style(mygostyle.Height(36)).Label("火花")
+			item := stageMenuRow(m.CheckItem(sparks), glide, nil).Style(mygostyle.Height(36)).Label("火花")
 			item.Children(func() {
 				ui.Text("火花").Style(mygostyle.FontSize(13), mygostyle.FontWeight(500), mygostyle.Grow(1))
 				ui.Box().Style(mygostyle.Width(30), mygostyle.Height(17), mygostyle.Radius(999), mygostyle.Background(white.Alpha(0.18)),
@@ -121,11 +125,26 @@ func (a *app) stageStyleButton() {
 	}, ui.Placement{Side: ui.SideBottom, Align: mygostyle.End, Offset: 10})
 }
 
-func stageMenuRow(item ui.Element) ui.Element {
-	return item.Style(mygostyle.Height(38), mygostyle.PaddingX(10), mygostyle.Gap(10), mygostyle.Radius(9),
+func stageMenuRow(item ui.Element, glide *hoverGlideTarget, selected func() bool) ui.Element {
+	item.Style(mygostyle.Height(38), mygostyle.PaddingX(10), mygostyle.Gap(10), mygostyle.Radius(9),
 		mygostyle.Align(mygostyle.Center), mygostyle.TextColor(white),
-		mygostyle.Hover(mygostyle.Background(white.Alpha(0.10))), mygostyle.Focused(mygostyle.Background(white.Alpha(0.10))),
 		mygostyle.Pressed(mygostyle.Background(white.Alpha(0.16)))).FocusRing(false)
+	type rowState struct{ focused, selected bool }
+	ui.Watch(func() rowState {
+		return rowState{focused: item.Focused(), selected: selected != nil && selected()}
+	}, func(state, _ rowState) {
+		if state.focused {
+			glide.current.Set(hoverGlideRow{row: item, active: !state.selected})
+		} else if glide.current.Peek().row == item {
+			glide.current.Set(hoverGlideRow{})
+		}
+	})
+	ui.OnCleanup(func() {
+		if glide.current.Peek().row == item {
+			glide.current.Set(hoverGlideRow{})
+		}
+	})
+	return item
 }
 
 // sparkTime is how long a word's sparks fly.
