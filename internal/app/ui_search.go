@@ -100,6 +100,9 @@ func (a *app) searchFor(r route) {
 	}
 	a.rememberSearch(r.query)
 	a.dismissSuggestions()
+	if a.mobile {
+		a.mobileSuggestReset()
+	}
 	if a.searchBox.Focused() {
 		a.searchFocus.Focus()
 	}
@@ -520,6 +523,10 @@ func (a *app) clearSearchHistory() {
 
 func (a *app) searchPage() {
 	if a.mobile {
+		if a.mobileSearchSuggestionsOpen() {
+			a.mobileSearchSuggestions()
+			return
+		}
 		a.mobileSearchTabs()
 		a.searchBody()
 		return

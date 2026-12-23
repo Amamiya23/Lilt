@@ -169,19 +169,20 @@ type app struct {
 
 	mineCollapsed, savedCollapsed bool
 
-	query       string
-	searchBox   ui.Element
-	searchInput *ui.TextInputElement
-	searchFocus ui.Element
-	searchDraft *ui.Signal[string]
-	searches    map[route]*searchData // the results of each search, by its page
-	searched    route                 // the search last shown, which the sidebar goes back to
-	suggestions suggestState          // what the search field's query may be after
-	trackLocate *trackLocateTarget    // playlist track a search jump is locating
-	locateFlash trackLocateFlash      // brief highlight on the located track row
-	hotSearches hotSearchState        // PC hot search keywords shown on the empty search page
-	mineLoads   map[int64]*minePlaylistLoad
-	mineSlots   chan struct{}
+	query         string
+	searchBox     ui.Element
+	searchInput   *ui.TextInputElement
+	searchFocus   ui.Element
+	searchDraft   *ui.Signal[string]
+	searches      map[route]*searchData // the results of each search, by its page
+	searched      route                 // the search last shown, which the sidebar goes back to
+	suggestions   suggestState          // what the search field's query may be after
+	mobileSuggest mobileSuggestState    // inline search suggestions on the mobile Search page
+	trackLocate   *trackLocateTarget    // playlist track a search jump is locating
+	locateFlash   trackLocateFlash      // brief highlight on the located track row
+	hotSearches   hotSearchState        // PC hot search keywords shown on the empty search page
+	mineLoads     map[int64]*minePlaylistLoad
+	mineSlots     chan struct{}
 
 	nowPlaying  bool
 	npView      *nowPlayingState

@@ -118,9 +118,13 @@ func (a *app) mobileView() {
 	})
 	ui.Show(func() bool {
 		a.viewRevision()
-		return a.npOpenTarget() || len(a.history) > 0 || a.route.page == pageSearch && a.route.query != ""
+		return a.npOpenTarget() || len(a.history) > 0 || a.route.page == pageSearch && (a.route.query != "" || a.mobileSearchActive())
 	}, func() {
 		ui.Shortcut(0, ui.KeyBack, func() {
+			if a.mobileSearchActive() {
+				a.mobileCancelSearch()
+				return
+			}
 			if a.nowPlaying || len(a.history) > 0 {
 				a.back()
 			} else {
@@ -182,7 +186,12 @@ func (a *app) mobileView() {
 					})
 				})
 			})
-			ui.DynamicOn(func() bool { a.viewRevision(); return a.pal.dark }, func(bool) { a.mobileDock(mode) })
+			ui.Show(func() bool {
+				a.viewRevision()
+				return !a.mobileHideDock()
+			}, func() {
+				ui.DynamicOn(func() bool { a.viewRevision(); return a.pal.dark }, func(bool) { a.mobileDock(mode) })
+			})
 		})
 	})
 	ui.Show(func() bool { return a.npOpenTarget() || reveal.Get() > 0 }, func() {
@@ -856,6 +865,13 @@ func (a *app) mobileSearchRoute(r route) {
 	}
 }
 
+// mobileJumpToPlaylistTrack opens a playlist at one of its songs while keeping
+// the search page in history, so Back returns there.
+func (a *app) mobileJumpToPlaylistTrack(playlistID, trackID int64) {
+	a.trackLocate = &trackLocateTarget{playlistID: playlistID, trackID: trackID}
+	a.open(route{page: pagePlaylist, id: playlistID})
+}
+
 func (a *app) mobileSearchHistoryBottom() float32 {
 	return a.mobileBottomInset()
 }
@@ -870,30 +886,99 @@ func (a *app) mobileSearchField() {
 		a.searchDraft = ui.NewSignal(a.query)
 	}
 	draft := a.searchDraft
-	ui.Row().Style(s.Dynamic(func() s.Attr { return s.Margin(10+safe.Get().Top, 16, 10, 16) }), s.Height(46), s.Align(s.Center), s.Gap(8)).Children(func() {
-		field := ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Padding(0, 6, 0, 16), s.Height(46), s.Align(s.Center), s.Gap(10), s.Radius(24), s.Background(func() s.Color { a.viewRevision(); return radixSage(a.pal.dark, 3) }))
-		field.Children(func() {
-			ui.Icon(iconSearch).Style(s.Width(17), s.Height(17))
-			input := ui.TextInputBase(draft).Placeholder("搜索").ReturnKey(ui.ReturnSearch)
-			input.Style(s.Grow(1), s.MinWidth(0), s.Height(44), s.FontSize(16))
-			input.OnSubmit(a.action(func() { field.Focus(); a.search(draft.Peek()) }))
-			ui.Show(func() bool { return draft.Get() != "" }, func() {
-				ui.ButtonBase().Label("清空搜索").Style(
-					s.Width(44), s.Height(44), s.NoShrink(true), s.Radius(999),
-					s.Align(s.Center), s.Justify(s.Center), s.Background(s.Transparent),
-					s.Pressed(s.Opacity(.72), s.Scale(.92)),
-					ui.Animate(&ui.Transition{Animation: ui.Snappy, Colors: true, Pose: true}),
-				).OnClick(func() { a.show(route{page: pageSearch}); input.Focus() }).Children(func() {
-					ui.Box().Style(
-						s.Width(28), s.Height(28), s.Radius(999),
-						s.Align(s.Center), s.Justify(s.Center),
-						s.Background(func() s.Color { a.viewRevision(); return radixSage(a.pal.dark, 5) }),
-					).Children(func() {
-						ui.Icon(iconX).Style(
-							s.Width(14), s.Height(14),
-							s.TextColor(func() s.Color { a.viewRevision(); return radixSage(a.pal.dark, 11) }),
-						)
+	ui.Column().Style(s.Width(s.Fill)).Children(func() {
+		// Sibling focus target outside the field so submitting, cancelling or
+		// scrolling suggestions blurs the input and closes the soft keyboard.
+		ui.Box().Focusable().FocusRing(false).Ref(&a.searchFocus).Style(s.Width(0), s.Height(0))
+		ui.Row().Style(
+			s.Dynamic(func() s.Attr { return s.Margin(10+safe.Get().Top, 16, 6, 16) }),
+			s.Height(44), s.Align(s.Center), s.Gap(10),
+		).Children(func() {
+			field := ui.Row().Style(
+				s.Grow(1), s.MinWidth(0), s.Padding(0, 4, 0, 14), s.Height(44), s.Align(s.Center), s.Gap(8), s.Radius(22),
+				s.BorderWidth(1),
+				s.Background(func() s.Color {
+					a.viewRevision()
+					if a.mobileSuggest.focused {
+						if a.pal.dark {
+							return radixSage(true, 3)
+						}
+						return radixPaper
+					}
+					if a.pal.dark {
+						return radixPaper.Alpha(0.06)
+					}
+					return radixSage(false, 3)
+				}),
+				s.BorderColor(func() s.Color {
+					a.viewRevision()
+					if a.mobileSuggest.focused {
+						return a.pal.accent.Alpha(0.45)
+					}
+					if a.pal.dark {
+						return radixPaper.Alpha(0.08)
+					}
+					return radixInk.Alpha(0.05)
+				}),
+				ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 140 * time.Millisecond}, Colors: true}),
+			)
+			field.Children(func() {
+				ui.Icon(iconSearch).Style(s.Width(16), s.Height(16), s.NoShrink(true), s.TextColor(func() s.Color {
+					a.viewRevision()
+					if a.mobileSuggest.focused {
+						return radixGreen(a.pal.dark, 11)
+					}
+					return a.pal.muted
+				}))
+				input := ui.TextInputBase(draft).Placeholder("搜索").ReturnKey(ui.ReturnSearch)
+				// Undo can restore the draft without firing the input's OnChange.
+				ui.Watch(draft.Get, func(q, _ string) {
+					a.query = q
+					a.mobileSuggestChanged(q)
+				})
+				input.OnFocus(func(on bool) { a.mobileSuggestFocus(on) })
+				input.OnTextKey(a.mobileSuggestKey)
+				input.OnSubmit(a.action(func() { a.mobileSearchSubmit(input) }))
+				a.searchInput = input
+				input.Key("search").Ref(&a.searchBox).Label("搜索输入框").Style(s.Grow(1), s.MinWidth(0), s.Height(42), s.FontSize(15.5))
+				ui.Show(func() bool { return draft.Get() != "" }, func() {
+					ui.ButtonBase().Label("清空搜索").KeepFocus().FocusRing(false).Style(
+						s.Width(40), s.Height(40), s.NoShrink(true), s.Radius(999),
+						s.Align(s.Center), s.Justify(s.Center), s.Background(s.Transparent),
+						s.Pressed(s.Opacity(.72), s.Scale(.92)),
+						ui.Animate(&ui.Transition{Animation: ui.Snappy, Colors: true, Pose: true}),
+					).OnClick(a.action(func() { a.mobileClearSearch(input) })).Children(func() {
+						ui.Box().Style(
+							s.Width(20), s.Height(20), s.Radius(999),
+							s.Align(s.Center), s.Justify(s.Center),
+							s.Background(func() s.Color { a.viewRevision(); return radixSage(a.pal.dark, 6) }),
+						).Children(func() {
+							ui.Icon(iconX).Style(
+								s.Width(11), s.Height(11),
+								s.TextColor(func() s.Color { a.viewRevision(); return radixSage(a.pal.dark, 11) }),
+							)
+						})
 					})
+				})
+				ui.OnCleanup(func() {
+					a.mobileSuggestLeave()
+					a.dismissSuggestions()
+				})
+			})
+			ui.Show(func() bool {
+				a.viewRevision()
+				return a.mobileSearchActive()
+			}, func() {
+				ui.ButtonBase().Label("取消").FocusRing(false).Style(
+					s.Height(44), s.Padding(0, 4), s.NoShrink(true),
+					s.Align(s.Center), s.Justify(s.Center),
+					s.Pressed(s.Opacity(.55)),
+					ui.Animate(&ui.Transition{Animation: ui.Snappy, Colors: true}),
+				).OnClick(a.action(a.mobileCancelSearch)).Children(func() {
+					ui.Text("取消").Style(
+						s.FontSize(15), s.FontWeight(500),
+						s.TextColor(func() s.Color { a.viewRevision(); return radixGreen(a.pal.dark, 11) }),
+					)
 				})
 			})
 		})

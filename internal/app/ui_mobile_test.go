@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"image/color"
 	"os"
 	"path/filepath"
@@ -577,6 +578,465 @@ func TestMobileSearchTabRestoresSearch(t *testing.T) {
 	}
 	if a.searchBox.Focused() {
 		t.Fatal("returning to Search focused the search input")
+	}
+}
+
+// Typing in the mobile search field asks for suggestions and tapping an album
+// suggestion opens its page, remembers the query and keeps Search for Back.
+func TestMobileSearchSuggestionsOpenPage(t *testing.T) {
+	asked := make(chan string, 4)
+	release := make(chan struct{})
+	old := searchSuggest
+	searchSuggest = func(ctx context.Context, q string) (qqmusic.Suggestions, error) {
+		asked <- q
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+		return qqmusic.Suggestions{}, nil
+	}
+	t.Cleanup(func() { searchSuggest = old })
+	released := false
+	defer func() {
+		if !released {
+			close(release)
+		}
+	}()
+	a := mobileBrowseFixture(pageHome)
+	tt := ui.NewTester(a.view, 390, 844)
+	defer tt.Close()
+	tt.Advance(time.Second)
+	if err := tt.Click("搜索"); err != nil {
+		t.Fatalf("open search: %v", err)
+	}
+	if err := tt.Click("搜索输入框"); err != nil {
+		t.Fatalf("focus search field: %v", err)
+	}
+	tt.Type("迷跡")
+	tt.Frame()
+	if q := wait(t, asked, "suggestions"); q != "迷跡" {
+		t.Fatalf("suggestions for %q", q)
+	}
+	a.suggestions.loading = false
+	a.suggestions.items = suggestionList(qqmusic.Suggestions{
+		Albums: []qqmusic.AlbumProfile{{Album: qqmusic.Album{ID: 8, Name: "迷跡波"}, Artists: []qqmusic.Artist{{Name: "MyGO!!!!!"}}}},
+		Order:  []string{"albums"},
+	})
+	a.refreshView()
+	tt.Frame()
+	if err := tt.Click("专辑：迷跡波"); err != nil {
+		t.Fatalf("tap suggestion: %v", err)
+	}
+	close(release)
+	released = true
+	tt.Advance(time.Second)
+	if a.route != (route{page: pageAlbum, id: 8}) {
+		t.Fatalf("opened %+v", a.route)
+	}
+	if len(a.settings.SearchHistory) != 1 || a.settings.SearchHistory[0] != "迷跡" {
+		t.Fatalf("history %q", a.settings.SearchHistory)
+	}
+	if a.suggestions.query != "" {
+		t.Fatalf("suggestions stayed open for %q", a.suggestions.query)
+	}
+	if err := tt.Click("返回"); err != nil {
+		t.Fatalf("back to search: %v", err)
+	}
+	tt.Advance(time.Second)
+	if a.route != (route{page: pageSearch}) {
+		t.Fatalf("back opened %+v", a.route)
+	}
+	if a.searchDraft.Peek() != "迷跡" || !a.mobileSearchSuggestionsOpen() {
+		t.Fatalf("back did not resume suggestions: draft %q, open %v", a.searchDraft.Peek(), a.mobileSearchSuggestionsOpen())
+	}
+	if a.searchBox.Focused() {
+		t.Fatal("resuming suggestions on Back abruptly focused the search field")
+	}
+}
+
+// Tapping the search action suggestion on mobile runs the search and blurs the
+// field so the suggestions do not reopen.
+func TestMobileQuerySuggestionSearches(t *testing.T) {
+	oldSuggest, oldResults := searchSuggest, searchResults
+	searchSuggest = func(context.Context, string) (qqmusic.Suggestions, error) { return qqmusic.Suggestions{}, nil }
+	searchResults = func(context.Context, string, qqmusic.SearchType, int, int, qqmusic.SearchSource) (qqmusic.SearchResult, error) {
+		return qqmusic.SearchResult{}, context.Canceled
+	}
+	t.Cleanup(func() { searchSuggest, searchResults = oldSuggest, oldResults })
+	a := mobileBrowseFixture(pageHome)
+	tt := ui.NewTester(a.view, 390, 844)
+	defer tt.Close()
+	tt.Advance(time.Second)
+	if err := tt.Click("搜索"); err != nil {
+		t.Fatalf("open search: %v", err)
+	}
+	if err := tt.Click("搜索输入框"); err != nil {
+		t.Fatalf("focus search field: %v", err)
+	}
+	tt.Type("迷跡")
+	tt.Frame()
+	if err := tt.Click("搜索“迷跡”"); err != nil {
+		t.Fatalf("tap search action: %v", err)
+	}
+	tt.Advance(time.Second)
+	if a.route != (route{page: pageSearch, query: "迷跡", kind: searchOverview}) {
+		t.Fatalf("searched %+v", a.route)
+	}
+	if a.searchBox.Focused() {
+		t.Fatal("search field stayed focused after searching")
+	}
+	if a.suggestions.query != "" {
+		t.Fatalf("suggestions stayed open for %q", a.suggestions.query)
+	}
+}
+
+// The inline suggestion panel replaces the landing body and hides the dock
+// while active; Back and Cancel restore the landing body and dock, and clear
+// returns to the landing body with focus kept.
+func TestMobileSearchSuggestionsBackAndClear(t *testing.T) {
+	old := searchSuggest
+	searchSuggest = func(context.Context, string) (qqmusic.Suggestions, error) { return qqmusic.Suggestions{}, nil }
+	t.Cleanup(func() { searchSuggest = old })
+	a := mobileBrowseFixture(pageSearch)
+	tt := ui.NewTester(a.view, 390, 844)
+	defer tt.Close()
+	tt.Advance(time.Second)
+	if _, ok := tt.Find("热门搜索"); !ok {
+		t.Fatal("empty search did not show hot searches")
+	}
+	if err := tt.Click("搜索输入框"); err != nil {
+		t.Fatalf("focus search field: %v", err)
+	}
+	tt.Type("迷跡")
+	tt.Frame()
+	if _, ok := tt.Find("搜索“迷跡”"); !ok {
+		t.Fatal("suggestions did not show while typing")
+	}
+	if _, ok := tt.Find("热门搜索"); ok {
+		t.Fatal("hot searches stayed visible under suggestions")
+	}
+	if _, ok := tt.Find("取消"); !ok {
+		t.Fatal("Cancel button did not appear while suggestions were open")
+	}
+	if _, ok := tt.Find("底部导航"); ok {
+		t.Fatal("bottom dock stayed visible while suggestions were open")
+	}
+	tt.Key(0, ui.KeyBack)
+	tt.Frame()
+	if a.route.page != pageSearch || a.route.query != "" || a.searchDraft.Peek() != "" {
+		t.Fatalf("Back left route %+v, draft %q", a.route, a.searchDraft.Peek())
+	}
+	if _, ok := tt.Find("搜索“迷跡”"); ok {
+		t.Fatal("Back did not dismiss suggestions")
+	}
+	if _, ok := tt.Find("热门搜索"); !ok {
+		t.Fatal("Back did not restore the search landing body")
+	}
+	if _, ok := tt.Find("底部导航"); !ok {
+		t.Fatal("Back did not restore the bottom dock")
+	}
+	if a.searchBox.Focused() {
+		t.Fatal("Back left the search field focused")
+	}
+	if err := tt.Click("搜索输入框"); err != nil {
+		t.Fatalf("refocus search field: %v", err)
+	}
+	tt.Type("迷跡")
+	tt.Frame()
+	if err := tt.Click("清空搜索"); err != nil {
+		t.Fatalf("clear search: %v", err)
+	}
+	tt.Frame()
+	if a.searchDraft.Peek() != "" || !tt.Focused("搜索输入框") {
+		t.Fatalf("clear left draft %q, focused %v", a.searchDraft.Peek(), tt.Focused("搜索输入框"))
+	}
+	if _, ok := tt.Find("热门搜索"); !ok {
+		t.Fatal("clear did not restore hot searches")
+	}
+	if err := tt.Click("取消"); err != nil {
+		t.Fatalf("cancel empty focused search: %v", err)
+	}
+	tt.Frame()
+	if a.searchBox.Focused() || a.mobileSearchActive() {
+		t.Fatalf("Cancel left active=%v focused=%v", a.mobileSearchActive(), a.searchBox.Focused())
+	}
+	if _, ok := tt.Find("底部导航"); !ok {
+		t.Fatal("Cancel did not restore the bottom dock")
+	}
+}
+
+// Pressing a suggestion section header keeps suggestions open, scrolling hides
+// the soft keyboard without collapsing suggestions, and Cancel closes them.
+func TestMobileSearchSuggestionsScrollAndHeaderPress(t *testing.T) {
+	old := searchSuggest
+	searchSuggest = func(context.Context, string) (qqmusic.Suggestions, error) { return qqmusic.Suggestions{}, nil }
+	t.Cleanup(func() { searchSuggest = old })
+	a := mobileBrowseFixture(pageSearch)
+	var songs []qqmusic.Track
+	for i := 1; i <= 10; i++ {
+		songs = append(songs, qqmusic.Track{
+			ID: int64(i), MID: fmt.Sprintf("song-%d", i), Name: fmt.Sprintf("迷跡歌曲 %d", i),
+			Artists: []qqmusic.Artist{{Name: "MyGO!!!!!"}},
+		})
+	}
+	// Use an above-keyboard viewport height so the compact list overflows and scrolls.
+	tt := ui.NewTester(a.view, 390, 360)
+	defer tt.Close()
+	tt.Advance(time.Second)
+	if err := tt.Click("搜索输入框"); err != nil {
+		t.Fatalf("focus search field: %v", err)
+	}
+	tt.Type("迷跡")
+	if a.suggestions.timer != nil {
+		a.suggestions.timer.Stop()
+	}
+	a.suggestions.loading = false
+	a.suggestions.items = suggestionList(qqmusic.Suggestions{Songs: songs, Order: []string{"songs"}})
+	a.suggestions.playlistTracks = []playlistTrackMatch{{playlistID: 10, playlistName: "练习", track: songs[0]}}
+	a.refreshView()
+	tt.Frame()
+
+	// Pressing non-row padding inside the suggestion ScrollView must not blur
+	// or dismiss the suggestion panel (regression: missing KeepFocus on ScrollView).
+	tt.ClickAt(ui.Point{X: 4, Y: 140})
+	tt.Frame()
+	if !a.mobileSearchSuggestionsOpen() || !a.searchBox.Focused() {
+		t.Fatalf("pressing scroll padding dropped suggestions: open=%v focused=%v", a.mobileSearchSuggestionsOpen(), a.searchBox.Focused())
+	}
+
+	// Scrolling dismisses keyboard focus while keeping the suggestions open.
+	tt.Scroll(ui.Point{X: 195, Y: 220}, 0, 220)
+	tt.Frame()
+	if a.searchBox.Focused() {
+		t.Fatal("scrolling suggestions did not blur the search input")
+	}
+	if !a.mobileSearchSuggestionsOpen() {
+		t.Fatal("scrolling collapsed the suggestion panel")
+	}
+	if err := tt.Click("歌单歌曲"); err != nil {
+		t.Fatalf("press section header after scroll: %v", err)
+	}
+	tt.Frame()
+	if !a.mobileSearchSuggestionsOpen() {
+		t.Fatal("pressing section header collapsed suggestions")
+	}
+	if err := tt.Click("取消"); err != nil {
+		t.Fatalf("cancel after scroll: %v", err)
+	}
+	tt.Frame()
+	if a.mobileSearchSuggestionsOpen() {
+		t.Fatal("Cancel did not close suggestions after scroll blur")
+	}
+}
+
+// Cancelling edits made on top of an active search results page restores the
+// results query in the search bar so input and results stay in sync.
+func TestMobileSearchResultsEditCancelRestoresQuery(t *testing.T) {
+	oldSuggest, oldResults := searchSuggest, searchResults
+	searchSuggest = func(context.Context, string) (qqmusic.Suggestions, error) { return qqmusic.Suggestions{}, nil }
+	searchResults = func(context.Context, string, qqmusic.SearchType, int, int, qqmusic.SearchSource) (qqmusic.SearchResult, error) {
+		return qqmusic.SearchResult{}, context.Canceled
+	}
+	t.Cleanup(func() { searchSuggest, searchResults = oldSuggest, oldResults })
+	a := mobileBrowseFixture(pageSearch)
+	result := route{page: pageSearch, query: "周杰伦", kind: searchOverview}
+	a.searches[route{page: pageSearch, query: "周杰伦", kind: qqmusic.SearchSongs}] = &searchData{page: paged{loaded: true}}
+	a.route = result
+	a.query = "周杰伦"
+	tt := ui.NewTester(a.view, 390, 844)
+	defer tt.Close()
+	tt.Advance(time.Second)
+	if err := tt.Click("搜索输入框"); err != nil {
+		t.Fatalf("focus search field: %v", err)
+	}
+	a.searchDraft.Set("林俊杰")
+	tt.Frame()
+	if _, ok := tt.Find("搜索“林俊杰”"); !ok {
+		t.Fatal("editing on results page did not open suggestions")
+	}
+	if err := tt.Click("取消"); err != nil {
+		t.Fatalf("cancel edit: %v", err)
+	}
+	tt.Frame()
+	if a.route != result || a.searchDraft.Peek() != "周杰伦" {
+		t.Fatalf("cancel left route %+v, draft %q", a.route, a.searchDraft.Peek())
+	}
+	if a.mobileSearchSuggestionsOpen() {
+		t.Fatal("suggestions stayed open after Cancel")
+	}
+}
+
+// Tapping an online song suggestion on mobile opens the Songs search tab with
+// the chosen song pinned at the top and exits suggestion mode.
+func TestMobileSearchSongSuggestionPinsTrack(t *testing.T) {
+	oldSuggest, oldResults := searchSuggest, searchResults
+	searchSuggest = func(context.Context, string) (qqmusic.Suggestions, error) { return qqmusic.Suggestions{}, nil }
+	searchResults = func(context.Context, string, qqmusic.SearchType, int, int, qqmusic.SearchSource) (qqmusic.SearchResult, error) {
+		return qqmusic.SearchResult{}, context.Canceled
+	}
+	t.Cleanup(func() { searchSuggest, searchResults = oldSuggest, oldResults })
+	a := mobileBrowseFixture(pageSearch)
+	tt := ui.NewTester(a.view, 390, 844)
+	defer tt.Close()
+	tt.Advance(time.Second)
+	if err := tt.Click("搜索输入框"); err != nil {
+		t.Fatalf("focus search field: %v", err)
+	}
+	tt.Type("春日")
+	if a.suggestions.timer != nil {
+		a.suggestions.timer.Stop()
+	}
+	a.suggestions.loading = false
+	a.suggestions.items = suggestionList(qqmusic.Suggestions{
+		Songs: []qqmusic.Track{{ID: 42, MID: "haruhikage", Name: "春日影", Artists: []qqmusic.Artist{{Name: "MyGO!!!!!"}}}},
+		Order: []string{"songs"},
+	})
+	a.refreshView()
+	tt.Frame()
+	if err := tt.Click("单曲：春日影"); err != nil {
+		t.Fatalf("tap song suggestion: %v", err)
+	}
+	tt.Frame()
+	want := route{page: pageSearch, query: "春日影", kind: qqmusic.SearchSongs}
+	if a.route != want {
+		t.Fatalf("opened %+v, want %+v", a.route, want)
+	}
+	if d := a.searches[want]; d == nil || d.pinned == nil || d.pinned.ID != 42 {
+		t.Fatalf("pinned track %+v", d)
+	}
+	if a.mobileSearchSuggestionsOpen() || a.searchBox.Focused() {
+		t.Fatalf("suggestions stayed active=%v focused=%v", a.mobileSearchSuggestionsOpen(), a.searchBox.Focused())
+	}
+}
+
+// Typing another character keeps the previous online suggestions visible while
+// the next suggestion request is in flight instead of collapsing to a loading line.
+func TestMobileSuggestStaleWhileRevalidate(t *testing.T) {
+	old := searchSuggest
+	searchSuggest = func(ctx context.Context, _ string) (qqmusic.Suggestions, error) {
+		<-ctx.Done()
+		return qqmusic.Suggestions{}, ctx.Err()
+	}
+	t.Cleanup(func() { searchSuggest = old })
+	a := mobileBrowseFixture(pageSearch)
+	defer a.dismissSuggestions()
+	tt := ui.NewTester(a.view, 390, 844)
+	defer tt.Close()
+	tt.Advance(time.Second)
+	if err := tt.Click("搜索输入框"); err != nil {
+		t.Fatalf("focus search field: %v", err)
+	}
+	tt.Type("迷")
+	if a.suggestions.timer != nil {
+		a.suggestions.timer.Stop()
+	}
+	a.suggestions.loading = false
+	a.suggestions.items = suggestionList(qqmusic.Suggestions{
+		Albums: []qqmusic.AlbumProfile{{Album: qqmusic.Album{ID: 8, Name: "迷跡波"}, Artists: []qqmusic.Artist{{Name: "MyGO!!!!!"}}}},
+		Order:  []string{"albums"},
+	})
+	a.refreshView()
+	tt.Frame()
+	if _, ok := tt.Find("专辑：迷跡波"); !ok {
+		t.Fatal("initial suggestion did not render")
+	}
+	tt.Type("跡")
+	tt.Frame()
+	if _, ok := tt.Find("搜索“迷跡”"); !ok {
+		t.Fatal("search action did not update for the new draft")
+	}
+	if _, ok := tt.Find("专辑：迷跡波"); !ok {
+		t.Fatal("previous suggestion vanished while the next request was loading")
+	}
+}
+
+// Arrow keys highlight suggestion rows for a hardware keyboard and Enter
+// chooses the highlighted playlist-track row.
+func TestMobileSuggestKeyboardChoosesTrack(t *testing.T) {
+	old := searchSuggest
+	searchSuggest = func(context.Context, string) (qqmusic.Suggestions, error) { return qqmusic.Suggestions{}, nil }
+	t.Cleanup(func() { searchSuggest = old })
+	a := mobileBrowseFixture(pageHome)
+	a.mine = []qqmusic.Playlist{{ID: 7, Name: "练习"}}
+	a.playlists[7] = &qqmusic.Playlist{ID: 7, Name: "练习", Tracks: []qqmusic.Track{
+		{ID: 1, Name: "目标歌曲", Artists: []qqmusic.Artist{{Name: "MyGO!!!!!"}}, Duration: 200000},
+	}}
+	defer a.dismissSuggestions()
+	tt := ui.NewTester(a.view, 390, 844)
+	defer tt.Close()
+	tt.Advance(time.Second)
+	if err := tt.Click("搜索"); err != nil {
+		t.Fatalf("open search: %v", err)
+	}
+	if err := tt.Click("搜索输入框"); err != nil {
+		t.Fatalf("focus search field: %v", err)
+	}
+	tt.Type("目标")
+	tt.Frame()
+	tt.Key(0, ui.KeyDown)
+	tt.Key(0, ui.KeyDown)
+	tt.Frame()
+	if a.mobileSuggest.hi != 1 {
+		t.Fatalf("highlighted suggestion row %d", a.mobileSuggest.hi)
+	}
+	tt.Key(0, ui.KeyEnter)
+	tt.Advance(time.Second)
+	if a.route != (route{page: pagePlaylist, id: 7}) {
+		t.Fatalf("Enter opened %+v", a.route)
+	}
+	if len(a.history) != 1 || a.history[0] != (route{page: pageSearch}) {
+		t.Fatalf("history %+v", a.history)
+	}
+}
+
+// Tapping a playlist-track suggestion on mobile opens the playlist at the song
+// with Search in history, so Back returns to Search.
+func TestMobilePlaylistTrackSuggestionKeepsHistory(t *testing.T) {
+	old := searchSuggest
+	searchSuggest = func(context.Context, string) (qqmusic.Suggestions, error) { return qqmusic.Suggestions{}, nil }
+	t.Cleanup(func() { searchSuggest = old })
+	a := mobileBrowseFixture(pageHome)
+	a.mine = []qqmusic.Playlist{{ID: 7, Name: "练习"}}
+	a.playlists[7] = &qqmusic.Playlist{ID: 7, Name: "练习", Tracks: []qqmusic.Track{
+		{ID: 1, Name: "目标歌曲", Artists: []qqmusic.Artist{{Name: "MyGO!!!!!"}}, Duration: 200000},
+	}}
+	defer a.dismissSuggestions()
+	tt := ui.NewTester(a.view, 390, 844)
+	defer tt.Close()
+	tt.Advance(time.Second)
+	if err := tt.Click("搜索"); err != nil {
+		t.Fatalf("open search: %v", err)
+	}
+	if err := tt.Click("搜索输入框"); err != nil {
+		t.Fatalf("focus search field: %v", err)
+	}
+	tt.Type("目标")
+	tt.Frame()
+	if got := a.suggestions.playlistTracks; len(got) != 1 || got[0].playlistID != 7 || got[0].track.ID != 1 {
+		t.Fatalf("playlist matches %+v", got)
+	}
+	if err := tt.Click("目标歌曲（练习）"); err != nil {
+		t.Fatalf("tap playlist match: %v", err)
+	}
+	tt.Advance(time.Second)
+	if a.route != (route{page: pagePlaylist, id: 7}) {
+		t.Fatalf("opened %+v", a.route)
+	}
+	if len(a.history) != 1 || a.history[0] != (route{page: pageSearch}) {
+		t.Fatalf("history %+v", a.history)
+	}
+	if err := tt.Click("返回"); err != nil {
+		t.Fatalf("back to search: %v", err)
+	}
+	tt.Advance(time.Second)
+	if a.route != (route{page: pageSearch}) {
+		t.Fatalf("back opened %+v", a.route)
+	}
+	if a.searchDraft.Peek() != "目标" || !a.mobileSearchSuggestionsOpen() {
+		t.Fatalf("back did not resume suggestions: draft %q, open %v", a.searchDraft.Peek(), a.mobileSearchSuggestionsOpen())
+	}
+	if a.searchBox.Focused() {
+		t.Fatal("resuming suggestions on Back abruptly focused the search field")
 	}
 }
 

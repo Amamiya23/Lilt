@@ -127,6 +127,48 @@ func TestMobileSecondaryFrames(t *testing.T) {
 			}
 		}
 	}
+	search := func(t *testing.T) (*app, func(*ui.Tester)) {
+		a := mobileBrowseFixture(pageSearch)
+		artist := qqmusic.Artist{ID: 7, MID: "mygo-mid", Name: "MyGO!!!!!"}
+		album := a.artists[7].albums[0]
+		song := a.artists[7].profile.Songs[0]
+		secondSong := qqmusic.Track{
+			ID: 902, MID: "mayoiuta", Name: "迷星叫",
+			Artists: []qqmusic.Artist{{Name: "MyGO!!!!!"}},
+		}
+		thirdSong := qqmusic.Track{
+			ID: 903, MID: "mayoiuta-live", Name: "迷跡波 (Live)",
+			Artists: []qqmusic.Artist{{Name: "MyGO!!!!!"}},
+		}
+		playlist := qqmusic.Playlist{ID: 501, Name: "迷跡波 · MyGO!!!!! 全曲循环收藏"}
+		playlist.Creator.Nickname = "听歌的人"
+		items := suggestionList(qqmusic.Suggestions{
+			Songs:     []qqmusic.Track{song, secondSong, thirdSong},
+			Artists:   []qqmusic.Artist{artist},
+			Albums:    []qqmusic.AlbumProfile{album},
+			Playlists: []qqmusic.Playlist{playlist},
+			Order:     []string{"songs", "artists", "albums", "playlists"},
+		})
+		return a, func(tt *ui.Tester) {
+			if err := tt.Click("搜索输入框"); err != nil {
+				t.Fatal(err)
+			}
+			a.searchDraft.Set("迷跡")
+			if a.suggestions.timer != nil {
+				a.suggestions.timer.Stop()
+			}
+			a.suggestions.query = "迷跡"
+			a.suggestions.loading = false
+			a.suggestions.items = items
+			a.suggestions.playlistTracks = []playlistTrackMatch{
+				{playlistID: 10, playlistName: "深夜循环", track: song},
+				{playlistID: 11, playlistName: "通勤摇滚", track: thirdSong},
+			}
+			a.mobileSuggest.scroll = nil
+			a.refreshView()
+			tt.Frame()
+		}
+	}
 	for _, dark := range []bool{false, true} {
 		render("purchased-albums", dark, purchased(purchasedAlbums))
 		render("purchased-songs", dark, purchased(purchasedSongs))
@@ -136,6 +178,7 @@ func TestMobileSecondaryFrames(t *testing.T) {
 		render("recent-empty", dark, recent(false))
 		render("settings", dark, settings(false))
 		render("settings-scrolled", dark, settings(true))
+		render("search-suggestions", dark, search)
 		render("clear-confirm", dark, func(t *testing.T) (*app, func(*ui.Tester)) {
 			a, before := local(true)(t)
 			return a, func(tt *ui.Tester) {

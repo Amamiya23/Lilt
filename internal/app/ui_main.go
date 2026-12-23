@@ -220,6 +220,9 @@ func (a *app) root() route {
 // from the scroll positions of the pages that displayed them.
 func (a *app) switchRoot(r route) {
 	a.nowPlaying, a.queueOpen = false, false
+	if a.mobile {
+		a.mobileSuggestReset()
+	}
 	if len(a.history) == 0 && a.route == r {
 		a.refreshView()
 		return
@@ -261,9 +264,12 @@ func (a *app) show(r route) {
 	}
 	a.route = r
 	if r.page == pageSearch {
-		a.query, a.searched = r.query, r
-		if a.searchDraft != nil {
-			a.searchDraft.Set(a.query)
+		a.searched = r
+		if !a.mobile || !a.mobileRestoreSuggestionDraft() {
+			a.query = r.query
+			if a.searchDraft != nil {
+				a.searchDraft.Set(a.query)
+			}
 		}
 	}
 	a.prunePageStates()

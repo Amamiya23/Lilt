@@ -58,6 +58,13 @@ func (a *app) suggest(q string) {
 	// The listener's own playlists match right away; online suggestions wait
 	// for typing to pause.
 	a.suggestMine(q, gen)
+	if len([]rune(q)) > 60 {
+		s.loading = false
+		if len(s.playlistTracks) > 0 {
+			a.refreshView()
+		}
+		return
+	}
 	if len(s.playlistTracks) > 0 {
 		a.refreshView()
 	}
@@ -179,26 +186,34 @@ func suggestionList(res qqmusic.Suggestions) []suggestion {
 		if key == "" {
 			continue
 		}
-		byKind["songs"] = append(byKind["songs"], suggestion{key, t.Name, t.ArtistNames(), "单曲",
-			route{page: pageSearch, query: t.Name, kind: qqmusic.SearchSongs}, &t})
+		byKind["songs"] = append(byKind["songs"], suggestion{
+			key: key, name: t.Name, detail: t.ArtistNames(), kind: "单曲",
+			route: route{page: pageSearch, query: t.Name, kind: qqmusic.SearchSongs}, track: &t,
+		})
 	}
 	for _, ar := range res.Artists {
 		if ar.ID <= 0 {
 			continue
 		}
-		byKind["artists"] = append(byKind["artists"], suggestion{suggestionKey("artist", ar.ID, ar.MID), ar.Name, "", "歌手",
-			route{page: pageArtist, id: ar.ID}, nil})
+		byKind["artists"] = append(byKind["artists"], suggestion{
+			key: suggestionKey("artist", ar.ID, ar.MID), name: ar.Name, kind: "歌手",
+			route: route{page: pageArtist, id: ar.ID},
+		})
 	}
 	for _, al := range res.Albums {
 		if al.ID <= 0 {
 			continue
 		}
-		byKind["albums"] = append(byKind["albums"], suggestion{suggestionKey("album", al.ID, al.MID), al.Name, al.ArtistNames(), "专辑",
-			route{page: pageAlbum, id: al.ID}, nil})
+		byKind["albums"] = append(byKind["albums"], suggestion{
+			key: suggestionKey("album", al.ID, al.MID), name: al.Name, detail: al.ArtistNames(), kind: "专辑",
+			route: route{page: pageAlbum, id: al.ID},
+		})
 	}
 	for _, pl := range res.Playlists {
-		byKind["playlists"] = append(byKind["playlists"], suggestion{fmt.Sprint("playlist:", pl.ID), pl.Name, pl.Creator.Nickname, "歌单",
-			route{page: pagePlaylist, id: pl.ID}, nil})
+		byKind["playlists"] = append(byKind["playlists"], suggestion{
+			key: fmt.Sprint("playlist:", pl.ID), name: pl.Name, detail: pl.Creator.Nickname, kind: "歌单",
+			route: route{page: pagePlaylist, id: pl.ID},
+		})
 	}
 	var out []suggestion
 	for _, kind := range append(res.Order, "songs", "artists", "albums", "playlists") {
@@ -222,6 +237,147 @@ func searchPanelStyle(p palette) style.Attr {
 	return style.Of(style.Padding(6), style.Radius(12), style.Background(p.bg),
 		style.BorderWidth(1), style.BorderColor(p.hairline),
 		style.Shadow(style.BoxShadow{Y: 8, Blur: 24, Spread: -4, Color: radixInk.Alpha(0.2)}))
+}
+
+// suggestionView is what a search suggestion panel shows for the current draft:
+// the search action, the suggestions answered for the same query, and matches
+// in the listener's playlists.
+type suggestionView struct {
+	draft, query    string
+	fresh           bool // the suggestion reply is for query
+	items           []suggestion
+	tracks          []playlistTrackMatch
+	loading, failed bool
+}
+
+func (a *app) suggestionView() suggestionView {
+	draft := a.searchDraft.Get()
+	q := strings.TrimSpace(draft)
+	v := suggestionView{draft: draft, query: q}
+	if q == "" || a.suggestions.query != q {
+		return v
+	}
+	v.fresh = true
+	v.items = a.suggestions.items
+	v.tracks = a.suggestions.playlistTracks
+	if len(v.tracks) > 0 && len(v.items) > suggestOnlineWithTracks {
+		v.items = v.items[:suggestOnlineWithTracks]
+	}
+	v.loading, v.failed = a.suggestions.loading, a.suggestions.failed
+	return v
+}
+
+// openSuggestion chooses an online suggestion: a song searches for it and is
+// pinned first, while a page opens its page and remembers the typed query.
+func (a *app) openSuggestion(sg suggestion, q string) {
+	if sg.route.page == pageSearch {
+		a.searchFor(sg.route)
+		if d := a.searches[sg.route]; d != nil {
+			d.pinned = sg.track
+		}
+		return
+	}
+	a.rememberSearch(q)
+	a.dismissSuggestions()
+	if a.mobile {
+		a.mobilePrepareSuggestionNav(q)
+	}
+	a.open(sg.route)
+}
+
+// openSuggestionTrack chooses a matching song in one of the listener's
+// playlists, opening that playlist at the song.
+func (a *app) openSuggestionTrack(match playlistTrackMatch, q string) {
+	a.rememberSearch(q)
+	a.dismissSuggestions()
+	if a.mobile {
+		a.mobilePrepareSuggestionNav(q)
+		a.mobileJumpToPlaylistTrack(match.playlistID, match.track.ID)
+		return
+	}
+	a.jumpToPlaylistTrack(match.playlistID, match.track.ID)
+}
+
+// suggestLook is how a desktop suggestion row is sized and set.
+type suggestLook struct {
+	rowMinHeight             float32
+	rowPaddingV, rowPaddingH float32
+	rowRadius                float32
+	nameSize, detailSize     float32
+	kindSize, iconSize       float32
+}
+
+var desktopSuggestLook = suggestLook{
+	rowMinHeight: 36, rowPaddingV: 6, rowPaddingH: 10, rowRadius: 7,
+	nameSize: 13, detailSize: 11.5, kindSize: 11.5, iconSize: 13,
+}
+
+// suggestOption is one choice in the desktop search suggestions panel.
+func (a *app) suggestOption(cb *ui.ComboboxParts, key, value, label string, choose func()) ui.Element {
+	look := desktopSuggestLook
+	// MyGo writes the option's value to the input before OnClick.
+	return cb.Item(value).Key(key).Style(
+		style.MinHeight(look.rowMinHeight), style.Padding(look.rowPaddingV, look.rowPaddingH),
+		style.Gap(10), style.Radius(look.rowRadius), style.Align(style.Center),
+		style.Checked(style.Background(a.pal.hover)),
+	).Label(label).OnClick(a.action(choose))
+}
+
+// searchSuggestionRows fills panel with the search action, online suggestions
+// and the listener's playlist matches for what is typed. Call it inside a
+// Dynamic so arriving suggestions redraw the panel.
+func (a *app) searchSuggestionRows(cb *ui.ComboboxParts, panel ui.Element) {
+	a.viewRevision()
+	look := desktopSuggestLook
+	view := a.suggestionView()
+	if view.query == "" {
+		return
+	}
+	draft, q := view.draft, view.query
+	panel.Label("搜索建议")
+	a.suggestOption(cb, "query", q, "搜索“"+q+"”", func() { a.search(q) }).Children(func() {
+		ui.Icon(iconSearch).Style(style.Width(look.iconSize), style.Height(look.iconSize), style.TextColor(a.pal.muted))
+		ui.Text("搜索“"+q+"”").Style(style.FontSize(look.nameSize), style.FontWeight(500), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
+	})
+	if !view.fresh {
+		return
+	}
+	for _, sg := range view.items {
+		value := draft
+		if sg.route.page == pageSearch {
+			value = sg.route.query
+		}
+		a.suggestOption(cb, sg.key, value, sg.kind+"："+sg.name, func() { a.openSuggestion(sg, q) }).Children(func() {
+			ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+				musicText(sg.name).Style(style.FontSize(look.nameSize), style.SingleLine(true))
+				if sg.detail != "" {
+					musicText(sg.detail).Style(style.FontSize(look.detailSize), style.TextColor(a.pal.muted), style.SingleLine(true))
+				}
+			})
+			ui.Text(sg.kind).Style(style.FontSize(look.kindSize), style.TextColor(a.pal.faint))
+		})
+	}
+	if len(view.tracks) == 0 {
+		return
+	}
+	ui.Box().Style(style.Height(1), style.Width(style.Fill), style.Background(a.pal.hairline), style.Margin(4, 6))
+	ui.Text("歌单歌曲").Style(style.FontSize(look.kindSize), style.FontWeight(600), style.TextColor(a.pal.faint),
+		style.Padding(6, 10, 2, 10))
+	for _, match := range view.tracks {
+		label := match.track.Name + "（" + match.playlistName + "）"
+		key := fmt.Sprintf("playlist-track:%d:%d", match.playlistID, match.track.ID)
+		a.suggestOption(cb, key, draft, label, func() { a.openSuggestionTrack(match, q) }).Children(func() {
+			ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+				musicText(match.track.Name).Style(style.FontSize(look.nameSize), style.SingleLine(true), style.Ellipsis("…"))
+				if artists := match.track.ArtistNames(); artists != "" {
+					musicText(artists).Style(style.FontSize(look.detailSize), style.TextColor(a.pal.muted),
+						style.SingleLine(true), style.Ellipsis("…"))
+				}
+			})
+			musicText(match.playlistName).Style(style.FontSize(look.kindSize), style.TextColor(a.pal.faint),
+				style.SingleLine(true), style.Ellipsis("…"), style.MaxWidth(140), style.Shrink(1), style.MinWidth(0))
+		})
+	}
 }
 
 // Keep the editor mounted while tabs and result pages change.
@@ -304,82 +460,7 @@ func (a *app) searchField() {
 		})
 		cb.Popup(func(panel ui.Element) {
 			panel.Style(searchPanelStyle(p), style.Width(func() style.Length { return style.Px(field.Size().Get().Width) }))
-			ui.Dynamic(func() {
-				a.viewRevision()
-				draft := a.searchDraft.Get()
-				q := strings.TrimSpace(draft)
-				option := func(key, value, label string, choose func()) ui.Element {
-					// MyGo writes the option's value to the input before OnClick.
-					return cb.Item(value).Key(key).Style(style.MinHeight(36), style.Padding(6, 10), style.Gap(10),
-						style.Radius(7), style.Align(style.Center), style.Checked(style.Background(p.hover))).Label(label).
-						OnClick(a.action(choose))
-				}
-				if q == "" {
-					return
-				}
-				panel.Label("搜索建议")
-				option("query", q, "搜索“"+q+"”", func() { a.search(q) }).Children(func() {
-					ui.Icon(iconSearch).Style(style.Width(13), style.Height(13), style.TextColor(p.muted))
-					ui.Text("搜索“"+q+"”").Style(style.FontSize(13), style.FontWeight(500), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
-				})
-				if a.suggestions.query == q {
-					items := a.suggestions.items
-					tracks := a.suggestions.playlistTracks
-					if len(tracks) > 0 && len(items) > suggestOnlineWithTracks {
-						items = items[:suggestOnlineWithTracks]
-					}
-					for _, sg := range items {
-						value := draft
-						if sg.route.page == pageSearch {
-							value = sg.route.query
-						}
-						option(sg.key, value, sg.kind+"："+sg.name, func() {
-							if sg.route.page == pageSearch {
-								a.searchFor(sg.route)
-								if d := a.searches[sg.route]; d != nil {
-									d.pinned = sg.track
-								}
-								return
-							}
-							a.rememberSearch(q)
-							a.dismissSuggestions()
-							a.open(sg.route)
-						}).Children(func() {
-							ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(2)).Children(func() {
-								musicText(sg.name).Style(style.FontSize(13), style.SingleLine(true))
-								if sg.detail != "" {
-									musicText(sg.detail).Style(style.FontSize(11.5), style.TextColor(p.muted), style.SingleLine(true))
-								}
-							})
-							ui.Text(sg.kind).Style(style.FontSize(11.5), style.TextColor(p.faint))
-						})
-					}
-					if len(tracks) > 0 {
-						ui.Box().Style(style.Height(1), style.Width(style.Fill), style.Background(p.hairline), style.Margin(4, 6))
-						ui.Text("歌单歌曲").Style(style.FontSize(11.5), style.FontWeight(600), style.TextColor(p.faint),
-							style.Padding(6, 10, 2, 10))
-						for _, match := range tracks {
-							label := match.track.Name + "（" + match.playlistName + "）"
-							key := fmt.Sprintf("playlist-track:%d:%d", match.playlistID, match.track.ID)
-							option(key, draft, label, func() {
-								a.rememberSearch(q)
-								a.dismissSuggestions()
-								a.jumpToPlaylistTrack(match.playlistID, match.track.ID)
-							}).Children(func() {
-								ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(2)).Children(func() {
-									musicText(match.track.Name).Style(style.FontSize(13), style.SingleLine(true), style.Ellipsis("…"))
-									if artists := match.track.ArtistNames(); artists != "" {
-										musicText(artists).Style(style.FontSize(11.5), style.TextColor(p.muted),
-											style.SingleLine(true), style.Ellipsis("…"))
-									}
-								})
-								musicText(match.playlistName).Style(style.FontSize(11.5), style.TextColor(p.faint),
-									style.SingleLine(true), style.Ellipsis("…"), style.MaxWidth(140), style.Shrink(1), style.MinWidth(0))
-							})
-						}
-					}
-				}
-			})
+			ui.Dynamic(func() { a.searchSuggestionRows(cb, panel) })
 		}, ui.Placement{Side: ui.SideBottom, Align: style.End, Offset: 8})
 	})
 }
