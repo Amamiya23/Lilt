@@ -72,7 +72,7 @@ func (a *app) albumHeader(al *qqmusic.AlbumProfile) {
 	}
 	p := a.pal
 	ui.Row().Style(style.Gap(28), style.Align(style.End), style.Padding(0, 0, 26, 0)).Children(func() {
-		ui.Box().Style(style.Width(212), style.Height(212)).Style(style.Radius(14), style.Shadow(style.BoxShadow{X: 0, Y: 18, Blur: 40, Spread: -10, Color: p.cardShade})).Children(func() {
+		ui.Box().Style(style.Width(212), style.Height(212)).Style(style.Radius(14), style.Shadow(heroCoverShadow(p))).Children(func() {
 			a.coverFill(al.PicURL, 600, 14)
 		})
 		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(8)).Children(func() {

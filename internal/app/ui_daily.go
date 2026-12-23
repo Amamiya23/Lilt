@@ -23,7 +23,7 @@ func (a *app) dailyArt(now time.Time, size float32) {
 		art = a.art.get(qqmusic.Sized(a.daily[0].Album.PicURL, 600), artBackdrop)
 	}
 	radius := size * 0.07
-	box := ui.Box().Style(style.Width(size), style.Height(size)).Style(style.Radius(radius), style.Background(radixSage(true, 6)), style.Shadow(style.BoxShadow{X: 0, Y: 18, Blur: 40, Spread: -10, Color: a.pal.cardShade}))
+	box := ui.Box().Style(style.Width(size), style.Height(size)).Style(style.Radius(radius), style.Background(radixSage(true, 6)), style.Shadow(heroCoverShadow(a.pal)))
 	in := artIn(box, backdrop(art))
 	box.Children(func() {
 		artImage(backdrop(art), radius, in)
@@ -85,6 +85,9 @@ func (a *app) dailyCard(now time.Time, allowHover func() bool) {
 	lift := ui.AnimateTo(func() float32 { return b2f(hovered()) }, ui.Snappy)
 	card.Style(style.Background(colors[0].Get), style.Shadow(func() style.BoxShadow {
 		v := lift.Get()
+		if !a.pal.dark {
+			return style.BoxShadow{Y: 6 + 4*v, Blur: 14 + 6*v, Spread: -4, Color: radixInk.Alpha(0.12 + 0.04*v)}
+		}
 		return style.BoxShadow{Y: 14 + 8*v, Blur: 34 + 12*v, Spread: -14, Color: a.pal.cardShade}
 	}))
 	lit := ui.AnimateTo(func() float32 {

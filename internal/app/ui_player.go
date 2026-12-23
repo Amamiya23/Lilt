@@ -277,8 +277,8 @@ func (a *app) volumeButton(color style.Color) {
 	const arrow = 7
 	ui.PopoverBase(b, open, func(panel ui.Element) {
 		panel.Style(style.Width(52), style.Padding(11, 0, 12, 0), style.Radius(12),
-			style.Background(pop.fill), style.BorderWidth(0.5), style.BorderColor(pop.edge),
-			style.Shadow(style.BoxShadow{Y: 8, Blur: 24, Spread: -4, Color: radixInk.Alpha(0.2)}),
+			style.Background(pop.fill), style.BorderWidth(pop.border), style.BorderColor(pop.edge),
+			style.Shadow(pop.shadow),
 			style.Align(style.Center), style.Gap(8)).Label("音量")
 		panel.Draw(func(p *ui.Painter, r ui.Rect) {
 			// The arrow pointing at the speaker, its sides edged as the
@@ -289,7 +289,7 @@ func (a *app) volumeButton(color style.Color) {
 			p.FillPath(tip, pop.fill)
 			edge := (&ui.Path{}).MoveTo(cx-arrow-1, foot).LineTo(cx-1.2, foot+arrow-1.2).
 				QuadTo(cx, foot+arrow, cx+1.2, foot+arrow-1.2).LineTo(cx+arrow+1, foot)
-			p.StrokePath(edge, 0.5, pop.edge)
+			p.StrokePath(edge, pop.border, pop.edge)
 		})
 		ui.Text(func() string { return strconv.Itoa(int(vol.Get()*100+0.5)) + "%" }).
 			Style(style.FontSize(11), style.FontWeight(500), style.FontFeatures("tnum"), style.TextColor(a.pal.muted))
@@ -297,13 +297,37 @@ func (a *app) volumeButton(color style.Color) {
 	}, ui.Placement{Side: ui.SideTop, Align: style.Center, Offset: arrow + 3})
 }
 
-// popover holds the colors of a popover as AppKit draws them.
+// popover holds the surface colors, border weight and shadow of a floating popover panel.
 type popover struct {
 	fill, edge, track, knob style.Color
+	border                  float32
+	shadow                  []style.BoxShadow
 }
 
 func popoverColors(dark bool) popover {
-	return popover{fill: radixSage(dark, 2), edge: radixSage(dark, 6), track: radixSage(dark, 5), knob: radixPaper}
+	if !dark {
+		// On a pure white desktop canvas, pair a crisp 1px neutral border with a
+		// compact dual-layer shadow so 8-bit displays avoid wide banding halos.
+		return popover{
+			fill:   radixPaper,
+			edge:   radixInk.Alpha(0.09),
+			track:  radixInk.Alpha(0.10),
+			knob:   radixPaper,
+			border: 1,
+			shadow: []style.BoxShadow{
+				{Y: 1, Blur: 2, Color: radixInk.Alpha(0.06)},
+				{Y: 6, Blur: 14, Spread: -2, Color: radixInk.Alpha(0.10)},
+			},
+		}
+	}
+	return popover{
+		fill:   radixSage(true, 2),
+		edge:   radixSage(true, 6),
+		track:  radixSage(true, 5),
+		knob:   radixPaper,
+		border: 0.5,
+		shadow: []style.BoxShadow{{Y: 8, Blur: 24, Spread: -4, Color: radixInk.Alpha(0.2)}},
+	}
 }
 
 // nativeVolumeSlider is a vertical slider as AppKit draws one: a thin

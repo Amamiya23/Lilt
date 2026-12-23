@@ -65,11 +65,11 @@ func toastStyleFor(t *ui.Theme, npOpen bool) toastStyle {
 		}
 	}
 	return toastStyle{
-		fill:        radixSage(false, 1).Alpha(0.92),
-		edge:        radixSage(false, 6),
+		fill:        radixPaper.Alpha(0.94),
+		edge:        radixInk.Alpha(0.09),
 		text:        radixSage(false, 12),
 		muted:       radixSage(false, 11),
-		shadow:      radixInk.Alpha(0.14),
+		shadow:      radixInk.Alpha(0.11),
 		action:      t.Accent,
 		actionHover: radixSage(false, 3),
 		blur:        14,
@@ -105,9 +105,19 @@ func placeToastViewport(npOpen func() bool, swipeDismiss bool, insets func() (fl
 				left, _ := insets()
 				return s.Px(max(0, c.Size().Get().Width-left-c.Theme().Space(12)))
 			}),
-			s.Background(func() s.Color { return look.Get().fill }), s.BorderWidth(0.5),
+			s.Background(func() s.Color { return look.Get().fill }), s.BorderWidth(func() float32 {
+				if c.Theme().Dark || npOpen() {
+					return 0.5
+				}
+				return 1
+			}),
 			s.BorderColor(func() s.Color { return look.Get().edge }), s.TextColor(func() s.Color { return look.Get().text }),
-			s.Shadow(func() s.BoxShadow { return s.BoxShadow{Y: 8, Blur: 24, Spread: -4, Color: look.Get().shadow} }),
+			s.Shadow(func() s.BoxShadow {
+				if c.Theme().Dark || npOpen() {
+					return s.BoxShadow{Y: 8, Blur: 24, Spread: -4, Color: look.Get().shadow}
+				}
+				return s.BoxShadow{Y: 5, Blur: 14, Spread: -2, Color: look.Get().shadow}
+			}),
 			s.Enter(s.Y(6), s.Opacity(0)), s.Exit(s.Opacity(0)),
 			ui.Animate(&ui.Transition{Animation: toastFade, Position: true, Size: true, Colors: true, Shadow: true, Pose: true, Opacity: true}),
 		).MaterialFunc(func() ui.Material { return glass.Blur{Radius: look.Get().blur} })

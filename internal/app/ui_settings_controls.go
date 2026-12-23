@@ -21,12 +21,13 @@ var (
 		Opacity:      true,
 	})
 
-	settingCardShadowLight    = []style.BoxShadow{{Y: 4, Blur: 20, Spread: -4, Color: radixInk.Alpha(0.055)}}
+	// Compact contact shadow avoids wide 8-bit gray banding on pure white desktop monitors.
+	settingCardShadowLight    = []style.BoxShadow{{Y: 1, Blur: 3, Color: radixInk.Alpha(0.045)}}
 	settingControlShadowLight = []style.BoxShadow{{Y: 1, Blur: 2, Color: radixInk.Alpha(0.05)}}
 	settingControlShadowDark  = []style.BoxShadow{{Y: 1, Blur: 2, Color: radixInk.Alpha(0.24)}}
 	settingPopupShadowLight   = []style.BoxShadow{
-		{Y: 1, Blur: 3, Color: radixInk.Alpha(0.06)},
-		{Y: 8, Blur: 24, Color: radixInk.Alpha(0.10)},
+		{Y: 1, Blur: 2, Color: radixInk.Alpha(0.06)},
+		{Y: 6, Blur: 14, Spread: -2, Color: radixInk.Alpha(0.10)},
 	}
 	settingPopupShadowDark = []style.BoxShadow{
 		{Y: 2, Blur: 6, Color: radixInk.Alpha(0.32)},
@@ -44,7 +45,7 @@ func settingCardStyle(p palette) style.Attr {
 	}
 	return style.Of(
 		style.Radius(14), style.Background(radixPaper),
-		style.BorderWidth(1), style.BorderColor(radixInk.Alpha(0.06)),
+		style.BorderWidth(1), style.BorderColor(radixInk.Alpha(0.085)),
 		style.Shadow(settingCardShadowLight),
 		style.Padding(0, 16),
 	)
@@ -169,7 +170,7 @@ func settingSelect(value *string, options []string) ui.Element {
 		)
 	})
 
-	popupBg, popupBorder, itemFocusBg, popupShadow := radixPaper, radixSage(false, 5), radixSage(false, 3), settingPopupShadowLight
+	popupBg, popupBorder, itemFocusBg, popupShadow := radixPaper, radixInk.Alpha(0.09), radixSage(false, 3), settingPopupShadowLight
 	if p.dark {
 		popupBg, popupBorder, itemFocusBg, popupShadow = radixSage(true, 3), radixSage(true, 6), radixSage(true, 5), settingPopupShadowDark
 	}

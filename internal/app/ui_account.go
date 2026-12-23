@@ -1702,8 +1702,8 @@ func (a *app) accountMenu(row ui.Element, open *ui.Signal[bool]) {
 		// PopoverBase retires the layer's children separately. Give the
 		// surface an exit so its contents leave together with its background.
 		ui.Column().Style(style.Width(style.Fill), style.Padding(5), style.Gap(1), style.Radius(12),
-			style.Background(pop.fill), style.BorderWidth(0.5), style.BorderColor(pop.edge),
-			style.Shadow(style.BoxShadow{Y: 8, Blur: 24, Spread: -4, Color: radixInk.Alpha(0.2)}),
+			style.Background(pop.fill), style.BorderWidth(pop.border), style.BorderColor(pop.edge),
+			style.Shadow(pop.shadow),
 			style.Exit(style.Y(4), style.Opacity(0)), motion).Children(func() {
 			first, last := a.accountMenuItems(open, pop.edge)
 			if row.FocusVisible() {

@@ -234,6 +234,12 @@ func suggestionKey(kind string, id int64, mid string) string {
 }
 
 func searchPanelStyle(p palette) style.Attr {
+	if !p.dark {
+		pop := popoverColors(false)
+		return style.Of(style.Padding(6), style.Radius(12), style.Background(pop.fill),
+			style.BorderWidth(pop.border), style.BorderColor(pop.edge),
+			style.Shadow(pop.shadow))
+	}
 	return style.Of(style.Padding(6), style.Radius(12), style.Background(p.bg),
 		style.BorderWidth(1), style.BorderColor(p.hairline),
 		style.Shadow(style.BoxShadow{Y: 8, Blur: 24, Spread: -4, Color: radixInk.Alpha(0.2)}))

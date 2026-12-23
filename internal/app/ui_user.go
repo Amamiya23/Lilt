@@ -91,7 +91,7 @@ func (a *app) userPage() {
 	}
 	a.scrollPageRows(func(allowHover func() bool, _ *hoverGlideTarget) {
 		ui.Row().Style(style.Gap(28), style.Align(style.Center)).Children(func() {
-			ui.Box().Style(style.Width(size), style.Height(size)).Style(style.Radius(size/2), style.Shadow(style.BoxShadow{X: 0, Y: 18, Blur: 40, Spread: -10, Color: p.cardShade})).Children(func() {
+			ui.Box().Style(style.Width(size), style.Height(size)).Style(style.Radius(size/2), style.Shadow(heroCoverShadow(p))).Children(func() {
 				a.coverFill(u.AvatarURL, 600, size/2)
 			})
 			ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Align(style.Start), style.Gap(8)).Children(func() {

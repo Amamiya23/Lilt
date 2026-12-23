@@ -370,7 +370,7 @@ func (a *app) artistHeader(d *artistData) {
 		if photo == "" {
 			photo = ar.PicURL
 		}
-		ui.Box().Style(style.Width(artistPhotoSize), style.Height(artistPhotoSize)).Style(style.Radius(artistPhotoSize/2), style.Shadow(style.BoxShadow{X: 0, Y: 18, Blur: 40, Spread: -10, Color: p.cardShade})).Children(func() {
+		ui.Box().Style(style.Width(artistPhotoSize), style.Height(artistPhotoSize)).Style(style.Radius(artistPhotoSize/2), style.Shadow(heroCoverShadow(p))).Children(func() {
 			a.coverFill(photo, 600, artistPhotoSize/2)
 		})
 		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(8)).Children(func() {

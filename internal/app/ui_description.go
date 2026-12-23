@@ -121,7 +121,12 @@ func (a *app) readingPopover(anchor ui.Element, eligible func() bool, delay time
 
 func (a *app) styleReadingPopover(panel ui.Element, width func() float32) ui.Element {
 	p := a.pal
+	pop := popoverColors(p.dark)
+	shadow := pop.shadow
+	if p.dark {
+		shadow = []style.BoxShadow{{Y: 8, Blur: 28, Spread: -6, Color: p.cardShade}}
+	}
 	return panel.Style(style.Width(func() style.Length { return style.Px(width()) }),
-		style.Padding(16, 4, 16, 16), style.Radius(12), style.Background(radixSage(p.dark, 2)),
-		style.BorderWidth(1), style.BorderColor(p.hairline), style.Shadow(style.BoxShadow{Y: 8, Blur: 28, Spread: -6, Color: p.cardShade}))
+		style.Padding(16, 4, 16, 16), style.Radius(12), style.Background(pop.fill),
+		style.BorderWidth(1), style.BorderColor(pop.edge), style.Shadow(shadow))
 }

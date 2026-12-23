@@ -607,13 +607,17 @@ func (a *app) squareAllTagsButton(s shimmer) {
 			a.square.tagsScroll = ui.NewScrollState()
 		}
 		scroll := a.square.tagsScroll
+		shadow := pop.shadow
+		if p.dark {
+			shadow = []style.BoxShadow{{Y: 14, Blur: 36, Spread: -8, Color: p.cardShade}}
+		}
 		panel.Key("square-tags-popover").Style(style.Width(func() style.Length {
 			inner := c.Size().Get().Width - sidebarWidth - 2*pagePad
 			return style.Px(min(float32(580), max(340, inner)))
 		}), style.MaxHeight(func() style.Length {
 			return style.Px(min(float32(430), max(220, c.Size().Get().Height-220)))
-		}), style.Radius(14), style.Background(pop.fill), style.BorderWidth(0.5), style.BorderColor(pop.edge),
-			style.Shadow(style.BoxShadow{Y: 14, Blur: 36, Spread: -8, Color: p.cardShade}), style.TextColor(p.text)).Label("全部分类列表").
+		}), style.Radius(14), style.Background(pop.fill), style.BorderWidth(pop.border), style.BorderColor(pop.edge),
+			style.Shadow(shadow), style.TextColor(p.text)).Label("全部分类列表").
 			Focusable().FocusRing(false).AutoFocus()
 
 		type tagsView struct {

@@ -63,6 +63,15 @@ func paletteForDark(dark bool) palette {
 	}
 }
 
+// heroCoverShadow keeps large light-mode cover shadows compact enough to avoid
+// 8-bit gray banding on pure white desktop monitors while preserving dark depth.
+func heroCoverShadow(p palette) style.BoxShadow {
+	if !p.dark {
+		return style.BoxShadow{X: 0, Y: 8, Blur: 18, Spread: -4, Color: radixInk.Alpha(0.14)}
+	}
+	return style.BoxShadow{X: 0, Y: 18, Blur: 40, Spread: -10, Color: p.cardShade}
+}
+
 // greenGlassTint colors the mobile dock's selected Liquid Glass tab in the
 // accent green.
 func greenGlassTint(dark bool) style.Color {
