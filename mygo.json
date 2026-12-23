@@ -13,6 +13,9 @@
     "icon": "assets/icon/AppIcon.icns",
     "minimumSystemVersion": "13.0"
   },
+  "windows": {
+    "icon": "assets/icon/AppIcon.ico"
+  },
   "ios": {
     "backgroundModes": ["audio"]
   },

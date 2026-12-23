@@ -1,12 +1,13 @@
-// Command icon generates macOS-only ICNS files from the shared PNG artwork.
-// Run go run ./assets/icon from the repository root on any platform. The shared
-// Windows/Linux PNGs are inputs and keep their original full-canvas layout.
+// Command icon generates macOS ICNS and Windows ICO files from the shared PNG
+// artwork. Run go run ./assets/icon from the repository root on any platform.
+// The shared Windows/Linux PNGs are inputs and keep their original full-canvas
+// layout.
 package main
 
 import (
 	"bytes"
 	"encoding/binary"
-	"fmt"
+	"flag"
 	"image"
 	"image/color"
 	"image/draw"
@@ -35,25 +36,30 @@ var iconSizes = []struct {
 }
 
 func main() {
+	previewDir := flag.String("preview", "", "optional directory to write Windows ICO comparison sheets")
+	flag.Parse()
+
 	for _, ic := range icons {
 		if err := generate(ic.source, ic.output); err != nil {
+			log.Fatal(err)
+		}
+	}
+	for _, ic := range windowsIcons {
+		if err := generateWindowsICO(ic.source, ic.output, ic.dev); err != nil {
+			log.Fatal(err)
+		}
+	}
+	if *previewDir != "" {
+		if err := writeWindowsPreview(*previewDir); err != nil {
 			log.Fatal(err)
 		}
 	}
 }
 
 func generate(source, output string) error {
-	f, err := os.Open(source)
+	src, err := decodeMasterIcon(source)
 	if err != nil {
 		return err
-	}
-	src, err := png.Decode(f)
-	f.Close()
-	if err != nil {
-		return err
-	}
-	if src.Bounds().Dx() != 1024 || src.Bounds().Dy() != 1024 {
-		return fmt.Errorf("%s: artwork must be 1024x1024", source)
 	}
 	data, err := encodeICNS(macOSIcon(src))
 	if err != nil {

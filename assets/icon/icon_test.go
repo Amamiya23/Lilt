@@ -112,3 +112,138 @@ func checkMacOSICNS(t *testing.T, data []byte) {
 		t.Errorf("missing ICNS renditions: %v", want)
 	}
 }
+
+// TestWindowsIcons checks mygo.json points Windows at the generated multi-size
+// ICO and that both release and dev ICOs carry valid DIB/PNG frames at every DPI size.
+func TestWindowsIcons(t *testing.T) {
+	config, err := os.ReadFile("../../mygo.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg struct{ Windows struct{ Icon string } }
+	if err := json.Unmarshal(config, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Windows.Icon != "assets/icon/AppIcon.ico" {
+		t.Fatalf("windows uses %q instead of its multi-size icon", cfg.Windows.Icon)
+	}
+	for _, variant := range []struct {
+		source, output string
+		dev            bool
+	}{
+		{"../../resources/icon.png", "AppIcon.ico", false},
+		{"../../resources/icon-dev.png", "AppIcon-dev.ico", true},
+	} {
+		t.Run(variant.output, func(t *testing.T) {
+			before, err := os.ReadFile(variant.source)
+			if err != nil {
+				t.Fatal(err)
+			}
+			source := filepath.Join(t.TempDir(), "icon.png")
+			if err := os.WriteFile(source, before, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			generated := filepath.Join(t.TempDir(), variant.output)
+			if err := generateWindowsICO(source, generated, variant.dev); err != nil {
+				t.Fatal(err)
+			}
+			after, err := os.ReadFile(source)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(before, after) {
+				t.Fatal("generation changed the shared artwork")
+			}
+			committed, err := os.ReadFile(variant.output)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rebuilt, err := os.ReadFile(generated)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(committed, rebuilt) {
+				t.Fatalf("%s is out of date; run go run ./assets/icon", variant.output)
+			}
+			checkWindowsICO(t, committed)
+		})
+	}
+}
+
+func checkWindowsICO(t *testing.T, data []byte) {
+	t.Helper()
+	le := binary.LittleEndian
+	if len(data) < 6 || le.Uint16(data[0:2]) != 0 || le.Uint16(data[2:4]) != 1 {
+		t.Fatal("invalid ICO header")
+	}
+	count := int(le.Uint16(data[4:6]))
+	if count != len(windowsIconSizes) {
+		t.Fatalf("ICO entry count = %d, want %d", count, len(windowsIconSizes))
+	}
+	dirEnd := 6 + 16*count
+	if len(data) < dirEnd {
+		t.Fatal("truncated ICO directory")
+	}
+	want := make(map[int]bool, len(windowsIconSizes))
+	for _, s := range windowsIconSizes {
+		want[s] = true
+	}
+	for i := range count {
+		entry := data[6+16*i : 6+16*(i+1)]
+		size := int(entry[0])
+		if size == 0 {
+			size = 256
+		}
+		if int(entry[1]) != int(entry[0]) {
+			t.Fatalf("entry %d is not square: %dx%d", i, entry[0], entry[1])
+		}
+		if !want[size] {
+			t.Fatalf("unexpected or duplicate ICO size %d", size)
+		}
+		delete(want, size)
+		if le.Uint16(entry[4:6]) != 1 || le.Uint16(entry[6:8]) != 32 {
+			t.Fatalf("size %d: planes/bpp = %d/%d, want 1/32", size, le.Uint16(entry[4:6]), le.Uint16(entry[6:8]))
+		}
+		n := int(le.Uint32(entry[8:12]))
+		off := int(le.Uint32(entry[12:16]))
+		if n == 0 || off < dirEnd || off+n > len(data) {
+			t.Fatalf("size %d: invalid payload range [%d:%d]", size, off, off+n)
+		}
+		payload := data[off : off+n]
+		if size <= windowsDIBMaxSize {
+			andStride := ((size + 31) / 32) * 4
+			wantLen := 40 + size*size*4 + andStride*size
+			if len(payload) != wantLen {
+				t.Fatalf("size %d DIB length = %d, want %d", size, len(payload), wantLen)
+			}
+			if le.Uint32(payload[0:4]) != 40 || int(le.Uint32(payload[4:8])) != size || int(le.Uint32(payload[8:12])) != size*2 {
+				t.Fatalf("size %d invalid DIB header", size)
+			}
+			// Corner (0,0) lies in bottom-up row size-1, x=0; it must be transparent.
+			if payload[40+(size-1)*size*4+3] != 0 {
+				t.Errorf("size %d DIB corner is not transparent", size)
+			}
+			// Center pixel must be opaque.
+			if payload[40+(size/2)*size*4+(size/2)*4+3] != 255 {
+				t.Errorf("size %d DIB center is not opaque", size)
+			}
+		} else {
+			img, err := png.Decode(bytes.NewReader(payload))
+			if err != nil {
+				t.Fatalf("size %d PNG decode: %v", size, err)
+			}
+			if img.Bounds() != image.Rect(0, 0, size, size) {
+				t.Fatalf("size %d PNG bounds = %v", size, img.Bounds())
+			}
+			if _, _, _, a := img.At(0, 0).RGBA(); a != 0 {
+				t.Errorf("size %d PNG corner is not transparent", size)
+			}
+			if _, _, _, a := img.At(size/2, size/2).RGBA(); a != 0xffff {
+				t.Errorf("size %d PNG center is not opaque", size)
+			}
+		}
+	}
+	if len(want) != 0 {
+		t.Errorf("missing ICO sizes: %v", want)
+	}
+}
