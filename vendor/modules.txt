@@ -47,7 +47,7 @@ github.com/ebitengine/purego/internal/cgo
 github.com/ebitengine/purego/internal/fakecgo
 github.com/ebitengine/purego/internal/strings
 github.com/ebitengine/purego/objc
-# github.com/egoist/mygo v1.0.0-beta.14
+# github.com/egoist/mygo v1.0.0-beta.15
 ## explicit; go 1.27.3
 github.com/egoist/mygo
 github.com/egoist/mygo/audio
@@ -77,7 +77,6 @@ github.com/egoist/mygo/internal/keepstate
 github.com/egoist/mygo/internal/kqueue
 github.com/egoist/mygo/internal/l10n
 github.com/egoist/mygo/internal/linux
-github.com/egoist/mygo/internal/media
 github.com/egoist/mygo/internal/menuicon
 github.com/egoist/mygo/internal/mobile
 github.com/egoist/mygo/internal/mobile/android
@@ -90,11 +89,13 @@ github.com/egoist/mygo/internal/nativelib
 github.com/egoist/mygo/internal/nsis
 github.com/egoist/mygo/internal/pacing
 github.com/egoist/mygo/internal/platform
+github.com/egoist/mygo/internal/publicsuffix
 github.com/egoist/mygo/internal/raster
 github.com/egoist/mygo/internal/reactive
 github.com/egoist/mygo/internal/rope
 github.com/egoist/mygo/internal/scene
 github.com/egoist/mygo/internal/schemehost
+github.com/egoist/mygo/internal/schemeserve
 github.com/egoist/mygo/internal/schemestream
 github.com/egoist/mygo/internal/sessionproxy
 github.com/egoist/mygo/internal/shader
@@ -104,19 +105,23 @@ github.com/egoist/mygo/internal/shaderir/hlsl
 github.com/egoist/mygo/internal/shaderir/interp
 github.com/egoist/mygo/internal/shaderir/msl
 github.com/egoist/mygo/internal/shaderir/spirv
+github.com/egoist/mygo/internal/squashfs
 github.com/egoist/mygo/internal/styleattr
 github.com/egoist/mygo/internal/surface
 github.com/egoist/mygo/internal/svg
 github.com/egoist/mygo/internal/text
 github.com/egoist/mygo/internal/texture
 github.com/egoist/mygo/internal/tsgen
+github.com/egoist/mygo/internal/uihook
 github.com/egoist/mygo/internal/uimigrate
 github.com/egoist/mygo/internal/uivet
 github.com/egoist/mygo/internal/unsupported
 github.com/egoist/mygo/internal/update
 github.com/egoist/mygo/internal/update/pq
 github.com/egoist/mygo/internal/update/version
+github.com/egoist/mygo/internal/updatehttp
 github.com/egoist/mygo/internal/vec
+github.com/egoist/mygo/internal/videobridge
 github.com/egoist/mygo/internal/viewhost
 github.com/egoist/mygo/internal/watchdriver
 github.com/egoist/mygo/internal/web
@@ -156,7 +161,9 @@ github.com/icza/bitio
 # github.com/klauspost/compress v1.18.6
 ## explicit; go 1.24
 github.com/klauspost/compress
+github.com/klauspost/compress/flate
 github.com/klauspost/compress/fse
+github.com/klauspost/compress/gzip
 github.com/klauspost/compress/huff0
 github.com/klauspost/compress/internal/cpuinfo
 github.com/klauspost/compress/internal/le
@@ -212,7 +219,6 @@ golang.org/x/image/webp
 ## explicit; go 1.26.0
 golang.org/x/net/http/httpproxy
 golang.org/x/net/idna
-golang.org/x/net/publicsuffix
 # golang.org/x/sys v0.50.0
 ## explicit; go 1.26.0
 golang.org/x/sys/cpu

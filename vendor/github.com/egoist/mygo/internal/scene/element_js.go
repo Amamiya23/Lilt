@@ -1,6 +1,6 @@
 //go:build js
 
-package media
+package scene
 
 import "syscall/js"
 

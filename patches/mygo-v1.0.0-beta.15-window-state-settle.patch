@@ -1,16 +1,16 @@
 diff --git a/window.go b/window.go
-index f9a588b..e049151 100644
+index a366d4c..38ad98f 100644
 --- a/window.go
 +++ b/window.go
-@@ -266,6 +266,7 @@ type WindowOptions struct {
- 	// same key, for example at the next launch, gets them back as long as
+@@ -267,6 +267,7 @@ type WindowOptions struct {
  	// it would show on a connected display: they override X, Y, Position,
- 	// Width, Height, UseContentSize, Maximized and FullScreen.
+ 	// Width, Height, Maximized and FullScreen. With UseContentSize, the
+ 	// size limits are still the page area's.
 +	// SaveStateOnSettle saves them while the window is open.
  	// App.ClearWindowStates forgets them.
  	StateKey string
  
-@@ -455,8 +456,9 @@ type Window struct {
+@@ -456,8 +457,9 @@ type Window struct {
  	documentEdited  bool
  	// stateKey is WindowOptions.StateKey; stateTimer captures the state
  	// once it settled. Main thread only.
@@ -23,7 +23,7 @@ index f9a588b..e049151 100644
  	// what mygo dev keeps of the windows (restoreDevWindow), 0 for none.
  	// Main thread only.
 diff --git a/window_state.go b/window_state.go
-index 74c9657..e5264e7 100644
+index a213f4d..653f59b 100644
 --- a/window_state.go
 +++ b/window_state.go
 @@ -232,6 +232,18 @@ func requestedState(p *platform.WindowOptions) WindowState {

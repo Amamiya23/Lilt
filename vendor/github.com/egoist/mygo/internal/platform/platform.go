@@ -458,9 +458,14 @@ type WindowOptions struct {
 	X, Y           int
 	Width, Height  int
 	Center         bool
-	UseContentSize bool
+	UseContentSize bool // Width and Height are the content's, not the frame's
 	MinSize        Size
 	MaxSize        Size
+	// ContentLimits makes MinSize and MaxSize, and the limits
+	// SetMinimumSize and SetMaximumSize give later, bound the content
+	// rather than the frame: what the app asked for with UseContentSize,
+	// which a window restored to its frame's size no longer has.
+	ContentLimits bool
 	// StateBounds is the window's restored normal rectangle in the
 	// screen's pixels, set by WindowStateBackend. It overrides X, Y,
 	// Width and Height.
@@ -548,6 +553,10 @@ type WindowOptions struct {
 	// Autoplay lets the page play audible media without a user gesture
 	// (mygo.PageOptions.Autoplay).
 	Autoplay bool
+	// HighRefreshRate lets WebKit follow the display's refresh rate above
+	// 60 Hz instead of preferring updates near 60 FPS
+	// (mygo.PageOptions.HighRefreshRate).
+	HighRefreshRate bool
 	// PictureInPicture lets the page's videos go into picture in picture
 	// (macOS, WebKit's private _allowsPictureInPictureMediaPlayback);
 	// WebView2 lets them already, and WebKitGTK has none.
@@ -962,6 +971,15 @@ type WebView interface {
 	Close()
 }
 
+// ContentSizeWebView is a WebView showing content of the app's whose
+// size in pixels may change without its placement changing, as a
+// swap chain the app resizes (Windows): the content places it again when
+// ContentSize changes. ContentSize returns 0, 0 for any other content.
+type ContentSizeWebView interface {
+	WebView
+	ContentSize() (width, height int32)
+}
+
 // WebViewPlacement is where the content of a surface shows a web view
 // (Surface.PlaceWebViews), in DIPs relative to the surface.
 type WebViewPlacement struct {
@@ -1140,6 +1158,11 @@ type WindowHandler interface {
 	// backend describes its menu only while it does.
 	ContextMenu(m *ContextMenu) ContextMenuResponse
 	HandlesContextMenu() bool
+	// FileChooser asks how to answer a page's <input type="file"> request,
+	// and HandlesFileChooser whether to ask at all: a backend intercepts
+	// file choosers only while it does.
+	FileChooser(req FileChooserRequest) FileChooserResponse
+	HandlesFileChooser() bool
 
 	// SurfaceEvent delivers input on the window's Surface, and changes of
 	// it. For FileDragOver and FileDrop it reports whether the content
@@ -1188,6 +1211,8 @@ type NewWindowRequest struct {
 
 // SchemeRequest is a request for a custom protocol.
 type SchemeRequest struct {
+	BodyReservation SchemeBodyReservation
+	RejectStatus    int // Nonzero when the native request body could not be accepted.
 	// Context is cancelled when the webview no longer needs the response.
 	Context context.Context
 	Method  string
@@ -1598,7 +1623,8 @@ const (
 )
 
 // FontRendering is how the desktop's settings say to rasterize text, as
-// GTK's gtk-xft settings: each field is "" for the default, or unknown.
+// GTK has its labels rasterize it: each string is "" for the default, or
+// unknown.
 type FontRendering struct {
 	// Antialias is "none", "gray" or "subpixel".
 	Antialias string
@@ -1607,6 +1633,10 @@ type FontRendering struct {
 	// Subpixels is the order of the screen's subpixels: "rgb", "bgr",
 	// "vrgb" or "vbgr".
 	Subpixels string
+	// HintMetrics fits the metrics of fonts to whole pixels and puts
+	// glyphs on whole pixels, as GTK 3 did; GTK 4 lays text out unhinted
+	// unless its settings say otherwise.
+	HintMetrics bool
 }
 
 // PDFOptions configures Window.PrintToPDF; lengths are in inches.

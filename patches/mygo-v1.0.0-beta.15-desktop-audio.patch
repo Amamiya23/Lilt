@@ -89,7 +89,7 @@ index 0000000..3233d84
 +	}
 +}
 diff --git a/audio/audio.go b/audio/audio.go
-index d169eb6..111bd10 100644
+index 027c3f9..b42c539 100644
 --- a/audio/audio.go
 +++ b/audio/audio.go
 @@ -33,12 +33,16 @@ import (
@@ -284,7 +284,7 @@ index 0000000..91cd15f
 +	}
 +}
 diff --git a/audio/mixer.go b/audio/mixer.go
-index 82dbd3f..bca9079 100644
+index 72787a4..725dbd4 100644
 --- a/audio/mixer.go
 +++ b/audio/mixer.go
 @@ -11,7 +11,7 @@ var voices []*voice
@@ -403,7 +403,7 @@ index 82dbd3f..bca9079 100644
  }
  
  // advanceGain moves the voice's gain by one sample toward its target.
-@@ -414,16 +434,38 @@ func (v *voice) advanceGain() {
+@@ -414,9 +434,30 @@ func (v *voice) advanceGain() {
  // its frame at, and reports whether it is still active: false once at its
  // end, or faded out.
  func (v *voice) mix(out []float32, master float64, at, heard int64, rate int) bool {
@@ -434,16 +434,42 @@ index 82dbd3f..bca9079 100644
  	return ok
  }
  
+@@ -429,7 +470,7 @@ const (
  // play adds the voice's next frames to out and returns how many it moved
  // through its source for, and whether it is still active.
  func (v *voice) play(out []float32, master float64, rate int) (int, bool) {
 -	v.retarget(v.gains(master))
 +	v.retarget(v.gains(master), rate)
-+	rampFrames := float32(max(rate/200, 1))
  	effSpeed := v.speed
  	if v.st != nil && v.st.on {
  		// Stretched to the speed already.
-@@ -508,7 +550,7 @@ func (v *voice) play(out []float32, master float64, rate int) (int, bool) {
+@@ -479,19 +520,20 @@ func (v *voice) play(out []float32, master float64, rate int) (int, bool) {
+ 		reach = min(int(math.Ceil(interReach*scale)), maxReach)
+ 		// Give each row at least two uses in a full buffer.
+ 		if p := rowPeriod(step, reach); p != 0 && len(out)/channels >= 2*p {
+-			return v.playRows(out, reach, ratio, effSpeed, scale, p)
++			return v.playRows(out, reach, ratio, effSpeed, scale, p, rate)
+ 		}
+ 	}
+-	return v.playFrames(out, mode, reach, ratio, effSpeed, scale, nil)
++	return v.playFrames(out, mode, reach, ratio, effSpeed, scale, nil, rate)
+ }
+ 
+ // Keep the row cache off the stack of voices that don't use it.
+-func (v *voice) playRows(out []float32, reach int, ratio, effSpeed, scale float64, p int) (int, bool) {
++func (v *voice) playRows(out []float32, reach int, ratio, effSpeed, scale float64, p, rate int) (int, bool) {
+ 	rows := interRows{mask: p - 1}
+-	return v.playFrames(out, modeInter, reach, ratio, effSpeed, scale, &rows)
++	return v.playFrames(out, modeInter, reach, ratio, effSpeed, scale, &rows, rate)
+ }
+ 
+-func (v *voice) playFrames(out []float32, mode, reach int, ratio, effSpeed, scale float64, rows *interRows) (int, bool) {
++func (v *voice) playFrames(out []float32, mode, reach int, ratio, effSpeed, scale float64, rows *interRows, rate int) (int, bool) {
++	rampFrames := float32(max(rate/200, 1))
+ 	// Keep the product in the same function as the phase update so that
+ 	// arm64 can still fuse the multiply and add as in the original loop.
+ 	step := ratio * effSpeed
+@@ -527,7 +569,7 @@ func (v *voice) playFrames(out []float32, mode, reach int, ratio, effSpeed, scal
  						if v.seekRampLeft == 0 {
  							v.lastL, v.lastR = 0, 0
  							v.fadeIn = true
@@ -452,7 +478,7 @@ index 82dbd3f..bca9079 100644
  						}
  						return len(out) / 2, true
  					}
-@@ -629,16 +671,28 @@ func (v *voice) play(out []float32, master float64, rate int) (int, bool) {
+@@ -656,16 +698,28 @@ func (v *voice) playFrames(out []float32, mode, reach int, ratio, effSpeed, scal
  func mix(out []float32) bool {
  	mu.Lock()
  	defer mu.Unlock()

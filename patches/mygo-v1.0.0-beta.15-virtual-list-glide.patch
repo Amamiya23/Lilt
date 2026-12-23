@@ -67,10 +67,10 @@ index 736fdc4..73b8ea0 100644
  func (hs *rowHeights) height(i int) float64 {
  	if k, ok := hs.block(i / heightBlock); ok {
 diff --git a/ui/list.go b/ui/list.go
-index f28edb3..966af13 100644
+index ffad4d2..da308a8 100644
 --- a/ui/list.go
 +++ b/ui/list.go
-@@ -547,7 +547,7 @@ func (l *ListElement[T, K]) MoveAnimation(a Animation) *ListElement[T, K] {
+@@ -619,7 +619,7 @@ func (l *ListElement[T, K]) MoveAnimation(a Animation) *ListElement[T, K] {
  // EstimatedRowHeight is how high the list takes rows it has not measured
  // to be, until it has measured some: the height of a typical row.
  func (l *ListElement[T, K]) EstimatedRowHeight(h float32) *ListElement[T, K] {
@@ -80,10 +80,10 @@ index f28edb3..966af13 100644
  }
  
 diff --git a/ui/scrollto.go b/ui/scrollto.go
-index b9dfcc6..c236b23 100644
+index 2b55876..7aafa39 100644
 --- a/ui/scrollto.go
 +++ b/ui/scrollto.go
-@@ -259,6 +259,9 @@ func (e *engine) scrollOffset(xe *nodeExt) (x, y float32) {
+@@ -278,6 +278,9 @@ func (e *engine) scrollOffset(xe *nodeExt) (x, y float32) {
  		return o.ownScroll()
  	}
  	if v := virtualList(xe); v != nil {
@@ -94,10 +94,10 @@ index b9dfcc6..c236b23 100644
  		return 0, float32(off)
  	}
 diff --git a/ui/virtual.go b/ui/virtual.go
-index 661d640..8df04f2 100644
+index b65de89..1a182be 100644
 --- a/ui/virtual.go
 +++ b/ui/virtual.go
-@@ -562,6 +562,39 @@ func (v *virtual[T, K]) reveal(y, h float32) {
+@@ -609,6 +609,39 @@ func (v *virtual[T, K]) reveal(y, h float32) {
  	}
  }
  
@@ -137,7 +137,7 @@ index 661d640..8df04f2 100644
  // glideTo scrolls to row i at align, as show does, gliding there as a
  // says: to where the heights known put it, the row landing where its own
  // put it as the glide ends.
-@@ -571,27 +604,31 @@ func (v *virtual[T, K]) glideTo(i int, align style.Alignment, a []Animation) {
+@@ -618,27 +651,31 @@ func (v *virtual[T, K]) glideTo(i int, align style.Alignment, a []Animation) {
  		v.show(i, align)
  		return
  	}

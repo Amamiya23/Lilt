@@ -1,6 +1,6 @@
 # 本地依赖补丁
 
-仓库中的 `vendor/` 已包含 [MyGo v1.0.0-beta.14](https://github.com/egoist/mygo/releases/tag/v1.0.0-beta.14) 的 6 份补丁和 FLAC v1.0.14 的 1 份补丁。正常构建无需重复应用。
+仓库中的 `vendor/` 已包含 [MyGo v1.0.0-beta.15](https://github.com/egoist/mygo/releases/tag/v1.0.0-beta.15) 的 6 份补丁和 FLAC v1.0.14 的 1 份补丁。正常构建无需重复应用。
 
 ## 校验与重建
 
@@ -19,12 +19,12 @@ go run ./scripts/vendor-patches apply   # 重建整个 vendor，应用补丁并�
 
 | 补丁 | 用途 |
 | --- | --- |
-| `mygo-v1.0.0-beta.14-radix-color-swatches.patch` | ColorPicker / ColorWell 内置色块使用 Radix Colors 第 9 阶与黑色端点，保留自选色及透明度。 |
-| `mygo-v1.0.0-beta.14-linux-layer-drag.patch` | 以 GTK 4 提供的显示器逻辑坐标约束面板拖动，并在显示器几何变化后通知应用。 |
-| `mygo-v1.0.0-beta.14-window-state-settle.patch` | 允许桌面歌词在移动或调宽停稳后保存窗口状态。 |
-| `mygo-v1.0.0-beta.14-desktop-audio.patch` | 保留原采样率、可选预热、尾音排空及重开、ALSA 回退、暂停旧曲隔离、终止性 Shutdown 和 WSOLA 输出率步进。 |
-| `mygo-v1.0.0-beta.14-render-resource-lifetime.patch` | 跨开关复用闲置遮罩，为固定坐标裁剪保留可复用尺寸，让 D3D11、GL、Metal 和 Vulkan 清理退场的临时纹理及离屏层，并在 Windows D3D11 闲置或遮挡时回收离屏纹理、画布、临时模糊目标、闲置 CPU 遮罩并调用 `IDXGIDevice3::Trim`；闲置清理保留最新帧图片纹理以避免恢复窗口时同步重解码。 |
-| `mygo-v1.0.0-beta.14-virtual-list-glide.patch` | 虚拟列表平滑定位以当前锚点行和典型行高计算位移，避免较高的表头行拉偏平均估算而导致滚动停在目标之外再跳回。 |
+| `mygo-v1.0.0-beta.15-radix-color-swatches.patch` | ColorPicker / ColorWell 内置色块使用 Radix Colors 第 9 阶与黑色端点，保留自选色及透明度。 |
+| `mygo-v1.0.0-beta.15-linux-layer-drag.patch` | 以 GTK 4 提供的显示器逻辑坐标约束面板拖动，并在显示器几何变化后通知应用。 |
+| `mygo-v1.0.0-beta.15-window-state-settle.patch` | 允许桌面歌词在移动或调宽停稳后保存窗口状态。 |
+| `mygo-v1.0.0-beta.15-desktop-audio.patch` | 保留原采样率、可选预热、尾音排空及重开、ALSA 回退、暂停旧曲隔离、终止性 Shutdown 和 WSOLA 输出率步进。 |
+| `mygo-v1.0.0-beta.15-render-resource-lifetime.patch` | 跨开关复用闲置遮罩，为固定坐标裁剪保留可复用尺寸，让 D3D11、GL、Metal 和 Vulkan 清理退场的临时纹理及离屏层，并在 Windows D3D11 闲置或遮挡时回收离屏纹理、画布、临时模糊目标、闲置 CPU 遮罩并调用 `IDXGIDevice3::Trim`；闲置清理保留最新帧图片纹理以避免恢复窗口时同步重解码。 |
+| `mygo-v1.0.0-beta.15-virtual-list-glide.patch` | 虚拟列表平滑定位以当前锚点行和典型行高计算位移，避免较高的表头行拉偏平均估算而导致滚动停在目标之外再跳回。 |
 
 `windows-state-compat` 已迁回 [应用层窗口状态迁移](../internal/app/window_state.go)，在 MyGo 读取窗口状态前处理旧版 `windowsBounds`，优先保留有效的上游像素尺寸。
 MyGo 1.0 原生窗口的保留场景使用 `Kept` 路径，实测 `glyph-color-damage` 的逐操作比较分支零命中，已移除该补丁。旧版脏区面积的测量结果不适用于当前路径。
@@ -40,6 +40,15 @@ v0.9.2 已包含上游 Tester 同名内联链接目标修复（#1488）和解析
 
 `flac-v1.0.14-reuse-samples.patch` 允许连续播放复用每声道的整数样本缓冲。
 普通解码入口和 seek 探测仍使用独立的样本。
+
+## v1.0.0-beta.15 升级
+
+- 上游已合并本仓库提交的 [触摸与手写笔交互玻璃按压光](https://github.com/egoist/mygo/pull/4175) 和 [移动端后台音频与系统媒体控制插件](https://github.com/egoist/mygo/pull/4136)。这两项不覆盖现有 6 份本地补丁：应用继续通过 `internal/mobilemedia` 保留通知栏喜欢、随机播放和自定义图标，自定义底部导航镜片也继续保留应用内的触摸点跟踪。
+- 桌面音频补丁适配上游插值行缓存与重采样重构（[#4026](https://github.com/egoist/mygo/pull/4026)、[#4109](https://github.com/egoist/mygo/pull/4109)），仍按实际输出采样率计算淡入淡出、预热、尾音排空与 `Shutdown`。
+- Linux 面板补丁适配上游调整大小工作区边界（[#4124](https://github.com/egoist/mygo/pull/4124)），继续约束面板拖动、监听显示器几何变化并保护无显示器位置。
+- 渲染资源补丁适配新版 D3D11 帧节奏、GL 图像着色器与 Vulkan 离屏路径，保留闲置遮罩复用、瞬态资源清理、D3D11 遮挡/闲置回收和最新帧图片纹理。
+- 虚拟列表补丁继续提供平滑定位；上游 [#3372](https://github.com/egoist/mygo/pull/3372) 的无动画 `ScrollTo` 直达不覆盖应用的平滑定位路径。
+- Windows amd64 完成本地构建、全量测试、`mygo vet`、本地补丁回归和内存基线对照（各阶段均未超过 20MB 阈值）；Linux amd64、macOS arm64 完成应用交叉编译，Linux layer 测试与 macOS 音频测试完成交叉编译。
 
 ## v1.0.0-beta.14 升级
 

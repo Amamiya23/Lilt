@@ -1,5 +1,5 @@
 diff --git a/internal/gpu/d3d11/d3d11.go b/internal/gpu/d3d11/d3d11.go
-index 3229dc4..ae9c85d 100644
+index 03bf727..019b087 100644
 --- a/internal/gpu/d3d11/d3d11.go
 +++ b/internal/gpu/d3d11/d3d11.go
 @@ -13,10 +13,12 @@ package d3d11
@@ -33,7 +33,7 @@ index 3229dc4..ae9c85d 100644
  	// idle tells that TrimIdle gave back what frames took, since the
  	// last frame drawn (sharedDevice.idle).
  	idle bool
-@@ -1026,7 +1031,7 @@ func (r *Renderer) imageView(img *scene.Image) uintptr {
+@@ -1029,7 +1034,7 @@ func (r *Renderer) imageView(img *scene.Image) uintptr {
  			img.Uploaded()
  		}
  	}
@@ -42,7 +42,7 @@ index 3229dc4..ae9c85d 100644
  	return t.srv
  }
  
-@@ -1183,6 +1188,7 @@ func (r *Renderer) drawFrame(s *scene.Scene) (bool, error) {
+@@ -1199,6 +1204,7 @@ func (r *Renderer) drawFrame(s *scene.Scene) (bool, error) {
  	if err != nil {
  		return false, err
  	}
@@ -50,7 +50,7 @@ index 3229dc4..ae9c85d 100644
  	var part *gpu.Part
  	r.redrew = redrewWhole
  	if r.ctx1 != 0 {
-@@ -1194,6 +1200,7 @@ func (r *Renderer) drawFrame(s *scene.Scene) (bool, error) {
+@@ -1210,6 +1216,7 @@ func (r *Renderer) drawFrame(s *scene.Scene) (bool, error) {
  				r.redrew = redrewNothing
  				r.diff.Remember(s)
  				r.pipelines.Remember()
@@ -58,7 +58,7 @@ index 3229dc4..ae9c85d 100644
  				return false, nil
  			}
  			part, r.redrew = &r.part, redrewPart
-@@ -1204,6 +1211,7 @@ func (r *Renderer) drawFrame(s *scene.Scene) (bool, error) {
+@@ -1220,6 +1227,7 @@ func (r *Renderer) drawFrame(s *scene.Scene) (bool, error) {
  	if err := r.drawBuilt(built, &r.b, r.rtv, part); err != nil {
  		return false, err
  	}
@@ -66,7 +66,7 @@ index 3229dc4..ae9c85d 100644
  	if r.ctx1 != 0 {
  		r.diff.Remember(s)
  		r.pipelines.Remember()
-@@ -2186,6 +2194,10 @@ func (r *Renderer) FrameInfo() string {
+@@ -2246,6 +2254,10 @@ func (r *Renderer) FrameInfo() string {
  // multiples, and never sweep.
  const sweepEvery = 120
  
@@ -77,7 +77,7 @@ index 3229dc4..ae9c85d 100644
  // TrimIdle gives back what drawing frames took, once the window drew
  // nothing for a while (ui's idle pass, as Metal's and Vulkan's renderers
  // trim themselves): the textures of images, canvases, glyph atlases and
-@@ -2200,6 +2212,11 @@ func (r *Renderer) TrimIdle() {
+@@ -2260,6 +2272,11 @@ func (r *Renderer) TrimIdle() {
  		return
  	}
  	for id, t := range r.images {
@@ -89,7 +89,7 @@ index 3229dc4..ae9c85d 100644
  		freeTexture(t)
  		delete(r.images, id)
  	}
-@@ -2242,6 +2259,54 @@ func freeTarget(t *texture) {
+@@ -2302,6 +2319,54 @@ func freeTarget(t *texture) {
  	*t = texture{}
  }
  
@@ -144,7 +144,7 @@ index 3229dc4..ae9c85d 100644
  // collected reports whether t is the texture of an RGBA image collected
  // since, which no frame can draw again. Frames of video in planes have no
  // source.
-@@ -2249,14 +2314,68 @@ func (t *texture) collected() bool {
+@@ -2309,14 +2374,68 @@ func (t *texture) collected() bool {
  	return t.chroma == nil && t.source.Value() == nil
  }
  
@@ -402,7 +402,7 @@ index 0000000..9a06956
 +	return s
 +}
 diff --git a/internal/gpu/gl/gl.go b/internal/gpu/gl/gl.go
-index 561cae8..9c9e43c 100644
+index d740993..b60fcc6 100644
 --- a/internal/gpu/gl/gl.go
 +++ b/internal/gpu/gl/gl.go
 @@ -108,6 +108,7 @@ type texture struct {
@@ -413,7 +413,7 @@ index 561cae8..9c9e43c 100644
  }
  
  // canvasTexture is the texture a canvas (scene.NewCanvas) is drawn into,
-@@ -633,7 +634,7 @@ func (r *Renderer) imageTexture(img *scene.Image) uintptr {
+@@ -636,7 +637,7 @@ func (r *Renderer) imageTexture(img *scene.Image) uintptr {
  			img.Uploaded()
  		}
  	}
@@ -422,7 +422,7 @@ index 561cae8..9c9e43c 100644
  	return uintptr(t.tex)
  }
  
-@@ -747,6 +748,9 @@ func (r *Renderer) draw(s *scene.Scene) error {
+@@ -750,6 +751,9 @@ func (r *Renderer) draw(s *scene.Scene) error {
  	if err := r.drawFrame(s); err != nil {
  		return err
  	}
@@ -432,7 +432,7 @@ index 561cae8..9c9e43c 100644
  	if r.frame%120 == 0 {
  		r.sweep()
  	}
-@@ -1595,6 +1599,26 @@ func (r *Renderer) FrameInfo() string {
+@@ -1723,6 +1727,26 @@ func (r *Renderer) FrameInfo() string {
  	return r.b.Summary()
  }
  
@@ -912,10 +912,10 @@ index 0000000..ba6d8df
 +	}
 +}
 diff --git a/internal/gpu/vulkan/vulkan.go b/internal/gpu/vulkan/vulkan.go
-index 5c6d8d8..ad99d29 100644
+index b1afd7d..4c4ef42 100644
 --- a/internal/gpu/vulkan/vulkan.go
 +++ b/internal/gpu/vulkan/vulkan.go
-@@ -90,6 +90,7 @@ type texture struct {
+@@ -93,6 +93,7 @@ type texture struct {
  	im, chroma *vkImage
  	ver        uint64
  	lastFrame  uint64
@@ -923,7 +923,7 @@ index 5c6d8d8..ad99d29 100644
  }
  
  // atlasImage is the image of an atlas, and what of it it holds.
-@@ -568,7 +569,7 @@ func (r *Renderer) imageTexture(img *scene.Image) uintptr {
+@@ -599,7 +600,7 @@ func (r *Renderer) imageTexture(img *scene.Image) uintptr {
  		pix := gpu.TexturePixels(img, w, h)
  		if pix == nil {
  			if t != nil {
@@ -932,7 +932,7 @@ index 5c6d8d8..ad99d29 100644
  				return t.im.view
  			}
  			return 0
-@@ -589,7 +590,7 @@ func (r *Renderer) imageTexture(img *scene.Image) uintptr {
+@@ -620,7 +621,7 @@ func (r *Renderer) imageTexture(img *scene.Image) uintptr {
  		t.ver = img.Version()
  		img.Uploaded()
  	}
@@ -941,7 +941,16 @@ index 5c6d8d8..ad99d29 100644
  	return t.im.view
  }
  
-@@ -1283,6 +1284,7 @@ func (r *Renderer) drawFrame(s *scene.Scene, damage []image.Rectangle, known boo
+@@ -855,7 +856,7 @@ func frameScissor(sc gpu.Scissor, s *scene.Scene) gpu.Scissor {
+ // with, or 0 for none.
+ func (r *Renderer) batchPipe(b gpu.Batch, inst []gpu.Instance) (uintptr, error) {
+ 	if b.Effect != nil {
+-		return r.effectPipeline(b.Effect, effectVariantOf(inst[b.Start : b.Start+b.Count]))
++		return r.effectPipeline(b.Effect, effectVariantOf(inst[b.Start:b.Start+b.Count]))
+ 	}
+ 	mode := blendOver
+ 	switch {
+@@ -1317,6 +1318,7 @@ func (r *Renderer) drawFrame(s *scene.Scene, damage []image.Rectangle, known boo
  	}
  	r.diff.Remember(s)
  	r.pipelines.Remember()
@@ -949,7 +958,7 @@ index 5c6d8d8..ad99d29 100644
  	return nil
  }
  
-@@ -1384,8 +1386,7 @@ func (r *Renderer) sweepIfDue() {
+@@ -1418,8 +1420,7 @@ func (r *Renderer) sweepIfDue() {
  	}
  }
  
@@ -959,7 +968,7 @@ index 5c6d8d8..ad99d29 100644
  func (r *Renderer) sweep() {
  	for key, t := range r.images {
  		if r.frame-t.lastFrame > 240 {
-@@ -1394,6 +1395,18 @@ func (r *Renderer) sweep() {
+@@ -1428,6 +1429,18 @@ func (r *Renderer) sweep() {
  			delete(r.images, key)
  		}
  	}
