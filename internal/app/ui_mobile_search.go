@@ -488,7 +488,12 @@ func (a *app) mobileSearchSuggestions() {
 					func() {
 						ui.Box().Style(
 							s.Padding(2, 8), s.Radius(999), s.NoShrink(true), s.MaxWidth(120),
-							s.Background(func() s.Color { return radixSage(p.dark, 3) }),
+							s.Background(func() s.Color {
+								if p.dark {
+									return radixSage(true, 3)
+								}
+								return p.hover
+							}),
 						).Children(func() {
 							musicText(match.playlistName).Style(
 								s.FontSize(11.5), s.SingleLine(true), s.Ellipsis("…"),

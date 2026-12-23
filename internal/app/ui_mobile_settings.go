@@ -165,9 +165,15 @@ func (a *app) mobileSettings() {
 		})
 	})
 	group := func(title string, body func()) {
-		ui.Column().Key(title).Style(s.Gap(7)).Children(func() {
-			ui.Text(title).Style(s.Margin(0, 16), s.FontSize(14), s.FontWeight(600), s.TextColor(p.muted))
-			ui.Column().Style(s.Radius(22), s.Padding(0, mobileCardPadding), s.Background(mobileSettingsSurface(p)), s.BorderWidth(mobileCardBorder), s.BorderColor(p.hairline)).Dividers(s.Rule{Width: 1, Color: p.hairline}).Children(body)
+		cardStyle := s.Of(s.Radius(22), s.Padding(0, mobileCardPadding), s.Background(mobileSettingsSurface(p)), s.BorderWidth(mobileCardBorder), s.BorderColor(p.hairline))
+		titleColor := p.muted
+		if !p.dark {
+			cardStyle = s.Of(s.Padding(0, mobileCardPadding), mobileFloatingCardStyle(false, 20))
+			titleColor = p.faint
+		}
+		ui.Column().Key(title).Style(s.Gap(8)).Children(func() {
+			ui.Text(title).Style(s.Margin(0, 16), s.FontSize(13.5), s.FontWeight(600), s.TextColor(titleColor))
+			ui.Column().Style(cardStyle).Dividers(s.Rule{Width: 1, Color: p.hairline}).Children(body)
 		})
 	}
 	save := func() { cfg.save(); a.redraw() }

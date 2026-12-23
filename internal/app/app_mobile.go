@@ -14,7 +14,7 @@ func (a *app) prepareMobile() {
 func (a *app) startMobile() {
 	a.win = mygo.NewWindow(mygo.WindowOptions{
 		Title:           mygo.App.Name(),
-		BackgroundColor: "light-dark(#fbfdfc, #101211)",
+		BackgroundColor: "light-dark(#ffffff, #101211)",
 		Content:         ui.View(a.view),
 	})
 	a.boot()

@@ -121,8 +121,12 @@ func (a *app) mobileLibraryProfile(profile *qqmusic.Profile) {
 
 func (a *app) mobileLibraryWelcome() {
 	p := a.pal
+	card := mobileFloatingCardStyle(p.dark, 18)
+	if p.dark {
+		card = s.Of(s.Radius(18), s.Background(radixSage(true, 3)))
+	}
 	ui.Column().Style(
-		s.Padding(16), s.Radius(18), s.Background(radixSage(p.dark, 3)),
+		s.Padding(16), card,
 		s.Margin(0, 0, 14, 0), s.Gap(14),
 	).Children(func() {
 		ui.Row().Style(s.Align(s.Center), s.Gap(12), s.MinWidth(0)).Children(func() {
@@ -183,12 +187,17 @@ func (a *app) mobileLibraryLikedHero() {
 
 func (a *app) mobileLibraryRecentHero() {
 	p := a.pal
-	surface := radixSage(p.dark, 3)
+	surface := radixPaper
+	cardStyle := mobileFloatingCardStyle(false, 18)
+	if p.dark {
+		surface = radixSage(true, 3)
+		cardStyle = s.Of(s.Radius(18), s.Background(surface))
+	}
 	card := ui.ButtonBase().Label("最近播放").Style(
 		s.Grow(1), s.Basis(0), s.MinWidth(0), s.Height(124),
-		s.Padding(12, 14), s.Radius(18), s.Direction(s.Vertical),
+		s.Padding(12, 14), s.Direction(s.Vertical),
 		s.Align(s.Stretch), s.Justify(s.SpaceBetween), s.Overflow(s.Clip),
-		s.Background(surface), s.TextColor(p.text), s.Pressed(s.Scale(0.985)),
+		cardStyle, s.TextColor(p.text), s.Pressed(s.Scale(0.985)),
 		ui.Animate(&ui.Transition{Animation: ui.Snappy, Colors: true, Pose: true}),
 	).OnClick(func() { a.open(route{page: pageRecent}) })
 	card.Children(func() {
@@ -343,17 +352,9 @@ type mobileLibraryRow struct {
 
 func (a *app) mobileLibraryList(rows ...mobileLibraryRow) {
 	p := a.pal
-	surface := radixPaper
-	rim := radixSage(false, 4).Alpha(0.6)
-	shadow := s.BoxShadow{Y: 4, Blur: 20, Spread: -4, Color: radixInk.Alpha(0.06)}
-	if p.dark {
-		surface = radixSage(true, 2)
-		rim = white.Alpha(0.08)
-		shadow = s.BoxShadow{Y: 6, Blur: 22, Spread: -6, Color: radixInk.Alpha(0.24)}
-	}
 	ui.Column().Style(
-		s.Width(s.Fill), s.Radius(20), s.Overflow(s.Clip),
-		s.Background(surface), s.BorderWidth(1), s.BorderColor(rim), s.Shadow(shadow),
+		s.Width(s.Fill), s.Overflow(s.Clip),
+		mobileFloatingCardStyle(p.dark, 20),
 	).Children(func() {
 		for i, row := range rows {
 			item := ui.ButtonBase().Label(row.title).Style(

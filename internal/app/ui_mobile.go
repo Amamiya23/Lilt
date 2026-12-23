@@ -323,12 +323,48 @@ func (a *app) mobileDialogBack(panel ui.Element, close func()) {
 	panel.OverlayShortcut(0, ui.KeyBack, close)
 }
 
+// mobilePaletteFor returns the mobile palette. Light mode uses a pure white
+// canvas with translucent hairlines and a distinct faint text step so floating
+// white cards and album artwork read cleanly on phone screens.
+func mobilePaletteFor(dark bool) palette {
+	p := paletteForDark(dark)
+	if dark {
+		return p
+	}
+	p.bg = radixPaper
+	p.faint = radixSage(false, 9)
+	p.hairline = radixInk.Alpha(0.06)
+	p.hover = radixInk.Alpha(0.035)
+	p.press = radixInk.Alpha(0.06)
+	return p
+}
+
+// mobileFloatingCardStyle styles an elevated mobile card: pure white with a
+// gossamer rim and diffuse shadow on the light canvas, and a raised sage
+// surface in dark mode.
+func mobileFloatingCardStyle(dark bool, radius float32) s.Attr {
+	if dark {
+		return s.Of(
+			s.Radius(radius),
+			s.Background(radixSage(true, 2)),
+			s.BorderWidth(1), s.BorderColor(white.Alpha(0.08)),
+			s.Shadow(s.BoxShadow{Y: 6, Blur: 22, Spread: -6, Color: radixInk.Alpha(0.24)}),
+		)
+	}
+	return s.Of(
+		s.Radius(radius),
+		s.Background(radixPaper),
+		s.BorderWidth(1), s.BorderColor(radixInk.Alpha(0.055)),
+		s.Shadow(s.BoxShadow{Y: 4, Blur: 20, Spread: -4, Color: radixInk.Alpha(0.058)}),
+	)
+}
+
 // mobileHeaderAction is the circular elevated button at the right of a root
 // mobile header, shared by Library's settings and collection headers.
 func (a *app) mobileHeaderAction(icon *ui.SVG, label string, onClick func(), tint ...s.Color) ui.Element {
 	p := a.pal
-	fill, rim := radixPaper.Alpha(0.94), radixSage(false, 5)
-	shadow := s.BoxShadow{Y: 3, Blur: 10, Spread: -3, Color: radixInk.Alpha(0.10)}
+	fill, rim := radixPaper.Alpha(0.94), radixInk.Alpha(0.06)
+	shadow := s.BoxShadow{Y: 3, Blur: 12, Spread: -3, Color: radixInk.Alpha(0.08)}
 	if p.dark {
 		fill, rim = radixSage(true, 3).Alpha(0.92), white.Alpha(0.14)
 		shadow = s.BoxShadow{Y: 4, Blur: 12, Spread: -3, Color: radixInk.Alpha(0.28)}
@@ -908,7 +944,7 @@ func (a *app) mobileSearchField() {
 					if a.pal.dark {
 						return radixPaper.Alpha(0.06)
 					}
-					return radixSage(false, 3)
+					return a.pal.hover
 				}),
 				s.BorderColor(func() s.Color {
 					a.viewRevision()

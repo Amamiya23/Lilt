@@ -533,14 +533,13 @@ func (a *app) mobileChartCard(pl *qqmusic.Playlist) {
 		update = "每日更新"
 	}
 	dark := a.pal.dark
-	surface, hover, hairline := radixPaper, radixSage(false, 2), radixSage(false, 4)
+	hover := a.pal.hover
 	if dark {
-		surface, hover, hairline = radixSage(true, 2), radixSage(true, 3), radixPaper.Alpha(0.07)
+		hover = radixSage(true, 3)
 	}
 	ui.ButtonBase().Key(pl.ID).Label(pl.Name).Style(
 		s.Width(266), s.NoShrink(true), s.Direction(s.Vertical), s.Align(s.Stretch), s.Gap(10),
-		s.Padding(14, 15), s.Radius(18), s.Background(surface),
-		s.BorderWidth(1), s.BorderColor(hairline), s.SnapAlign(s.Start),
+		s.Padding(14, 15), mobileFloatingCardStyle(dark, 18), s.SnapAlign(s.Start),
 		s.Hover(s.Background(hover)),
 		s.Pressed(s.Scale(0.985)),
 		ui.Animate(&ui.Transition{Animation: ui.Snappy, Colors: true, Pose: true}),
