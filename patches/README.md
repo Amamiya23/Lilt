@@ -1,6 +1,6 @@
 # 本地依赖补丁
 
-仓库中的 `vendor/` 已包含 [MyGo v1.0.0-beta.15](https://github.com/egoist/mygo/releases/tag/v1.0.0-beta.15) 的 6 份补丁和 FLAC v1.0.14 的 1 份补丁。正常构建无需重复应用。
+仓库中的 `vendor/` 已包含 [MyGo v1.0.0-beta.15](https://github.com/egoist/mygo/releases/tag/v1.0.0-beta.15) 的 7 份补丁和 FLAC v1.0.14 的 1 份补丁。正常构建无需重复应用。
 
 ## 校验与重建
 
@@ -25,6 +25,7 @@ go run ./scripts/vendor-patches apply   # 重建整个 vendor，应用补丁并�
 | `mygo-v1.0.0-beta.15-desktop-audio.patch` | 保留原采样率、可选预热、尾音排空及重开、ALSA 回退、暂停旧曲隔离、终止性 Shutdown 和 WSOLA 输出率步进。 |
 | `mygo-v1.0.0-beta.15-render-resource-lifetime.patch` | 跨开关复用闲置遮罩，为固定坐标裁剪保留可复用尺寸，让 D3D11、GL、Metal 和 Vulkan 清理退场的临时纹理及离屏层，并在 Windows D3D11 闲置或遮挡时回收离屏纹理、画布、临时模糊目标、闲置 CPU 遮罩并调用 `IDXGIDevice3::Trim`；闲置清理保留最新帧图片纹理以避免恢复窗口时同步重解码。 |
 | `mygo-v1.0.0-beta.15-virtual-list-glide.patch` | 虚拟列表平滑定位以当前锚点行和典型行高计算位移，避免较高的表头行拉偏平均估算而导致滚动停在目标之外再跳回。 |
+| `mygo-v1.0.0-beta.15-windows-menu-min-width.patch` | Windows 11 自绘 Fluent 弹出菜单遵循 WinUI `FlyoutThemeMinWidth`（96 DIP），避免中文等短标签右键菜单缩成极窄长条（上游 PR [#4424](https://github.com/egoist/mygo/pull/4424)）。 |
 
 `windows-state-compat` 已迁回 [应用层窗口状态迁移](../internal/app/window_state.go)，在 MyGo 读取窗口状态前处理旧版 `windowsBounds`，优先保留有效的上游像素尺寸。
 MyGo 1.0 原生窗口的保留场景使用 `Kept` 路径，实测 `glyph-color-damage` 的逐操作比较分支零命中，已移除该补丁。旧版脏区面积的测量结果不适用于当前路径。
