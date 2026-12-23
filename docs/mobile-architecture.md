@@ -1,6 +1,6 @@
 # 移动端结构与桌面边界
 
-Lilt 最初是桌面客户端，Android 版作为同一应用在移动平台上的界面与生命周期适配加入。二者共用业务状态、播放器与 QQ 音乐接口，只在入口、窗口生命周期和视图层按平台分流。
+Lilt 最初是桌面客户端，移动端（Android 与 iOS）作为同一应用在移动平台上的界面与生命周期适配加入。三者共用业务状态、播放器与 QQ 音乐接口，只在入口、窗口生命周期、原生模块和视图层按平台分流；Android 与 iOS 的差异集中在系统媒体控制、应用内更新安装与构建签名上。
 
 ## 目录与文件分工
 
@@ -12,7 +12,7 @@ Lilt 最初是桌面客户端，Android 版作为同一应用在移动平台上�
 - `internal/network/`：代理等网络适配
 - `internal/mobilemedia/`：系统媒体控制原生模块——Android 的 MediaSession、媒体通知与前台播放服务（Kotlin），以及 iOS 的 Now Playing、远程控制命令与 AVAudioSession（Swift）
 - `internal/mobileupdate/`：Android 应用内更新安装原生模块——声明 `REQUEST_INSTALL_PACKAGES` 权限，通过 `FileProvider` 拉起系统安装器并引导开启“安装未知应用”权限（Kotlin）
-- `cmd/` 与 `scripts/`：探针/工具与构建脚本（Android 安装脚本为 `scripts/android-install.ps1`）
+- `cmd/` 与 `scripts/`：探针/工具与构建脚本（Android 真机安装脚本为 `scripts/android-install.ps1`；iOS 用 `go tool mygo build -platform ios` 或 `ios/simulator` 构建，需 macOS 与 Xcode，见 `README.md`）
 
 `internal/app/` 是单包，共享状态与桌面/移动端视图放在一起，按文件名区分职责：
 
@@ -20,7 +20,7 @@ Lilt 最初是桌面客户端，Android 版作为同一应用在移动平台上�
 |------|------|
 | `app.go` | `app` 状态、公共方法、`Run()` 公共启动流程与 `newApp` / `initPlayer` |
 | `app_mobile.go` | 移动端启动前设置与窗口/前后台生命周期（`prepareMobile`、`startMobile`） |
-| `mobile_media.go` | Android 媒体会话桥接：播放器状态同步与通知/媒体按键控制分发 |
+| `mobile_media.go` | 移动端系统媒体控制桥接（Android / iOS）：播放器状态同步与通知/锁屏/媒体按键控制分发 |
 | `app_desktop.go` | 桌面端启动前设置与窗口/托盘/桌面歌词等初始化（`prepareDesktop`、`startDesktop`） |
 | `ui_main.go` | 视图入口，按 `a.mobile` 分发到 `mobileView()` 或 `mainView()` |
 | `ui_mobile.go` | 移动端主壳、页面切换、底部 Dock、迷你播放条、搜索栏、通用移动端辅助 |
@@ -34,7 +34,7 @@ Lilt 最初是桌面客户端，Android 版作为同一应用在移动平台上�
 | `ui_mobile_queue.go` | 移动端播放队列面板与手势排序/滑出 |
 | `ui_mobile_settings.go` | 移动端设置页、软件更新状态行与移动端选择器 |
 | `ui_mobile_update.go` | 移动端在线更新底部弹窗、更新日志卡片与下载进度交互 |
-| `updates_mobile.go` | 移动端在线更新检查（`update-mobile.json` 与 GitHub API 回退）、Android APK 下载校验与安装桥接 |
+| `updates_mobile.go` | 移动端在线更新检查（`update-mobile.json` 与 GitHub API 回退）以及 Android APK 下载校验与安装桥接；iOS 仅检测版本并引导前往 GitHub 发布页 |
 | `ui_mobile_tracks.go` | 移动端歌曲行、集合页头、歌曲操作面板与各页面移动端页头 |
 | `ui_mobile_local.go` | 移动端“本地与下载”页、已下载/已缓存切换与清理动作 |
 | `ui_mobile_skeleton.go` | 移动端骨架屏 |
@@ -67,7 +67,7 @@ Lilt 最初是桌面客户端，Android 版作为同一应用在移动平台上�
 - 边缘渐隐：移动端歌词与播放队列通过 `mobileEdgeFadeMask()` 在滚动容器边缘渐隐；队列遮罩作用于整个列表区域，拖拽浮层和左滑删除操作共享同一渐隐，且不参与点击命中测试。
 - 返回键：用 `ui.KeyBack` 处理页面返回、全屏播放关闭和弹窗关闭（共享弹窗通过 `mobileDialogBack` 绑定）。
 - 触摸：列表/播放器的手势处理保留在 `ui_mobile*.go`；移动端不显示桌面端的定位当前歌曲按钮、悬停效果等指针交互。
-- 启动流程：移动端跳过单实例锁、旧数据迁移、托盘和桌面歌词初始化；启动后台更新检查（读取 `update-mobile.json` 并支持 GitHub Releases API 回退），并通过 `mygo.Power.OnSuspend` / `OnResume` 保存会话、恢复界面及在授权“安装未知应用”返回后自动续接 APK 安装。
+- 启动流程：移动端跳过单实例锁、旧数据迁移、托盘和桌面歌词初始化；启动后台更新检查（读取 `update-mobile.json` 并支持 GitHub Releases API 回退），并通过 `mygo.Power.OnSuspend` / `OnResume` 保存会话、恢复界面及在授权“安装未知应用”返回后自动续接 APK 安装。应用内下载与安装仅 Android 支持；iOS 检测到新版本后弹出更新提示，操作按钮打开 GitHub 发布页，由用户自行获取安装包。
 - 系统媒体控制：Android 播放时通过 `internal/mobilemedia` 发布 MediaSession、媒体通知和前台播放服务；iOS 通过同一接口发布 `MPNowPlayingInfoCenter` 元数据并接收 `MPRemoteCommandCenter` 命令。通知栏、锁屏、控制中心和耳机媒体键的播放、暂停、上一首、下一首、拖动进度及随机播放都驱动现有播放器；Android 额外提供通知栏喜欢/取消喜欢动作，iOS 不虚构锁屏喜欢按钮。iOS 的 `AVAudioSession` 使用 `.playback` 类别，并在 `mygo.json` 的 `ios.backgroundModes` 中声明 `audio` 以支持后台播放；`Clear()` 只清理系统媒体信息与命令，不主动停用仍在播放的音频会话。
 
 ## 新增移动端功能检查清单
@@ -76,4 +76,4 @@ Lilt 最初是桌面客户端，Android 版作为同一应用在移动平台上�
 2. 共享页面需要移动端差异时，只保留单行分发；不要在两处各写一份桌面/移动端实现。
 3. 新移动端状态放 `app` 字段或独立移动端状态文件，避免污染共享缓存/播放逻辑。
 4. 测试写入 `ui_mobile*_test.go`；不要改动 `perf_test.go` 的桌面帧预算测试，移动端帧预算按既有约定放在其中。
-5. 构建与真机安装见 `scripts/android-install.ps1`、`README.md` 的构建说明及本地 `docs/local/android-build.md`。
+5. 构建与真机安装：Android 见 `scripts/android-install.ps1` 与本地 `docs/local/android-build.md`；iOS 需 macOS 与 Xcode，使用 `go tool mygo build -platform ios`（真机 `.ipa`）或 `ios/simulator`（模拟器 `.app`），详见 `README.md` 的构建说明。
