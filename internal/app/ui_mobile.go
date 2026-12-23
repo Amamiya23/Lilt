@@ -323,22 +323,6 @@ func (a *app) mobileDialogBack(panel ui.Element, close func()) {
 	panel.OverlayShortcut(0, ui.KeyBack, close)
 }
 
-// mobilePaletteFor returns the mobile palette. Light mode uses a pure white
-// canvas with translucent hairlines and a distinct faint text step so floating
-// white cards and album artwork read cleanly on phone screens.
-func mobilePaletteFor(dark bool) palette {
-	p := paletteForDark(dark)
-	if dark {
-		return p
-	}
-	p.bg = radixPaper
-	p.faint = radixSage(false, 9)
-	p.hairline = radixInk.Alpha(0.06)
-	p.hover = radixInk.Alpha(0.035)
-	p.press = radixInk.Alpha(0.06)
-	return p
-}
-
 // mobileFloatingCardStyle styles an elevated mobile card: pure white with a
 // gossamer rim and diffuse shadow on the light canvas, and a raised sage
 // surface in dark mode.

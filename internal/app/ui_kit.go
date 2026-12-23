@@ -31,23 +31,35 @@ type palette struct {
 func paletteFor(t *ui.Theme) palette { return paletteForDark(t.Dark) }
 
 func paletteForDark(dark bool) palette {
-	shade := radixBlack(3)
-	if dark {
-		shade = radixBlack(7)
+	if !dark {
+		return palette{
+			dark:      false,
+			bg:        radixPaper,
+			sidebar:   style.Hex("#f7f8f9"),
+			text:      radixSage(false, 12),
+			muted:     radixSage(false, 11),
+			faint:     radixSage(false, 9),
+			hairline:  radixInk.Alpha(0.06),
+			hover:     radixInk.Alpha(0.035),
+			press:     radixInk.Alpha(0.06),
+			accent:    radixGreen(false, 9),
+			onAccent:  radixPaper,
+			cardShade: radixBlack(3),
+		}
 	}
 	return palette{
-		dark:      dark,
-		bg:        radixSage(dark, 1),
-		sidebar:   radixSage(dark, 2),
-		text:      radixSage(dark, 12),
-		muted:     radixSage(dark, 11),
-		faint:     radixSage(dark, 11),
-		hairline:  radixSage(dark, 6),
-		hover:     radixSage(dark, 3),
-		press:     radixSage(dark, 5),
-		accent:    radixGreen(dark, 9),
+		dark:      true,
+		bg:        radixSage(true, 1),
+		sidebar:   radixSage(true, 2),
+		text:      radixSage(true, 12),
+		muted:     radixSage(true, 11),
+		faint:     radixSage(true, 11),
+		hairline:  radixSage(true, 6),
+		hover:     radixSage(true, 3),
+		press:     radixSage(true, 5),
+		accent:    radixGreen(true, 9),
 		onAccent:  radixPaper,
-		cardShade: shade,
+		cardShade: radixBlack(7),
 	}
 }
 

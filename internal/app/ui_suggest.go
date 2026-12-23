@@ -386,8 +386,8 @@ func (a *app) searchField() {
 		a.searchDraft = ui.NewSignal(a.query)
 	}
 	p := a.pal
-	restBg, hoverBg, focusBg := radixSage(false, 3), radixSage(false, 4), radixPaper
-	restBorder, hoverBorder := radixInk.Alpha(0.065), radixInk.Alpha(0.11)
+	restBg, hoverBg, focusBg := radixInk.Alpha(0.038), radixInk.Alpha(0.06), radixPaper
+	restBorder, hoverBorder := radixInk.Alpha(0.06), radixInk.Alpha(0.10)
 	if p.dark {
 		restBg, hoverBg, focusBg = radixPaper.Alpha(0.055), radixPaper.Alpha(0.085), radixSage(true, 2)
 		restBorder, hoverBorder = radixPaper.Alpha(0.085), radixPaper.Alpha(0.13)

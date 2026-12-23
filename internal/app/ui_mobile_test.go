@@ -40,7 +40,7 @@ func TestMobileStatusScrim(t *testing.T) {
 		a := newTestApp()
 		a.mobile = true
 		a.route = route{page: page}
-		a.pal = mobilePaletteFor(false)
+		a.pal = paletteForDark(false)
 		scroll := a.pageState().scroll
 		background := radixRed(false, 9)
 		var scrim ui.Element

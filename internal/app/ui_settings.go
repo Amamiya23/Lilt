@@ -45,7 +45,7 @@ func (a *app) openSettings() {
 		DisableMaximize: true,
 		DisableMinimize: true,
 		AutoHideMenuBar: true,
-		BackgroundColor: "light-dark(" + radixSageLight[1] + ", " + radixSageDark[1] + ")",
+		BackgroundColor: "light-dark(#ffffff, " + radixSageDark[1] + ")",
 		Content:         ui.View(a.settingsView),
 	})
 	a.settingsWin.OnClosed(func() {
@@ -70,7 +70,13 @@ func (a *app) changed() {
 func (a *app) settingsView() {
 	c := ui.Current()
 	c.SetThemes(applyAppTheme(ui.LightTheme()), applyAppTheme(ui.DarkTheme()))
-	c.Root().Style(mygostyle.Background(func() mygostyle.Color { return paletteFor(c.Theme()).sidebar }))
+	c.Root().Style(mygostyle.Background(func() mygostyle.Color {
+		p := paletteFor(c.Theme())
+		if p.dark {
+			return p.sidebar
+		}
+		return p.bg
+	}))
 	ui.Shortcut(ui.Cmd, ui.KeyW, func() {
 		if a.settingsWin != nil {
 			a.settingsWin.Close()
@@ -97,7 +103,11 @@ func (a *app) settingsPage() {
 	a.setPageScroll(scroll)
 	ui.ScrollView().Key("settings-page").Ref(&a.settingsPane).TrackScroll(scroll).
 		Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill), mygostyle.Background(func() mygostyle.Color {
-			return paletteFor(c.Theme()).sidebar
+			p := paletteFor(c.Theme())
+			if p.dark {
+				return p.sidebar
+			}
+			return p.bg
 		}), mygostyle.Padding(top+pageGap, pagePad, bottom+48, pagePad)).
 		ScrollbarInsets(mygostyle.Pad(top, 0, bottom, 0)).Children(func() {
 		ui.Row().Style(mygostyle.Justify(mygostyle.Center)).Children(func() {
@@ -115,7 +125,11 @@ func (a *app) settingsContent(dark bool) {
 	s := &a.settings
 
 	group := func(title string, rows func()) {
-		ui.Text(title).Style(mygostyle.FontSize(12), mygostyle.FontWeight(600), mygostyle.TextColor(p.muted), mygostyle.Margin(14, 4, 4, 4))
+		titleColor := p.faint
+		if dark {
+			titleColor = p.muted
+		}
+		ui.Text(title).Style(mygostyle.FontSize(12), mygostyle.FontWeight(600), mygostyle.TextColor(titleColor), mygostyle.Margin(14, 4, 4, 4))
 		ui.Column().Style(settingCardStyle(p)).Children(func() {
 			ui.Column().Dividers(mygostyle.Rule{Width: 1, Color: settingDividerColor(dark)}).Children(rows)
 		})

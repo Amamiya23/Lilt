@@ -22,11 +22,7 @@ func (a *app) view() {
 	c := ui.Current()
 	c.SetThemes(applyAppTheme(ui.LightTheme()), applyAppTheme(ui.DarkTheme()))
 	ui.Watch(func() bool { return c.Theme().Dark }, func(_, _ bool) {
-		if a.mobile {
-			a.pal = mobilePaletteFor(c.Theme().Dark)
-		} else {
-			a.pal = paletteFor(c.Theme())
-		}
+		a.pal = paletteFor(c.Theme())
 		a.refreshView()
 	})
 	c.Root().Style(s.Background(func() s.Color {

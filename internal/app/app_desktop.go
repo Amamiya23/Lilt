@@ -34,7 +34,7 @@ func (a *app) startDesktop() {
 		TrafficLightPosition: &mygo.Point{X: 20, Y: 20},
 		Vibrancy:             vibrancy,
 		Hidden:               solidSidebar,
-		BackgroundColor:      "light-dark(#fbfdfc, #101211)",
+		BackgroundColor:      "light-dark(#ffffff, #101211)",
 		Content:              ui.View(a.view),
 	})
 	a.refreshWindowChrome = styleWindowChrome(a.win)
