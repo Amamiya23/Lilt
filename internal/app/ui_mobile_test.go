@@ -1451,8 +1451,8 @@ func TestMobileSettingsTouch(t *testing.T) {
 			}
 		}
 	}
-	checkPassive("选择外观")
-	tap("选择外观")
+	checkPassive("选择主题模式")
+	tap("选择主题模式")
 	if os.Getenv("NM_FRAMES") != "" {
 		saveSettingsFrame(t, "appearance.png", tt)
 	}
@@ -1461,6 +1461,8 @@ func TestMobileSettingsTouch(t *testing.T) {
 	if a.settings.Appearance != "dark" {
 		t.Fatal("theme not changed")
 	}
+	a.pageState().scroll.ScrollTo(0, 180)
+	tt.Frame()
 	fade := a.settings.PlaybackFade
 	checkPassive("切换播放操作淡入淡出")
 	tap("切换播放操作淡入淡出")
@@ -1579,7 +1581,7 @@ func TestMobileSettingsSignOut(t *testing.T) {
 	}
 	click("设置")
 	account, ok := tt.Find("退出登录")
-	appearance, found := tt.Find("选择外观")
+	appearance, found := tt.Find("选择主题模式")
 	if !ok || !found || account.Y < 0 || account.Y >= appearance.Y {
 		t.Fatal("account should be above appearance on entry")
 	}

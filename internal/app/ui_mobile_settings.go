@@ -221,7 +221,7 @@ func (a *app) mobileSettings() {
 					})
 				})
 			})
-			group("常规", func() {
+			group("外观", func() {
 				modes := []string{"system", "light", "dark"}
 				at := 0
 				for i, id := range modes {
@@ -229,24 +229,8 @@ func (a *app) mobileSettings() {
 						at = i
 					}
 				}
-				a.mobileSelect("外观", []string{"跟随系统", "浅色", "深色"}, at, func(i int) { cfg.Appearance = modes[i]; a.changed() })
+				a.mobileSelect("主题模式", []string{"跟随系统", "浅色", "深色"}, at, func(i int) { cfg.Appearance = modes[i]; a.changed() })
 				choice("底部玻璃", cfg.mobileGlassStyle(), mobileGlassStyles, cfg.setMobileGlassStyle)
-			})
-			group("播放与音质", func() {
-				levels, selected := qualityOptions(cfg.Quality)
-				a.mobileSelect("播放音质", levels, selected, func(i int) { cfg.Quality = qualityLevels[i].level; save() })
-				levels, selected = qualityOptions(cfg.downloadQuality())
-				a.mobileSelect("下载音质", levels, selected, func(i int) { cfg.DownloadQuality = qualityLevels[i].level; save() })
-				choice("音量平衡", cfg.volumeBalance(), volumeBalances, func(id string) { cfg.setVolumeBalance(id); a.pl.RefreshGain() })
-				mobileSettingRow(p, "播放操作淡入淡出", func() {
-					fade := ui.NewSignal(cfg.PlaybackFade)
-					ui.SwitchBase(fade).Label("切换播放操作淡入淡出").Style(s.Width(48), s.Height(48), s.Align(s.Center), s.Justify(s.Center)).OnChange(func() { cfg.PlaybackFade = fade.Peek(); save() }).Children(func() {
-						ui.Row().Style(s.Width(48), s.Height(28), s.Padding(2), s.Radius(14), s.Background(radixSage(p.dark, 8)), s.When(fade, s.Background(radixGreen(p.dark, 9))), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 150 * time.Millisecond}, Colors: true})).Children(func() {
-							ui.Box().Style(s.Width(24), s.Height(24), s.Radius(12), s.Background(radixPaper), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 160 * time.Millisecond}, Pose: true}), s.When(fade, s.X(20)))
-						})
-					})
-				})
-				choice("进度条特效", cfg.progressEffect(), progressEffects, cfg.setProgressEffect)
 				mobileSettingRow(p, "播放页动态背景", func() {
 					flow := ui.NewSignal(cfg.backdropStyle() == backdropFlow)
 					ui.SwitchBase(flow).Label("切换播放页动态背景").Style(s.Width(48), s.Height(48), s.Align(s.Center), s.Justify(s.Center)).OnChange(func() {
@@ -262,8 +246,24 @@ func (a *app) mobileSettings() {
 						})
 					})
 				})
+				choice("进度条特效", cfg.progressEffect(), progressEffects, cfg.setProgressEffect)
 			})
-			group("缓存", func() {
+			group("播放与音质", func() {
+				levels, selected := qualityOptions(cfg.Quality)
+				a.mobileSelect("播放音质", levels, selected, func(i int) { cfg.Quality = qualityLevels[i].level; save() })
+				levels, selected = qualityOptions(cfg.downloadQuality())
+				a.mobileSelect("下载音质", levels, selected, func(i int) { cfg.DownloadQuality = qualityLevels[i].level; save() })
+				choice("音量平衡", cfg.volumeBalance(), volumeBalances, func(id string) { cfg.setVolumeBalance(id); a.pl.RefreshGain() })
+				mobileSettingRow(p, "播放操作淡入淡出", func() {
+					fade := ui.NewSignal(cfg.PlaybackFade)
+					ui.SwitchBase(fade).Label("切换播放操作淡入淡出").Style(s.Width(48), s.Height(48), s.Align(s.Center), s.Justify(s.Center)).OnChange(func() { cfg.PlaybackFade = fade.Peek(); save() }).Children(func() {
+						ui.Row().Style(s.Width(48), s.Height(28), s.Padding(2), s.Radius(14), s.Background(radixSage(p.dark, 8)), s.When(fade, s.Background(radixGreen(p.dark, 9))), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 150 * time.Millisecond}, Colors: true})).Children(func() {
+							ui.Box().Style(s.Width(24), s.Height(24), s.Radius(12), s.Background(radixPaper), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 160 * time.Millisecond}, Pose: true}), s.When(fade, s.X(20)))
+						})
+					})
+				})
+			})
+			group("存储与缓存", func() {
 				sizes := make([]string, len(cacheLimits))
 				selected := 2
 				for i, l := range cacheLimits {
@@ -282,7 +282,7 @@ func (a *app) mobileSettings() {
 					})
 				}
 			})
-			group("关于与更新", func() {
+			group("应用与更新", func() {
 				a.mobileSettingsUpdateRow(p)
 				mobileSettingRow(p, "自动检查更新", func() {
 					auto := ui.NewSignal(cfg.autoCheckUpdates())
