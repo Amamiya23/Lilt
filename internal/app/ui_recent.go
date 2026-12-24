@@ -47,7 +47,9 @@ func (a *app) recentHeader(tracks []qqmusic.Track) {
 			OnClick(func() { a.playRecent(tracks, false) })
 		pillButton(iconShuffle, "随机播放", p.hover.Over(p.bg), p.text).Disabled(!canPlay).
 			OnClick(func() { a.playRecent(tracks, true) })
-		pillButton(iconTrash, "清空历史", p.hover.Over(p.bg), p.text).Disabled(len(tracks) == 0).
+		a.batchSelectButton(tracks)
+		pillButton(iconTrash, "清空历史", p.hover.Over(p.bg), p.text).
+			Disabled(func() bool { return len(tracks) == 0 || a.selectionActive() }).
 			OnClick(a.action(a.clearRecent))
 	})
 	if len(tracks) == 0 {

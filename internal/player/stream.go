@@ -47,15 +47,18 @@ type download struct {
 	keepOpen  func(part *os.File, n int64) (*os.File, string, bool, error)
 	afterKeep func(string)
 	// The file is released once playback closes and the fetch has ended.
-	fetching bool
-	closed   bool
-	released chan struct{}
+	fetching       bool
+	closed         bool
+	released       chan struct{}
+	onProgress     func(done, total int64)
+	lastProgressAt time.Time
 }
 
 const (
-	streamHeaderTimeout = 15 * time.Second
-	streamReadTimeout   = 25 * time.Second
-	maxMemoryDownload   = 64 << 20
+	streamHeaderTimeout      = 15 * time.Second
+	streamReadTimeout        = 25 * time.Second
+	maxMemoryDownload        = 64 << 20
+	downloadProgressInterval = 120 * time.Millisecond
 )
 
 var streamHTTP = func() *http.Client {
@@ -72,12 +75,16 @@ var (
 // startDownload fetches url, of size bytes if known, into part, a file
 // that keep keeps once it has all come in: or into memory, without one.
 func startDownload(ctx context.Context, url string, size int64, part *os.File, keep func(string, int64) (string, bool), afterKeep func(string)) *download {
-	return startDownloadWith(ctx, url, size, part, keep, nil, afterKeep)
+	return startDownloadWithProgress(ctx, url, size, part, keep, nil, afterKeep, nil)
 }
 
 func startDownloadWith(ctx context.Context, url string, size int64, part *os.File, keep func(string, int64) (string, bool), keepOpen func(*os.File, int64) (*os.File, string, bool, error), afterKeep func(string)) *download {
+	return startDownloadWithProgress(ctx, url, size, part, keep, keepOpen, afterKeep, nil)
+}
+
+func startDownloadWithProgress(ctx context.Context, url string, size int64, part *os.File, keep func(string, int64) (string, bool), keepOpen func(*os.File, int64) (*os.File, string, bool, error), afterKeep func(string), onProgress func(done, total int64)) *download {
 	ctx, cancel := context.WithCancel(ctx)
-	d := &download{size: size, cancel: cancel, fetching: true, released: make(chan struct{})}
+	d := &download{size: size, cancel: cancel, fetching: true, released: make(chan struct{}), onProgress: onProgress}
 	d.cond.L = &d.mu
 	switch {
 	case part != nil:
@@ -163,6 +170,18 @@ func (d *download) run(ctx context.Context, url string) {
 		finish(errDownloadMemoryLimit)
 		return
 	}
+	total := d.size
+	if total <= 0 {
+		if res.ContentLength > 0 {
+			total = res.ContentLength
+		} else {
+			total = -1
+		}
+	}
+	if d.onProgress != nil {
+		d.lastProgressAt = time.Now()
+		d.onProgress(0, total)
+	}
 	buf := make([]byte, 64<<10)
 	// Only time the body while waiting for bytes, so a healthy download has
 	// no overall deadline and a slow disk cannot trip the read timer.
@@ -184,6 +203,13 @@ func (d *download) run(ctx context.Context, url string) {
 			if writeErr := d.write(buf[:n]); writeErr != nil {
 				finish(writeErr)
 				return
+			}
+			if d.onProgress != nil {
+				now := time.Now()
+				if err == io.EOF || (total > 0 && d.n >= total) || now.Sub(d.lastProgressAt) >= downloadProgressInterval {
+					d.lastProgressAt = now
+					d.onProgress(d.n, total)
+				}
 			}
 		}
 		if err == io.EOF {

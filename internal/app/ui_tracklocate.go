@@ -145,9 +145,13 @@ func (a *app) locateTrackButton(state *listScrollState, index int, header ui.Rea
 			tip = "定位上方的当前歌曲"
 		}
 		_, bottom := a.insets()
+		btnBottom := bottom + 20
+		if a.selectionActive() {
+			btnBottom = bottom + selectionActionBarClear + 2
+		}
 		in := s.Transform{Y: 6, Scale: 0.92}
 		button := ui.ButtonBase().Key("locate-track").Style(
-			s.Position(s.Absolute), s.Right(20), s.Bottom(bottom+20), s.Width(36), s.Height(36),
+			s.Position(s.Absolute), s.Right(20), s.Bottom(btnBottom), s.Width(36), s.Height(36),
 			s.Radius(999), s.Align(s.Center), s.Justify(s.Center), s.TextColor(radixGreen(a.pal.dark, 11)),
 			s.FocusVisible(s.BorderWidth(1.5), s.BorderColor(radixGreen(a.pal.dark, 8))),
 			s.Enter(s.Pose(in)), s.Exit(s.Pose(in)),

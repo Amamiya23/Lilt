@@ -51,7 +51,7 @@ func (a *app) startCacheMove(root string, target *player.Cache) {
 	epoch := a.cacheMoveEpoch
 	a.cacheMoveTarget, a.cacheMoveDone, a.cacheMoveTotal = target.Directory(), 0, 0
 	a.cacheDirError = ""
-	source := a.pl.Cache
+	source := a.playerCache()
 	if source == nil || sameCacheDirectory(source.Directory(), target.Directory()) {
 		if err := a.commitCacheDirectory(root, target); err != nil {
 			a.cacheMovePhase = cacheMoveIdle
@@ -61,7 +61,17 @@ func (a *app) startCacheMove(root string, target *player.Cache) {
 		a.finishCacheMove(epoch)
 		return
 	}
-	waitPlayback, resumePlayback := a.pl.SuspendForCacheMove()
+	waitPlayback, resumePlaybackBase := a.pl.SuspendForCacheMove()
+	var pausedDownloadIDs []int64
+	if a.downloads != nil {
+		pausedDownloadIDs = a.downloads.PauseActiveIDs()
+	}
+	resumePlayback := func() {
+		resumePlaybackBase()
+		if len(pausedDownloadIDs) > 0 && a.downloads != nil {
+			a.downloads.ResumeIDs(pausedDownloadIDs)
+		}
+	}
 	a.cacheMoving, a.cacheMovePhase = true, cacheMovePreparing
 	go func() {
 		waitCtx, cancelWait := context.WithTimeout(context.Background(), cacheMoveReleaseTimeout)
@@ -133,7 +143,8 @@ func (a *app) commitCacheDirectory(root string, cache *player.Cache) error {
 	if err := next.save(); err != nil {
 		return err
 	}
-	a.settings, a.pl.Cache = next, cache
+	a.settings = next
+	a.setPlayerCache(cache)
 	if cache != nil {
 		cache.OnKeep = a.cachedSongKept
 	}

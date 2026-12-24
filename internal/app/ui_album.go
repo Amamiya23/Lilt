@@ -87,6 +87,7 @@ func (a *app) albumHeader(al *qqmusic.AlbumProfile) {
 					}
 					a.pl.PlayQueue(al.Songs, firstPlayable(al.Songs))
 				})
+				a.batchSelectButton(al.Songs)
 				a.albumLikeButton(al)
 			})
 		})

@@ -33,7 +33,7 @@ func (a *app) mobileSearchActive() bool {
 }
 
 func (a *app) mobileHideDock() bool {
-	return a.mobileSearchActive()
+	return a.mobileSearchActive() || a.selectionActive()
 }
 
 func (a *app) mobileSearchSuggestionsOpen() bool {

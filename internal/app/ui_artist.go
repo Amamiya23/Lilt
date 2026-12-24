@@ -403,6 +403,9 @@ func (a *app) artistHeader(d *artistData) {
 					}
 					a.pl.PlayQueue(songs, firstPlayable(songs))
 				})
+				if a.artistTab == artistHot || a.artistTab == artistLatest {
+					a.batchSelectButton(songs)
+				}
 			})
 		})
 	})
@@ -410,6 +413,7 @@ func (a *app) artistHeader(d *artistData) {
 		ui.Text(artistTabTitles[a.artistTab]).Style(style.FontSize(19), style.FontWeight(700), style.LetterSpacing(-0.3))
 		ui.Spacer()
 		a.segments(segmentArtist, &a.artistTab, a.action(func() {
+			a.clearSelection()
 			a.loadArtist(ar.ID)
 		}), "热门", "最新", "专辑")
 	})

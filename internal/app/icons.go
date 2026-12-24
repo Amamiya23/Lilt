@@ -156,6 +156,7 @@ var (
 	iconArrowUpRight = strokeIcon(`<path d="M7 17 17 7M9 7h8v8"/>`)
 	iconPlus         = strokeIcon(`<path d="M12 5.2v13.6M5.2 12h13.6" stroke-width="1.95"/>`)
 	iconCheck        = strokeIcon(`<path d="m5.2 12.2 4.2 4.2 9.4-9.6" stroke-width="2.05"/>`)
+	iconListChecks   = strokeIcon(`<path d="M10.5 6.5h9M10.5 12h9M10.5 17.5h9"/><path d="m4 6.5 1.4 1.4L8 5.2M4 12l1.4 1.4L8 10.7M4 17.5l1.4 1.4L8 16.2"/>`)
 	iconX            = strokeIcon(`<path d="m17.5 6.5-11 11M6.5 6.5l11 11" stroke-width="1.95"/>`)
 	iconMore         = fillIcon(`<circle cx="5.5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="18.5" cy="12" r="1.8"/>`)
 )

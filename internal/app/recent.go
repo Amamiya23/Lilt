@@ -3,6 +3,7 @@ package app
 import (
 	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -114,6 +115,41 @@ func (a *app) clearRecent() {
 		}
 	}
 	a.saveRecent()
+}
+
+func (a *app) removeRecentTracks(tracks []qqmusic.Track) {
+	if len(tracks) == 0 || len(a.recent) == 0 {
+		return
+	}
+	drop := make(map[string]struct{}, len(tracks))
+	for i := range tracks {
+		if key := recentTrackKey(&tracks[i]); key != "" {
+			drop[key] = struct{}{}
+		}
+	}
+	if len(drop) == 0 {
+		return
+	}
+	next := make([]recentPlay, 0, len(a.recent))
+	removed := 0
+	for _, entry := range a.recent {
+		if _, ok := drop[recentTrackKey(&entry.Track)]; ok {
+			removed++
+			continue
+		}
+		next = append(next, entry)
+	}
+	if removed == 0 {
+		return
+	}
+	if len(next) == 0 {
+		a.recent = nil
+	} else {
+		a.recent = next
+	}
+	a.toast = fmt.Sprintf("已从最近播放移除 %d 首", removed)
+	a.saveRecent()
+	a.refreshView()
 }
 
 // notePlayback records the current track when playback starts or moves on,

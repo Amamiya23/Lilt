@@ -313,6 +313,35 @@ func (p *Player) PlayNext(t qqmusic.Track) {
 	p.sync()
 }
 
+// PlayNextBatch inserts all playable tracks after the current track in play
+// order in a single queue update. With nothing playing, it queues them for
+// when playback starts.
+func (p *Player) PlayNextBatch(tracks []qqmusic.Track) {
+	playable := make([]qqmusic.Track, 0, len(tracks))
+	for _, t := range tracks {
+		if t.Playable() {
+			playable = append(playable, t)
+		}
+	}
+	if len(playable) == 0 {
+		return
+	}
+	start := len(p.queue)
+	p.queue = append(p.queue, playable...)
+	indices := make([]int, len(playable))
+	for i, t := range playable {
+		indices[i] = start + i
+		if p.radioIDs != nil {
+			p.radioIDs[t.ID]++
+		}
+	}
+	// A menu can insert while the queue view is being built. Keep its copy
+	// of the old order intact until the next build.
+	p.order = slices.Insert(slices.Clone(p.order), p.at+1, indices...)
+	p.markQueueChanged()
+	p.sync()
+}
+
 // PlayNow starts a track without replacing the current queue or radio.
 func (p *Player) PlayNow(t qqmusic.Track) {
 	p.playRequest++

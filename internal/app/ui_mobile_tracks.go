@@ -24,15 +24,62 @@ func (a *app) mobileTrackInfo(tr *qqmusic.Track, size float32, color s.Color, su
 func (a *app) mobileTrack(tracks []qqmusic.Track, i int, playing bool) ui.Element {
 	tr := &tracks[i]
 	p := a.pal
-	row := ui.Row().Style(s.Height(mobileTrackRowHeight), s.Align(s.Center), s.Radius(10), s.Padding(0, 0, 0, 8))
-	color := p.text
-	if playing {
-		row.Style(s.Background(radixGreen(p.dark, 3)))
-		color = radixGreen(p.dark, 11)
+	selectable := a.isCurrentListSelectable()
+	selected := func() bool {
+		return selectable && a.isTrackSelected(tr)
+	}
+	selecting := func() bool {
+		return selectable && a.selectionActive()
+	}
+	row := ui.Row().Style(
+		s.Height(mobileTrackRowHeight), s.Align(s.Center), s.Radius(10), s.Padding(0, 0, 0, 8),
+		s.Background(func() s.Color {
+			if selected() {
+				return p.accent.Alpha(0.12)
+			}
+			if playing && !selecting() {
+				return radixGreen(p.dark, 3)
+			}
+			return s.Transparent
+		}),
+	)
+	color := func() s.Color {
+		if playing && !selecting() {
+			return radixGreen(p.dark, 11)
+		}
+		return p.text
 	}
 	row.Children(func() {
-		b := ui.ButtonBase().Label(tr.Name).Disabled(!tr.Playable()).Style(s.Height(s.Fill), s.Grow(1), s.Basis(0), s.MinWidth(0), s.Align(s.Center), s.Gap(12))
-		b.OnClick(func() {
+		b := ui.ButtonBase().Label(tr.Name).Style(s.Height(s.Fill), s.Grow(1), s.Basis(0), s.MinWidth(0), s.Align(s.Center), s.Gap(12))
+		if !selectable {
+			b.Disabled(!tr.Playable())
+		} else {
+			b.Checked(selected)
+		}
+		if !tr.Playable() {
+			b.Style(ui.LiveOpacity(func() float32 {
+				if selecting() {
+					if selected() {
+						return 0.88
+					}
+					return 0.62
+				}
+				return 0.42
+			}))
+		}
+		b.OnLongPress(func() {
+			if selectable && !a.selectionActivePeek() {
+				mobileTabHaptic()
+				a.toggleSelectIndex(tracks, i)
+			}
+		}).OnClick(func() {
+			if selectable && a.selectionActivePeek() {
+				a.toggleSelectIndex(tracks, i)
+				return
+			}
+			if !tr.Playable() {
+				return
+			}
 			if playing {
 				a.pl.TogglePlay()
 			} else if a.route.page == pageSearch {
@@ -41,13 +88,35 @@ func (a *app) mobileTrack(tracks []qqmusic.Track, i int, playing bool) ui.Elemen
 				a.pl.PlayQueue(tracks, i)
 			}
 		}).Children(func() {
+			if selectable {
+				ui.Show(selecting, func() {
+					a.mobileSelectionCheckbox(selected)
+				})
+			}
 			subtitle := tr.ArtistNames()
 			if a.route.page == pageSearch && tr.Album.Name != "" {
 				subtitle += " · " + tr.Album.Name
 			}
-			a.mobileTrackInfo(tr, 42, color, subtitle)
+			a.cover(tr.Album.PicURL, 128, 42, 8)
+			ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(3)).Children(func() {
+				mediumMusicText(tr.Name).Style(s.FontSize(15), s.TextColor(color), s.SingleLine(true))
+				musicText(subtitle).Style(s.FontSize(12), s.TextColor(a.pal.muted), s.SingleLine(true))
+			})
 		})
-		iconButton(iconMore, 18, p.muted, "歌曲操作").Style(s.Width(44), s.Height(48)).OnClick(func() { a.mobileSongMenu(tr) })
+		openMenu := func() {
+			if a.route.page == pagePlaylist {
+				a.mobileSongMenuFromPlaylist(tr, a.route.id)
+				return
+			}
+			a.mobileSongMenu(tr)
+		}
+		if selectable {
+			ui.Show(func() bool { return !selecting() }, func() {
+				iconButton(iconMore, 18, p.muted, "歌曲操作").Style(s.Width(44), s.Height(48)).OnClick(openMenu)
+			})
+		} else {
+			iconButton(iconMore, 18, p.muted, "歌曲操作").Style(s.Width(44), s.Height(48)).OnClick(openMenu)
+		}
 	})
 	return row
 }
@@ -89,7 +158,13 @@ func (a *app) mobileLocateTrackButton(state *listScrollState, index int, header 
 		}
 		off := s.Transform{Y: 6, Scale: 0.92}
 		button := ui.ButtonBase().Key("locate-track").Style(
-			s.Position(s.Absolute), s.Right(16), s.Bottom(func() float32 { _, bottom := a.insets(); return bottom + 6 }),
+			s.Position(s.Absolute), s.Right(16), s.Bottom(func() float32 {
+				if a.selectionActive() {
+					return a.mobileSelectionBottomInset() + safe.Get().Bottom + 6
+				}
+				_, bottom := a.insets()
+				return bottom + 6
+			}),
 			s.Width(44), s.Height(44), s.Radius(999), s.Align(s.Center), s.Justify(s.Center),
 			s.TextColor(radixGreen(p.dark, 11)),
 			s.Enter(s.Pose(off)), s.Exit(s.Pose(off)),
@@ -191,7 +266,7 @@ func (a *app) mobileCollection(kind, title, by, url string, songs []qqmusic.Trac
 				s.FontSize(13), s.TextColor(p.muted),
 				s.TextAlign(s.Center), s.SingleLine(true), s.Ellipsis("…"),
 			)
-			ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Margin(16, 4, 18, 4), s.Align(s.Stretch)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Margin(16, 4, 18, 4), s.Align(s.Stretch)).Children(func() {
 				for shuffle, label := range []string{"播放全部", "随机播放"} {
 					var pill ui.Element
 					if shuffle == 0 {
@@ -223,7 +298,10 @@ func (a *app) mobileAlbumHeader(al *qqmusic.AlbumProfile) {
 func (a *app) mobileArtistHeader(ar *qqmusic.ArtistProfile, songs []qqmusic.Track) {
 	a.mobileCollection("歌手", ar.Name, "", ar.PicURL, songs)
 	ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center), s.Margin(0, 0, 14, 0)).Children(func() {
-		a.segments(segmentArtist, &a.artistTab, a.action(func() { a.loadArtist(ar.ID) }), "热门", "最新", "专辑")
+		a.segments(segmentArtist, &a.artistTab, a.action(func() {
+			a.clearSelection()
+			a.loadArtist(ar.ID)
+		}), "热门", "最新", "专辑")
 	})
 }
 
@@ -310,7 +388,15 @@ func (a *app) mobilePlaylistTopAction(pl *qqmusic.Playlist) {
 		Disabled(a.playlistFavoritePending(pl.ID))
 }
 
-func (a *app) mobileSongMenu(tr *qqmusic.Track) { a.songSheet.Set(tr) }
+func (a *app) mobileSongMenu(tr *qqmusic.Track) {
+	a.songSheetPID = 0
+	a.songSheet.Set(tr)
+}
+
+func (a *app) mobileSongMenuFromPlaylist(tr *qqmusic.Track, pid int64) {
+	a.songSheetPID = pid
+	a.songSheet.Set(tr)
+}
 
 type mobilePlaylistSheetItem struct {
 	playlist *qqmusic.Playlist
@@ -610,6 +696,7 @@ func (a *app) mobileSongSheet() {
 	ui.Watch(a.songSheet.Get, func(tr, _ *qqmusic.Track) { open.Set(tr != nil) })
 	ui.Watch(open.Get, func(on, _ bool) {
 		if !on {
+			a.songSheetPID = 0
 			a.songSheet.Set(nil)
 		}
 	})
@@ -679,6 +766,12 @@ func (a *app) mobileSongSheet() {
 					}
 					if !isLocalTrack(*tr) && a.profile != nil {
 						item(iconPlaylistAdd, "添加到歌单", func() { sub.Set("添加到歌单") })
+					}
+					if pid := a.songSheetPID; pid > 0 && a.editable(pid) != nil && !isLocalTrack(*tr) {
+						a.mobileSheetAction(iconTrash, "从歌单中移除", true, func() {
+							open.Set(false)
+							a.removeFrom(pid, tr)
+						})
 					}
 				}
 			})

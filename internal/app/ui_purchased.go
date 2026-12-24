@@ -402,6 +402,9 @@ func (a *app) purchasedHeader(d *purchasedData) {
 				a.pl.PlayQueue(d.songs, firstPlayable(d.songs))
 			})
 		}
+		if a.route.tab == purchasedSongs {
+			a.batchSelectButton(d.songs)
+		}
 		iconButton(iconReload, 17, a.pal.muted, "刷新已购音乐").Disabled(d.page.loading).
 			OnClick(a.action(func() { a.loadPurchased(a.route.tab, true) }))
 	})

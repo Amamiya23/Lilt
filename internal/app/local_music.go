@@ -605,20 +605,54 @@ func (m *localMusicLibrary) ReplaceTracks(entries []localMusicEntry) error {
 }
 
 func (m *localMusicLibrary) Remove(id int64) (bool, error) {
+	n, err := m.RemoveMany([]int64{id})
+	return n > 0, err
+}
+
+func (m *localMusicLibrary) RemoveMany(ids []int64) (int, error) {
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	idSet := make(map[int64]bool, len(ids))
+	for _, id := range ids {
+		if id != 0 {
+			idSet[id] = true
+		}
+	}
+	if len(idSet) == 0 {
+		return 0, nil
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	i, ok := m.byID[id]
-	if !ok {
-		return false, nil
+	prev := m.entries
+	var lyricsPaths []string
+	next := make([]localMusicEntry, 0, len(prev))
+	removed := 0
+	for _, entry := range prev {
+		if idSet[entry.Track.ID] {
+			if entry.LyricsPath != "" {
+				lyricsPaths = append(lyricsPaths, entry.LyricsPath)
+			}
+			removed++
+			continue
+		}
+		next = append(next, entry)
 	}
-	lyricsPath := m.entries[i].LyricsPath
-	m.entries = slices.Delete(m.entries, i, i+1)
+	if removed == 0 {
+		return 0, nil
+	}
+	m.entries = next
 	m.rebuildIndexLocked()
 	err := m.saveLocked()
-	if err == nil {
-		m.removeLyricsLocked(lyricsPath)
+	if err != nil {
+		m.entries = prev
+		m.rebuildIndexLocked()
+		return 0, err
 	}
-	return true, err
+	for _, path := range lyricsPaths {
+		m.removeLyricsLocked(path)
+	}
+	return removed, nil
 }
 
 func (m *localMusicLibrary) Clear() error {
@@ -1123,6 +1157,20 @@ func (a *app) removeLocalMusic(id int64) {
 		a.toast = "移出列表失败"
 	case removed:
 		a.toast = "已从列表移除"
+	}
+	a.refreshView()
+}
+
+func (a *app) removeLocalMusicTracks(ids []int64) {
+	if a.localMusic == nil || len(ids) == 0 {
+		return
+	}
+	removed, err := a.localMusic.RemoveMany(ids)
+	switch {
+	case err != nil:
+		a.toast = "移出列表失败"
+	case removed > 0:
+		a.toast = fmt.Sprintf("已从列表移除 %d 首", removed)
 	}
 	a.refreshView()
 }

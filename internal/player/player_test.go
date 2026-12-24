@@ -1312,3 +1312,142 @@ func TestRemoveQueueTracks(t *testing.T) {
 		}
 	})
 }
+
+// PlayNextBatch inserts all playable tracks in order after the current track in one queue update.
+func TestPlayNextBatch(t *testing.T) {
+	unplayable := qqmusic.Track{ID: 99, Privilege: &qqmusic.Privilege{St: -1, Pl: 0}}
+
+	t.Run("normal and shuffled order", func(t *testing.T) {
+		p := New(func(func()) {})
+		p.Cue([]qqmusic.Track{{ID: 1}, {ID: 2}, {ID: 3}, {ID: 4}})
+		p.order, p.at, p.shuffle = []int{2, 0, 3, 1}, 1, true
+		p.track = &p.queue[p.order[p.at]]
+		ver := p.QueueVersion()
+		changed := 0
+		p.Changed = func() { changed++ }
+
+		p.PlayNextBatch([]qqmusic.Track{{ID: 10}, unplayable, {ID: 11}, {ID: 12}})
+		var ids []int64
+		for _, i := range p.order {
+			ids = append(ids, p.queue[i].ID)
+		}
+		if !slices.Equal(ids, []int64{3, 1, 10, 11, 12, 4, 2}) {
+			t.Fatalf("batch order = %v, want [3 1 10 11 12 4 2]", ids)
+		}
+		if p.QueueVersion() != ver+1 || changed != 1 {
+			t.Fatalf("queue updated %d times (changed=%d), want once", p.QueueVersion()-ver, changed)
+		}
+	})
+
+	t.Run("empty and unplayable inputs are no-ops", func(t *testing.T) {
+		p := New(func(func()) {})
+		p.Cue([]qqmusic.Track{{ID: 1}})
+		ver := p.QueueVersion()
+		changed := 0
+		p.Changed = func() { changed++ }
+		p.PlayNextBatch(nil)
+		p.PlayNextBatch([]qqmusic.Track{unplayable})
+		if p.QueueVersion() != ver || changed != 0 || len(p.Queue()) != 1 {
+			t.Fatalf("no-op batch mutated queue: ver=%d->%d changed=%d len=%d", ver, p.QueueVersion(), changed, len(p.Queue()))
+		}
+	})
+
+	t.Run("empty queue preserves order without playing", func(t *testing.T) {
+		p := New(func(func()) {})
+		p.PlayNextBatch([]qqmusic.Track{{ID: 5}, unplayable, {ID: 6}})
+		order, at := p.PlayOrder()
+		if len(p.Queue()) != 2 || !slices.Equal(order, []int{0, 1}) || at != -1 || p.Current() != nil || p.Playing() {
+			t.Fatalf("empty queue batch state: queue=%v order=%v at=%d cur=%v playing=%v", p.Queue(), order, at, p.Current(), p.Playing())
+		}
+	})
+}
+
+// DownloadFileWithProgress reports byte progress (and -1 when length is unknown) and cancels cleanly without leaving .part files.
+func TestDownloadFileWithProgressAndCancel(t *testing.T) {
+	t.Run("reports progress with known total", func(t *testing.T) {
+		payload := bytes.Repeat([]byte("a"), 128<<10)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write(payload)
+		}))
+		defer srv.Close()
+		dir := t.TempDir()
+		path := filepath.Join(dir, "song.mp3")
+		var lastDone, lastTotal int64
+		calls := 0
+		err := DownloadFileWithProgress(context.Background(), &qqmusic.Stream{URL: srv.URL, Size: int64(len(payload))}, path, func(done, total int64) {
+			calls++
+			lastDone, lastTotal = done, total
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if calls == 0 || lastDone != int64(len(payload)) || lastTotal != int64(len(payload)) {
+			t.Fatalf("progress calls=%d last=(%d,%d) want (%d,%d)", calls, lastDone, lastTotal, len(payload), len(payload))
+		}
+	})
+
+	t.Run("reports -1 total when unknown", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			f, _ := w.(http.Flusher)
+			_, _ = w.Write([]byte("chunk1"))
+			if f != nil {
+				f.Flush()
+			}
+			_, _ = w.Write([]byte("chunk2"))
+		}))
+		defer srv.Close()
+		dir := t.TempDir()
+		path := filepath.Join(dir, "unknown.mp3")
+		var gotTotal int64
+		err := DownloadFileWithProgress(context.Background(), &qqmusic.Stream{URL: srv.URL, Size: 0}, path, func(_, total int64) {
+			gotTotal = total
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if gotTotal != -1 {
+			t.Fatalf("unknown length total=%d, want -1", gotTotal)
+		}
+	})
+
+	t.Run("cancel aborts and removes part file", func(t *testing.T) {
+		started := make(chan struct{})
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Length", "1048576")
+			_, _ = w.Write(bytes.Repeat([]byte("x"), 32<<10))
+			if f, ok := w.(http.Flusher); ok {
+				f.Flush()
+			}
+			close(started)
+			<-r.Context().Done()
+		}))
+		defer srv.Close()
+		dir := t.TempDir()
+		path := filepath.Join(dir, "cancelled.mp3")
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() {
+			done <- DownloadFileWithProgress(ctx, &qqmusic.Stream{URL: srv.URL, Size: 1048576}, path, nil)
+		}()
+		select {
+		case <-started:
+		case <-time.After(3 * time.Second):
+			t.Fatal("server never started streaming")
+		}
+		cancel()
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("cancel error = %v, want context.Canceled", err)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("cancelled download did not exit")
+		}
+		if parts, _ := filepath.Glob(filepath.Join(dir, "*.part")); len(parts) != 0 {
+			t.Fatalf("cancelled download left .part files: %v", parts)
+		}
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("cancelled download created final file: %v", err)
+		}
+	})
+}

@@ -852,6 +852,7 @@ func (a *app) dailyPage() {
 						}
 						a.pl.PlayQueue(songs, firstPlayable(songs))
 					})
+					a.batchSelectButton(songs)
 				})
 			})
 		})

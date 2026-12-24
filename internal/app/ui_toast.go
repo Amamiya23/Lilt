@@ -84,6 +84,7 @@ func (a *app) toastViewport() {
 	open := a.npOpenTarget
 	placeToastViewport(open, a.mobile, func() (float32, float32) {
 		a.viewRevision()
+		a.selectionActive()
 		return a.toastInsets(open(), c.Theme().Space(6))
 	})
 }
@@ -209,7 +210,11 @@ func (a *app) toastInsets(npOpen bool, defaultBottom float32) (left, bottom floa
 		return a.mobileToastInsets(npOpen)
 	}
 	if !npOpen {
-		return sidebarWidth, playerBarHeight + pageGap
+		bottom = playerBarHeight + pageGap
+		if a.selectionActivePeek() {
+			bottom = playerBarHeight + selectionActionBarClear
+		}
+		return sidebarWidth, bottom
 	}
 	switch a.npPane {
 	case paneStage:

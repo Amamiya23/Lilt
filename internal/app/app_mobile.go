@@ -24,6 +24,7 @@ func (a *app) startMobile() {
 		a.suspendMainWindow()
 		a.saveSession()
 		a.saveRecent()
+		a.flushLocalStores()
 	})
 	mygo.Power.OnResume(func() {
 		a.resumeMainWindow()

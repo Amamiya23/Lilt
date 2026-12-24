@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -203,6 +204,35 @@ func (s *cachedTrackStore) remove(id int64) bool {
 	return removed
 }
 
+func (s *cachedTrackStore) removeMany(ids []int64) int {
+	if s == nil || len(ids) == 0 {
+		return 0
+	}
+	idSet := make(map[int64]bool, len(ids))
+	for _, id := range ids {
+		if id > 0 {
+			idSet[id] = true
+		}
+	}
+	if len(idSet) == 0 {
+		return 0
+	}
+	out := make([]cachedTrackEntry, 0, len(s.entries))
+	removed := 0
+	for _, entry := range s.entries {
+		if idSet[entry.Track.ID] {
+			removed++
+			continue
+		}
+		out = append(out, entry)
+	}
+	if removed > 0 {
+		s.entries = out
+		s.save()
+	}
+	return removed
+}
+
 func (s *cachedTrackStore) clear() {
 	if s == nil || len(s.entries) == 0 {
 		return
@@ -339,6 +369,40 @@ func (a *app) removeCachedTrack(id int64) {
 	}
 	if a.cachedTracks != nil {
 		a.cachedTracks.remove(id)
+	}
+	a.refreshView()
+}
+
+func (a *app) removeCachedTracks(ids []int64) {
+	if a.pl == nil || a.pl.Cache == nil || len(ids) == 0 {
+		return
+	}
+	seen := make(map[int64]bool, len(ids))
+	var removedIDs []int64
+	failed := 0
+	for _, id := range ids {
+		if id <= 0 || seen[id] {
+			continue
+		}
+		seen[id] = true
+		if a.isCached(id) {
+			if !a.pl.Cache.RemoveSong(id) {
+				failed++
+				continue
+			}
+		}
+		removedIDs = append(removedIDs, id)
+	}
+	if a.cachedTracks != nil && len(removedIDs) > 0 {
+		a.cachedTracks.removeMany(removedIDs)
+	}
+	switch {
+	case failed > 0 && len(removedIDs) > 0:
+		a.toast = fmt.Sprintf("已清除 %d 首缓存，%d 首移除失败", len(removedIDs), failed)
+	case failed > 0:
+		a.toast = "移除失败"
+	case len(removedIDs) > 0:
+		a.toast = fmt.Sprintf("已清除 %d 首缓存", len(removedIDs))
 	}
 	a.refreshView()
 }

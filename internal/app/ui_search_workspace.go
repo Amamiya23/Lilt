@@ -106,6 +106,19 @@ func (a *app) searchDesktopHeader() {
 						b.Children(func() { ui.Text(tab.label).Style(s.FontSize(14), s.FontWeight(600)) })
 						b.OnClick(a.action(func() { a.searchTab(tab.kind) }))
 					}
+					if key.kind == qqmusic.SearchSongs || key.kind == searchMine {
+						ui.Spacer()
+						ui.DynamicOn(func() int {
+							a.viewRevision()
+							d := a.searches[a.route]
+							if d == nil {
+								return 0
+							}
+							return len(d.displaySongs())
+						}, func(count int) {
+							a.batchSelectButton(a.currentSelectableTracks()).Disabled(count == 0)
+						})
+					}
 				})
 			})
 		})

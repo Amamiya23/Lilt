@@ -13,7 +13,63 @@ import (
 	"unicode"
 )
 
-var ErrInPlaylist = errors.New("歌曲已在歌单中")
+var (
+	ErrInPlaylist     = errors.New("歌曲已在歌单中")
+	ErrSessionChanged = errors.New("账号已切换，已中止剩余批量操作")
+)
+
+// BatchError describes a multi-chunk batch mutation where some IDs were
+// confirmed on the server before a later chunk failed, or where a write's
+// outcome is uncertain and the caller should resync from the server.
+type BatchError struct {
+	Succeeded []int64
+	Uncertain bool
+	Err       error
+}
+
+func (e *BatchError) Error() string {
+	if e == nil || e.Err == nil {
+		return "qqmusic: batch operation partially failed"
+	}
+	return e.Err.Error()
+}
+
+func (e *BatchError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Err
+}
+
+func sameSession(init Session) error {
+	cur := sessionSnapshot()
+	if !cur.valid() || cur.MusicID != init.MusicID || cur.MusicKey != init.MusicKey {
+		return ErrSessionChanged
+	}
+	return nil
+}
+
+func rpcBound(init Session, module, method string, param any, out any) error {
+	if err := sameSession(init); err != nil {
+		return err
+	}
+	return rpcWithSession(context.Background(), init, module, method, param, out, nil, nil)
+}
+
+func writeResultBound(init Session, module, method string, param any) (object, error) {
+	var data object
+	if err := rpcBound(init, module, method, param, &data); err != nil {
+		return nil, err
+	}
+	if raw, ok := data["retCode"]; !ok || string(raw) != "0" {
+		return nil, fmt.Errorf("qqmusic: %s rejected (retCode %s)", method, data["retCode"])
+	}
+	result := obj(data["result"])
+	if result == nil {
+		return nil, fmt.Errorf("qqmusic: %s has no result", method)
+	}
+	return result, nil
+}
 
 func signedSession() (Session, error) {
 	s, err := activeSession()
@@ -30,8 +86,11 @@ func ownedPlaylists() (object, error) {
 	if err != nil {
 		return nil, err
 	}
+	return ownedPlaylistsFor(s)
+}
+func ownedPlaylistsFor(s Session) (object, error) {
 	var data object
-	err = rpc("music.musicasset.PlaylistBaseRead", "GetPlaylistByUin", map[string]any{"uin": s.MusicID}, &data)
+	err := rpcBound(s, "music.musicasset.PlaylistBaseRead", "GetPlaylistByUin", map[string]any{"uin": s.MusicID}, &data)
 	return data, err
 }
 func libraryPlaylist(o object) Playlist {
@@ -381,49 +440,184 @@ func writeResult(module, method string, param any) (object, error) {
 	}
 	return result, nil
 }
-func Like(id int64, liked bool) error {
-	if _, err := signedSession(); err != nil {
+
+const playlistWriteChunk = 100
+
+func uniquePositiveIDs(ids []int64) ([]int64, error) {
+	seen := make(map[int64]bool, len(ids))
+	out := make([]int64, 0, len(ids))
+	for _, id := range ids {
+		if id <= 0 {
+			return nil, errors.New("qqmusic: invalid song ID")
+		}
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	return out, nil
+}
+
+func songLikedByMidBound(init Session, mids []string) (map[string]bool, error) {
+	var data object
+	if err := rpcBound(init, "music.musicasset.SongFavRead", "IsSongFanByMid", map[string]any{"v_songMid": mids}, &data); err != nil {
+		return nil, err
+	}
+	fan := obj(data["m_fan"])
+	status := make(map[string]bool, len(mids))
+	for _, mid := range mids {
+		var value bool
+		raw, ok := fan[mid]
+		if !ok || json.Unmarshal(raw, &value) != nil {
+			return nil, errors.New("qqmusic: invalid liked status")
+		}
+		status[mid] = value
+	}
+	return status, nil
+}
+
+func uniquePositiveTracks(tracks []Track) ([]Track, error) {
+	seen := make(map[int64]bool, len(tracks))
+	out := make([]Track, 0, len(tracks))
+	for _, tr := range tracks {
+		if tr.ID <= 0 {
+			return nil, errors.New("qqmusic: invalid song ID")
+		}
+		if seen[tr.ID] {
+			continue
+		}
+		seen[tr.ID] = true
+		out = append(out, tr)
+	}
+	return out, nil
+}
+
+func wrapBatchErr(succeeded []int64, uncertain bool, err error) error {
+	if err == nil {
+		return nil
+	}
+	if len(succeeded) == 0 && !uncertain {
 		return err
 	}
-	tracks, err := SongDetails([]int64{id})
+	return &BatchError{
+		Succeeded: append([]int64(nil), succeeded...),
+		Uncertain: uncertain,
+		Err:       err,
+	}
+}
+
+// LikeTracks updates the liked status of ids in batches of up to 100 tracks,
+// skipping tracks that already match liked and verifying each write.
+func LikeTracks(ids []int64, liked bool) error {
+	tracks := make([]Track, len(ids))
+	for i, id := range ids {
+		tracks[i] = Track{ID: id}
+	}
+	return LikeTracksWithMIDs(tracks, liked)
+}
+
+// LikeTracksWithMIDs updates the liked status of tracks in batches of up to 100,
+// reusing known valid MIDs to avoid per-track SongDetails RPCs, binding all
+// chunks to the initiating session, and reporting partial chunk results via BatchError.
+func LikeTracksWithMIDs(tracks []Track, liked bool) error {
+	initSess, err := signedSession()
 	if err != nil {
 		return err
 	}
-	if len(tracks) != 1 || tracks[0].ID != id || tracks[0].MID == "" {
-		return errors.New("qqmusic: song identity not found")
-	}
-	mid := tracks[0].MID
-	read := func() (bool, error) {
-		var data object
-		if err := rpc("music.musicasset.SongFavRead", "IsSongFanByMid", map[string]any{"v_songMid": []string{mid}}, &data); err != nil {
-			return false, err
-		}
-		var value bool
-		raw, ok := obj(data["m_fan"])[mid]
-		if !ok || json.Unmarshal(raw, &value) != nil {
-			return false, errors.New("qqmusic: invalid liked status")
-		}
-		return value, nil
-	}
-	current, err := read()
-	if err != nil || current == liked {
+	unique, err := uniquePositiveTracks(tracks)
+	if err != nil {
 		return err
+	}
+	if len(unique) == 0 {
+		return nil
 	}
 	method := "DelSonglist"
 	if liked {
 		method = "AddSonglist"
 	}
-	if _, err = writeResult("music.musicasset.PlaylistDetailWrite", method, map[string]any{"dirId": 201, "v_songInfo": []map[string]any{{"songId": id, "songType": 0}}}); err != nil {
-		return err
-	}
-	current, err = read()
-	if err != nil {
-		return err
-	}
-	if current != liked {
-		return errors.New("QQ 音乐未确认喜欢状态的更改")
+	var succeeded []int64
+	for start := 0; start < len(unique); start += playlistWriteChunk {
+		if err := sameSession(initSess); err != nil {
+			return wrapBatchErr(succeeded, false, err)
+		}
+		chunk := unique[start:min(start+playlistWriteChunk, len(unique))]
+		byID := make(map[int64]string, len(chunk))
+		var missing []int64
+		for _, tr := range chunk {
+			mid := strings.TrimSpace(tr.MID)
+			if mid != "" {
+				byID[tr.ID] = mid
+			} else {
+				missing = append(missing, tr.ID)
+			}
+		}
+		if len(missing) > 0 {
+			details, err := songDetailsBound(context.Background(), initSess, missing)
+			if err != nil {
+				return wrapBatchErr(succeeded, false, err)
+			}
+			for _, tr := range details {
+				if tr.ID > 0 && strings.TrimSpace(tr.MID) != "" {
+					byID[tr.ID] = strings.TrimSpace(tr.MID)
+				}
+			}
+		}
+		mids := make([]string, len(chunk))
+		ordered := make([]Track, len(chunk))
+		for i, tr := range chunk {
+			mid, ok := byID[tr.ID]
+			if !ok || mid == "" {
+				return wrapBatchErr(succeeded, false, errors.New("qqmusic: song identity not found"))
+			}
+			tr.MID = mid
+			ordered[i] = tr
+			mids[i] = mid
+		}
+		current, err := songLikedByMidBound(initSess, mids)
+		if err != nil {
+			return wrapBatchErr(succeeded, false, err)
+		}
+		var values []map[string]any
+		var changed []Track
+		var changedMids []string
+		for _, tr := range ordered {
+			if current[tr.MID] == liked {
+				succeeded = append(succeeded, tr.ID)
+				continue
+			}
+			values = append(values, map[string]any{"songId": tr.ID, "songType": 0})
+			changed = append(changed, tr)
+			changedMids = append(changedMids, tr.MID)
+		}
+		if len(values) == 0 {
+			continue
+		}
+		if _, err = writeResultBound(initSess, "music.musicasset.PlaylistDetailWrite", method, map[string]any{"dirId": 201, "v_songInfo": values}); err != nil {
+			uncertain := !errors.Is(err, ErrSessionChanged)
+			return wrapBatchErr(succeeded, uncertain, err)
+		}
+		after, err := songLikedByMidBound(initSess, changedMids)
+		if err != nil {
+			return wrapBatchErr(succeeded, true, err)
+		}
+		allConfirmed := true
+		for _, tr := range changed {
+			if after[tr.MID] == liked {
+				succeeded = append(succeeded, tr.ID)
+			} else {
+				allConfirmed = false
+			}
+		}
+		if !allConfirmed {
+			return wrapBatchErr(succeeded, true, errors.New("QQ 音乐未确认喜欢状态的更改"))
+		}
 	}
 	return nil
+}
+
+func Like(id int64, liked bool) error {
+	return LikeTracks([]int64{id}, liked)
 }
 
 func playlistName(name string) error {
@@ -438,7 +632,15 @@ func playlistName(name string) error {
 	return nil
 }
 func ordinaryPlaylist(id int64) (object, error) {
-	data, err := ownedPlaylists()
+	s, err := signedSession()
+	if err != nil {
+		return nil, err
+	}
+	return ordinaryPlaylistFor(s, id)
+}
+
+func ordinaryPlaylistFor(s Session, id int64) (object, error) {
+	data, err := ownedPlaylistsFor(s)
 	if err != nil {
 		return nil, err
 	}
@@ -453,7 +655,7 @@ func ordinaryPlaylist(id int64) (object, error) {
 	if matches != 1 || number(found, "dirId") <= 0 || number(found, "dirId") >= 200 || number(found, "dirType") != 0 {
 		return nil, errors.New("只能编辑自己创建的普通歌单")
 	}
-	if uin := text(found, "uin"); uin != "" && uin != sessionSnapshot().MusicID {
+	if uin := text(found, "uin"); uin != "" && uin != s.MusicID {
 		return nil, errors.New("不能编辑其他用户的歌单")
 	}
 	return found, nil
@@ -555,36 +757,51 @@ func RenamePlaylist(id int64, name string) error {
 func AddToPlaylist(id int64, songs ...int64) error      { return editPlaylistSongs(id, true, songs) }
 func RemoveFromPlaylist(id int64, songs ...int64) error { return editPlaylistSongs(id, false, songs) }
 func editPlaylistSongs(id int64, add bool, songs []int64) error {
-	if len(songs) == 0 || len(songs) > 100 {
-		return errors.New("一次请选择 1–100 首歌曲")
+	if len(songs) == 0 {
+		return errors.New("一次请至少选择 1 首歌曲")
 	}
-	entry, err := ordinaryPlaylist(id)
+	unique, err := uniquePositiveIDs(songs)
+	if err != nil {
+		return err
+	}
+	initSess, err := signedSession()
+	if err != nil {
+		return err
+	}
+	entry, err := ordinaryPlaylistFor(initSess, id)
 	if err != nil {
 		return err
 	}
 	dir := number(entry, "dirId")
-	values := make([]map[string]any, len(songs))
-	for i, song := range songs {
-		if song <= 0 {
-			return errors.New("qqmusic: invalid song ID")
-		}
-		values[i] = map[string]any{"songId": song, "songType": 0}
-	}
 	method := "DelSonglist"
 	if add {
 		method = "AddSonglist"
 	}
-	result, err := writeResult("music.musicasset.PlaylistDetailWrite", method, map[string]any{"dirId": dir, "v_songInfo": values})
-	if err != nil {
-		return err
+	var succeeded []int64
+	for start := 0; start < len(unique); start += playlistWriteChunk {
+		if err := sameSession(initSess); err != nil {
+			return wrapBatchErr(succeeded, false, err)
+		}
+		chunk := unique[start:min(start+playlistWriteChunk, len(unique))]
+		values := make([]map[string]any, len(chunk))
+		for i, song := range chunk {
+			values[i] = map[string]any{"songId": song, "songType": 0}
+		}
+		result, err := writeResultBound(initSess, "music.musicasset.PlaylistDetailWrite", method, map[string]any{"dirId": dir, "v_songInfo": values})
+		if err != nil {
+			uncertain := !errors.Is(err, ErrSessionChanged)
+			return wrapBatchErr(succeeded, uncertain, err)
+		}
+		if number(result, "tid") == id && number(result, "dirId") == dir {
+			succeeded = append(succeeded, chunk...)
+			continue
+		}
+		if number(result, "tid") == 0 && number(result, "dirId") == 0 {
+			return wrapBatchErr(succeeded, true, errors.New("QQ 音乐未确认歌单歌曲的更改，请刷新后检查"))
+		}
+		return wrapBatchErr(succeeded, true, errors.New("QQ 音乐歌单写入结果不一致"))
 	}
-	if number(result, "tid") == id && number(result, "dirId") == dir {
-		return nil
-	}
-	if number(result, "tid") == 0 && number(result, "dirId") == 0 {
-		return errors.New("QQ 音乐未确认歌单歌曲的更改，请刷新后检查")
-	}
-	return errors.New("QQ 音乐歌单写入结果不一致")
+	return nil
 }
 
 func DeletePlaylist(id int64) error {

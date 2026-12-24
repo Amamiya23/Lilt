@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"time"
@@ -15,6 +16,8 @@ import (
 // Tests replace the requests for liking songs and albums.
 var (
 	likeSong        = qqmusic.Like
+	likeTracks      func([]int64, bool) error
+	likeTrackItems  = qqmusic.LikeTracksWithMIDs
 	readLikedAlbums = qqmusic.LikedAlbums
 	readAlbumLiked  = qqmusic.AlbumLiked
 	likeAlbum       = qqmusic.LikeAlbum
@@ -193,6 +196,7 @@ func (a *app) likedCollectionHeader(id int64) {
 				}
 				a.pl.PlayQueue(pl.Tracks, firstPlayable(pl.Tracks))
 			})
+		a.batchSelectButton(pl.Tracks)
 	})
 }
 
@@ -377,6 +381,230 @@ func (a *app) toggleLike(tr *qqmusic.Track) {
 						a.loadPlaylist(pl.ID, false)
 					}
 				}
+			}
+		})
+	}()
+}
+
+// batchLikeIntent determines how many unique online tracks are eligible for the
+// batch like/unlike action. Only the "我喜欢" page unlikes; all other lists
+// expose a positive "喜欢" action enabled iff at least one selected online track
+// is not yet liked.
+func (a *app) batchLikeIntent(tracks []qqmusic.Track, inLikedPage bool) (applicable int, willLike bool) {
+	seen := make(map[int64]bool, len(tracks))
+	online := 0
+	unliked := 0
+	for _, tr := range tracks {
+		if isLocalTrack(tr) || tr.ID <= 0 || seen[tr.ID] {
+			continue
+		}
+		seen[tr.ID] = true
+		online++
+		if !a.liked[tr.ID] {
+			unliked++
+		}
+	}
+	if inLikedPage {
+		return online, false
+	}
+	return unliked, true
+}
+
+// reloadLikedFromServer forces an authoritative server read of liked song IDs
+// (bypassing the 10-minute cache) and merges authoritative state ONLY for the
+// batch target IDs whose likeGen has not advanced, so concurrent likes on
+// unrelated songs or newer toggles on batch songs are never overwritten.
+func (a *app) reloadLikedFromServer(uid int64, gens map[int64]int) {
+	fetch := readLikedIDs
+	cache := a.playerCache()
+	go func() {
+		ids, err := fetch(uid)
+		a.post(func() {
+			if err != nil || a.profile == nil || a.profile.UserID != uid {
+				return
+			}
+			serverSet := make(map[int64]bool, len(ids))
+			for _, id := range ids {
+				serverSet[id] = true
+			}
+			for id, startGen := range gens {
+				if a.likeGen[id] == startGen {
+					a.setLiked(id, serverSet[id])
+				}
+			}
+			if cache != nil {
+				snapshot := make([]int64, 0, len(a.liked))
+				for id, ok := range a.liked {
+					if ok {
+						snapshot = append(snapshot, id)
+					}
+				}
+				a.homeWriter.submit(func() { cache.KeepLikedIDs(uid, snapshot) })
+			}
+			if a.media != nil {
+				a.media.refresh()
+			}
+		})
+	}()
+}
+
+// setTracksLiked updates the liked state for all unique online tracks that are
+// not already in the target state, rolling back on request failure.
+func (a *app) setTracksLiked(tracks []qqmusic.Track, liked bool) {
+	if a.profile == nil {
+		a.showMain()
+		a.openLogin()
+		return
+	}
+	ids, skippedLocal := collectOnlineTrackIDs(tracks)
+	var target []int64
+	var targetTracks []qqmusic.Track
+	byID := make(map[int64]qqmusic.Track, len(tracks))
+	for _, tr := range tracks {
+		if !isLocalTrack(tr) && tr.ID > 0 {
+			if _, ok := byID[tr.ID]; !ok {
+				byID[tr.ID] = tr
+			}
+		}
+	}
+	skippedSame := 0
+	for _, id := range ids {
+		if a.liked[id] == liked {
+			skippedSame++
+			continue
+		}
+		target = append(target, id)
+		if tr, ok := byID[id]; ok {
+			targetTracks = append(targetTracks, tr)
+		} else {
+			targetTracks = append(targetTracks, qqmusic.Track{ID: id})
+		}
+	}
+	if len(target) == 0 {
+		switch {
+		case skippedLocal > 0 && skippedSame == 0:
+			a.toast = "本地歌曲暂不支持喜欢"
+		case liked:
+			a.toast = "所选歌曲均已喜欢"
+		default:
+			a.toast = "所选歌曲均未喜欢"
+		}
+		return
+	}
+	if a.liked == nil {
+		a.liked = map[int64]bool{}
+	}
+	if a.likeGen == nil {
+		a.likeGen = map[int64]int{}
+	}
+	uid := a.profile.UserID
+	gens := make(map[int64]int, len(target))
+	for _, id := range target {
+		gen := a.likeGen[id] + 1
+		a.likeGen[id] = gen
+		gens[id] = gen
+		a.setLiked(id, liked)
+	}
+	if a.media != nil {
+		a.media.refresh()
+	}
+	go func() {
+		var err error
+		if likeTracks != nil {
+			err = likeTracks(target, liked)
+		} else {
+			err = likeTrackItems(targetTracks, liked)
+		}
+		a.post(func() {
+			if a.profile == nil || a.profile.UserID != uid {
+				return
+			}
+			var stillOwned []int64
+			for _, id := range target {
+				if a.likeGen[id] == gens[id] {
+					stillOwned = append(stillOwned, id)
+				}
+			}
+			if len(stillOwned) == 0 {
+				return
+			}
+			refreshLikedState := func() {
+				if cache := a.playerCache(); cache != nil {
+					all := make([]int64, 0, len(a.liked))
+					for id, ok := range a.liked {
+						if ok {
+							all = append(all, id)
+						}
+					}
+					a.homeWriter.submit(func() { cache.KeepLikedIDs(uid, all) })
+				}
+				for _, pl := range a.mine {
+					if pl.SpecialType == 5 {
+						a.invalidatePlaylist(pl.ID)
+						if a.route.page == pagePlaylist && a.route.id == pl.ID {
+							a.loadPlaylist(pl.ID, false)
+						}
+					}
+				}
+			}
+			if err != nil {
+				var batchErr *qqmusic.BatchError
+				confirmed := map[int64]bool{}
+				uncertain := false
+				if errors.As(err, &batchErr) {
+					uncertain = batchErr.Uncertain
+					for _, id := range batchErr.Succeeded {
+						confirmed[id] = true
+					}
+				}
+				okCount, failCount := 0, 0
+				for _, id := range stillOwned {
+					if confirmed[id] {
+						okCount++
+						continue
+					}
+					failCount++
+					a.setLiked(id, !liked)
+				}
+				if uncertain {
+					// Force authoritative server reload instead of caching a rolled-back guess.
+					for _, pl := range a.mine {
+						if pl.SpecialType == 5 {
+							a.invalidatePlaylist(pl.ID)
+							if a.route.page == pagePlaylist && a.route.id == pl.ID {
+								a.loadPlaylist(pl.ID, false)
+							}
+						}
+					}
+					a.reloadLikedFromServer(uid, gens)
+				} else if okCount > 0 {
+					refreshLikedState()
+				}
+				switch {
+				case okCount > 0 && liked:
+					a.toast = fmt.Sprintf("已喜欢 %d 首，%d 首失败", okCount, failCount)
+				case okCount > 0:
+					a.toast = fmt.Sprintf("已取消喜欢 %d 首，%d 首失败", okCount, failCount)
+				case uncertain:
+					a.toast = "部分歌曲状态可能已变更，请刷新后检查"
+				default:
+					a.toast = "操作失败，请稍后再试"
+				}
+				if a.media != nil {
+					a.media.refresh()
+				}
+				return
+			}
+			refreshLikedState()
+			switch {
+			case liked && skippedLocal > 0:
+				a.toast = fmt.Sprintf("已喜欢 %d 首歌曲，跳过 %d 首本地歌曲", len(target), skippedLocal)
+			case liked:
+				a.toast = fmt.Sprintf("已喜欢 %d 首歌曲", len(target))
+			case skippedLocal > 0:
+				a.toast = fmt.Sprintf("已取消喜欢 %d 首歌曲，跳过 %d 首本地歌曲", len(target), skippedLocal)
+			default:
+				a.toast = fmt.Sprintf("已取消喜欢 %d 首歌曲", len(target))
 			}
 		})
 	}()

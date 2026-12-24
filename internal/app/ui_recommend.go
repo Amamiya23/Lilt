@@ -350,9 +350,14 @@ func (a *app) songShelfPage() {
 		ui.Column().Style(style.Padding(0, 12, 26, 12), style.Gap(8)).Children(func() {
 			songShelfTitle(shelf.Title).Style(style.FontSize(28), style.FontWeight(700), style.LetterSpacing(-0.6), style.MaxLines(3), style.LineHeight(1.25))
 			ui.Textf("%d 首歌曲", len(shelf.Tracks)).Style(style.FontSize(13), style.TextColor(a.pal.muted))
-			pillButton(iconPlay, "播放全部", a.pal.accent, a.pal.onAccent).
-				Style(style.AlignSelf(style.Start), style.Margin(8, 0, 0, 0)).Label("播放全部：" + shelf.Title).Disabled(!shelfHasPlayable(shelf)).
-				OnClick(func() { a.playSongShelf(shelf) })
+			ui.Row().Style(style.Gap(10), style.Margin(8, 0, 0, 0), style.Align(style.Center)).Children(func() {
+				pillButton(iconPlay, "播放全部", a.pal.accent, a.pal.onAccent).
+					Label("播放全部：" + shelf.Title).Disabled(!shelfHasPlayable(shelf)).
+					OnClick(func() { a.playSongShelf(shelf) })
+				if !a.mobile {
+					a.batchSelectButton(shelf.Tracks)
+				}
+			})
 		})
 	})
 }

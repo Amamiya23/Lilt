@@ -290,7 +290,16 @@ func (a *app) refreshPlaylist(id int64) {
 		}
 		a.post(func() {
 			delete(a.refreshingPl, id)
-			if !a.samePlaylistGen(id, epoch, gen) || err != nil || pl == nil {
+			if !a.samePlaylistGen(id, epoch, gen) {
+				if a.plNeedsResync[id] && a.plPendingEdits[id] == 0 {
+					delete(a.plNeedsResync, id)
+					if a.route.page == pagePlaylist && a.route.id == id && a.playlists[id] != nil {
+						a.refreshPlaylist(id)
+					}
+				}
+				return
+			}
+			if err != nil || pl == nil {
 				return
 			}
 			a.markPlaylistSynced(id)

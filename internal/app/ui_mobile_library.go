@@ -38,15 +38,17 @@ func (a *app) mobileLibrary() {
 				})
 			})
 			profile := a.profile
+			localRow := mobileLibraryRow{
+				title: "本地与下载", summary: a.mobileOfflineSubtitle(), icon: iconDownload,
+				badge: a.mobileDownloadBadge,
+				open:  a.mobileOpenLocal,
+			}
 			if profile == nil {
 				a.mobileLibraryWelcome()
 				ui.Row().Style(s.Margin(0, 0, 14, 0)).Children(func() {
 					a.mobileLibraryRecentHero()
 				})
-				a.mobileLibraryList(mobileLibraryRow{
-					title: "本地与下载", summary: a.mobileOfflineSubtitle(), icon: iconDownload,
-					open: func() { a.open(route{page: pageLocal, tab: localDownloaded}) },
-				})
+				a.mobileLibraryList(localRow)
 				return
 			}
 			created := mobileCreatedPlaylists(a.mine)
@@ -64,10 +66,7 @@ func (a *app) mobileLibrary() {
 					title: "已购音乐", summary: a.mobilePurchasedSubtitle(), icon: iconPurchased,
 					open: func() { a.open(route{page: pagePurchased, tab: purchasedAlbums}) },
 				},
-				mobileLibraryRow{
-					title: "本地与下载", summary: a.mobileOfflineSubtitle(), icon: iconDownload,
-					open: func() { a.open(route{page: pageLocal, tab: localDownloaded}) },
-				},
+				localRow,
 			)
 			a.mobileLibraryPlaylists(created)
 		})
@@ -343,9 +342,26 @@ func (a *app) mobileOfflineSubtitle() string {
 	return "暂无离线"
 }
 
+func (a *app) mobileDownloadBadge() string {
+	a.downloadRevision()
+	if a.downloads == nil || !a.downloads.HasTasks() {
+		return ""
+	}
+	return fmt.Sprintf("下载中 %d", a.downloads.TaskCount())
+}
+
+func (a *app) mobileOpenLocal() {
+	tab := localDownloaded
+	if a.downloads != nil && a.downloads.HasTasks() {
+		tab = localDownloading
+	}
+	a.open(route{page: pageLocal, tab: tab})
+}
+
 type mobileLibraryRow struct {
 	title   string
 	summary string
+	badge   func() string
 	icon    *ui.SVG
 	open    func()
 }
@@ -370,7 +386,25 @@ func (a *app) mobileLibraryList(rows ...mobileLibraryRow) {
 					s.TextColor(p.text), s.SingleLine(true), s.Ellipsis("…"),
 				)
 				ui.Row().Style(s.Align(s.Center), s.Gap(6), s.NoShrink(true)).Children(func() {
-					if row.summary != "" {
+					if row.badge != nil {
+						ui.DynamicOn(row.badge, func(badge string) {
+							if badge != "" {
+								ui.Box().Key("mobile-download-badge").Style(
+									s.Padding(2, 8), s.Radius(999),
+									s.Background(p.accent.Alpha(0.14)),
+								).Children(func() {
+									ui.Text(badge).Style(
+										s.FontSize(11.5), s.FontWeight(600), s.FontFeatures("tnum"),
+										s.TextColor(p.accent), s.SingleLine(true),
+									)
+								})
+								return
+							}
+							if row.summary != "" {
+								ui.Text(row.summary).Style(s.FontSize(13), s.TextColor(p.muted), s.SingleLine(true))
+							}
+						})
+					} else if row.summary != "" {
 						ui.Text(row.summary).Style(s.FontSize(13), s.TextColor(p.muted), s.SingleLine(true))
 					}
 					ui.Icon(iconForward).Style(s.Width(16), s.Height(16), s.TextColor(p.muted))
