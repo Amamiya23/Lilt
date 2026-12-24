@@ -1,7 +1,6 @@
-# Pushing a tag such as v0.2.0 builds the apps of macOS, Windows and
-# Linux, signs their updates, and uploads them to a draft
-# release of the tag, which is published by hand: installed apps update
-# to it then.
+# Pushing a tag such as v0.2.0 builds macOS, Windows, Linux, Android and iOS
+# in parallel, signs their updates, and uploads them to a draft release of the
+# tag, which is published by hand: installed apps update to it then.
 name: Release
 
 on:
@@ -46,9 +45,6 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
-      # MyGo merges the release's shared SHA256SUMS before uploading it.
-      # Serialize platforms so that each upload preserves the previous one.
-      max-parallel: 1
       matrix:
         include:
           - { name: macOS, os: macos-latest, platform: "darwin/arm64,darwin/amd64" }
@@ -84,14 +80,63 @@ jobs:
           cat "$RUNNER_TEMP/manifest-notes.md"
       # macOS uses MyGo's default ad-hoc signature, without Developer ID
       # credentials or notarization. Update archives are signed separately.
-      - name: Build and upload
+      - name: Build signed packages
+        env:
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+        run: |
+          test -n "$MYGO_UPDATER_PRIVATE_KEY" || { echo "Missing update signing key" >&2; exit 1; }
+          go tool mygo build -platform "${{ matrix.platform }}"
+          test -s build/SHA256SUMS || { echo "Missing build/SHA256SUMS" >&2; exit 1; }
+          for target in $(echo "${{ matrix.platform }}" | tr "," " " | tr "/" "-"); do
+            test -f "build/$target/update-$target.json" || { echo "Missing signed update manifest for $target" >&2; exit 1; }
+          done
+      - name: Upload platform assets
         env:
           GH_TOKEN: ${{ github.token }}
-          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
-        run: go tool mygo build -platform "${{ matrix.platform }}" -upload
+        run: |
+          shopt -s nullglob
+          mkdir -p "$RUNNER_TEMP/shared"
+          cp build/SHA256SUMS "$RUNNER_TEMP/shared/SHA256SUMS"
+          files=()
+          manifests=()
+          seen_ps1=0
+          for f in build/*/*; do
+            [ -f "$f" ] || continue
+            base="$(basename "$f")"
+            case "$base" in
+              update-*.json)
+                manifests+=("$f")
+                ;;
+              install.sh)
+                # Shared by both macOS and Linux; uploaded once in publish-shared.
+                [ -f "$RUNNER_TEMP/shared/install.sh" ] || cp "$f" "$RUNNER_TEMP/shared/install.sh"
+                ;;
+              install.ps1)
+                # Generated once per Windows arch with identical content; upload once.
+                if [ "$seen_ps1" -eq 0 ]; then
+                  files+=("$f")
+                  seen_ps1=1
+                fi
+                ;;
+              *.dmg|*-setup-*.exe|*.deb|*.rpm|*.tar.gz|*.delta|*.AppImage)
+                files+=("$f")
+                ;;
+            esac
+          done
+          test ${#files[@]} -gt 0 || { echo "No release files to upload" >&2; exit 1; }
+          test ${#manifests[@]} -gt 0 || { echo "No update manifests to upload" >&2; exit 1; }
+          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber "${files[@]}"
+          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber "${manifests[@]}"
+      - name: Save shared release metadata
+        uses: actions/upload-artifact@v6
+        with:
+          name: release-shared-${{ matrix.name }}
+          path: ${{ runner.temp }}/shared/
+          if-no-files-found: error
+          retention-days: 1
 
   android:
-    needs: build
+    needs: draft-release
     name: Android
     runs-on: ubuntu-latest
     steps:
@@ -181,21 +226,22 @@ jobs:
             }' > build/mobile-release/update-mobile.json
           cat build/mobile-release/update-mobile.json
 
-          if gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS --dir "$RUNNER_TEMP" 2>/dev/null; then
-            grep -v "  ${apk_name}$" "$RUNNER_TEMP/SHA256SUMS" > build/mobile-release/SHA256SUMS || true
-          else
-            : > build/mobile-release/SHA256SUMS
-          fi
-          printf '%s  %s\n' "$apk_sha" "$apk_name" >> build/mobile-release/SHA256SUMS
-          LC_ALL=C sort -k2 -o build/mobile-release/SHA256SUMS build/mobile-release/SHA256SUMS
+          mkdir -p "$RUNNER_TEMP/shared"
+          printf '%s  %s\n' "$apk_sha" "$apk_name" > "$RUNNER_TEMP/shared/SHA256SUMS"
 
-          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber \
-            "$apk" build/mobile-release/SHA256SUMS
+          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber "$apk"
           gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber \
             build/mobile-release/update-mobile.json
+      - name: Save shared release metadata
+        uses: actions/upload-artifact@v6
+        with:
+          name: release-shared-Android
+          path: ${{ runner.temp }}/shared/
+          if-no-files-found: error
+          retention-days: 1
 
   ios:
-    needs: android
+    needs: draft-release
     name: iOS
     runs-on: macos-latest
     steps:
@@ -215,7 +261,7 @@ jobs:
           test -f "$src"
           mkdir -p build/ios-upload
           cp "$src" "build/ios-upload/lilt-${ver}-ios-arm64.ipa"
-      - name: Upload iOS IPA and update SHA256SUMS
+      - name: Upload iOS IPA
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -223,12 +269,58 @@ jobs:
           ipa="build/ios-upload/lilt-${ver}-ios-arm64.ipa"
           ipa_name="$(basename "$ipa")"
           ipa_sha="$(shasum -a 256 "$ipa" | awk '{print $1}')"
-          if gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS --dir "$RUNNER_TEMP" 2>/dev/null; then
-            grep -v "  ${ipa_name}$" "$RUNNER_TEMP/SHA256SUMS" > build/ios-upload/SHA256SUMS || true
-          else
-            : > build/ios-upload/SHA256SUMS
+          mkdir -p "$RUNNER_TEMP/shared"
+          printf '%s  %s\n' "$ipa_sha" "$ipa_name" > "$RUNNER_TEMP/shared/SHA256SUMS"
+          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber "$ipa"
+      - name: Save shared release metadata
+        uses: actions/upload-artifact@v6
+        with:
+          name: release-shared-iOS
+          path: ${{ runner.temp }}/shared/
+          if-no-files-found: error
+          retention-days: 1
+
+  publish-shared:
+    needs: [build, android, ios]
+    name: Publish checksums
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          pattern: release-shared-*
+          path: shared-artifacts
+      - name: Merge SHA256SUMS and upload shared files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          shopt -s nullglob
+          sum_files=(shared-artifacts/release-shared-*/SHA256SUMS)
+          test ${#sum_files[@]} -eq 5 || { echo "Expected 5 SHA256SUMS files, got ${#sum_files[@]}" >&2; exit 1; }
+          mkdir -p dist
+          cat "${sum_files[@]}" | tr -d '\r' | awk '
+            {
+              if (length($0) > 66) {
+                sum = substr($0, 1, 64)
+                sep = substr($0, 65, 2)
+                name = substr($0, 67)
+                if (sum ~ /^[0-9a-f]+$/ && (sep == "  " || sep == " *") && name != "") {
+                  sums[name] = sum
+                }
+              }
+            }
+            END {
+              for (name in sums) {
+                printf "%s  %s\n", sums[name], name
+              }
+            }
+          ' | LC_ALL=C sort -k2 > dist/SHA256SUMS
+          test -s dist/SHA256SUMS
+          cat dist/SHA256SUMS
+
+          uploads=(dist/SHA256SUMS)
+          install_scripts=(shared-artifacts/release-shared-*/install.sh)
+          if [ ${#install_scripts[@]} -gt 0 ]; then
+            cp "${install_scripts[0]}" dist/install.sh
+            uploads+=(dist/install.sh)
           fi
-          printf '%s  %s\n' "$ipa_sha" "$ipa_name" >> build/ios-upload/SHA256SUMS
-          LC_ALL=C sort -k2 -o build/ios-upload/SHA256SUMS build/ios-upload/SHA256SUMS
-          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber \
-            "$ipa" build/ios-upload/SHA256SUMS
+          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber "${uploads[@]}"
