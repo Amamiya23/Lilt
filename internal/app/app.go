@@ -582,8 +582,8 @@ func (a *app) postComments(fn func() bool) {
 	})
 }
 
-// postMembership runs fn on the main thread and refreshes only membership
-// bindings, so opening the account popover never rebuilds the page behind it.
+// Membership details refresh independently. Only a change in playback
+// access also refreshes the page from acceptMembership.
 func (a *app) postMembership(fn func() bool) {
 	apply := func() bool {
 		if !fn() {
@@ -747,6 +747,7 @@ func newApp(mobile bool) *app {
 func (a *app) initPlayer() {
 	a.art = newArtCache(a.postArt)
 	a.pl = player.New(a.post)
+	a.pl.CanPlay = a.canPlay
 	a.pl.Quality = func() string { return a.settings.Quality }
 	a.pl.Normalize = func() string { return a.settings.volumeBalance() }
 	a.pl.PlaybackFade = func() bool { return a.settings.PlaybackFade }

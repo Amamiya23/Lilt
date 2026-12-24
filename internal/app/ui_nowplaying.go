@@ -1474,14 +1474,14 @@ func (a *app) queueTracks(scroll **ui.ScrollState, lastAt *int, p palette, land 
 			Label(tr.Name).ContextMenu(a.queueSongItems(tr, i))
 		hover := glide.background(row, p, playing, allowHover)
 		reveal := rowHoverReveal(row, hover)
-		if !tr.Playable() {
-			row.Style(ui.LiveOpacity(float32(0.4)))
+		if tr.PaidPlay || !tr.Playable() {
+			row.Style(ui.LiveOpacity(a.queueTrackOpacity(tr)))
 		}
 		row.Children(func() {
 			ui.Box().Style(mygostyle.Width(42), mygostyle.Height(42), mygostyle.NoShrink(true)).Children(func() {
 				a.cover(tr.Album.PicURL, 96, 42, 7)
 				if tr.Playable() {
-					show := ui.AnimateTo(func() float32 { return b2f(reveal()) }, ui.Animation{Duration: rowHoverFadeDuration})
+					show := ui.AnimateTo(func() float32 { return b2f(reveal() && a.canPlay(tr)) }, ui.Animation{Duration: rowHoverFadeDuration})
 					if p.glass {
 						ui.Show(playing, func() {
 							ui.Box().Style(fullPlaybackLayer(), mygostyle.Radius(7), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center),
@@ -1524,7 +1524,7 @@ func (a *app) queueTracks(scroll **ui.ScrollState, lastAt *int, p palette, land 
 			ui.Text(clock(tr.Length())).Style(mygostyle.FontSize(12), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(p.faint))
 		})
 		row.OnClick(func() {
-			if tr.Playable() {
+			if a.canPlay(tr) {
 				if playing() {
 					pl.TogglePlay()
 				} else {

@@ -617,7 +617,7 @@ func (a *app) dailyPlayButton(songs []qqmusic.Track, ours, playing bool) {
 		if ours {
 			a.pl.TogglePlay()
 		} else {
-			a.pl.PlayQueue(songs, firstPlayable(songs))
+			a.pl.PlayQueue(songs, 0)
 		}
 	})
 }
@@ -634,12 +634,15 @@ func (a *app) dailyPicks(songs []qqmusic.Track, allowHover func() bool) {
 			tr := &songs[i]
 			row := ui.ButtonBase().Key(tr.ID).Style(style.Direction(style.Horizontal), style.Gap(12), style.Padding(7, 12), style.Radius(12), style.Align(style.Center)).FocusRing(false).Label(tr.Name).
 				ContextMenu(a.songItems(tr, 0))
+			if !a.canPlay(tr) {
+				row.Disabled(true).Style(ui.LiveOpacity(0.42))
+			}
 			current := cur != nil && cur.ID == tr.ID
 			hovered := glide.background(row, p, func() bool { return current }, allowHover)
 			revealed := rowHoverReveal(row, hovered)
 			row.Children(func() {
 				slot := ui.Box().Style(style.Width(18), style.Height(18)).Style(style.Align(style.Center), style.Justify(style.Center))
-				playAlpha := ui.AnimateTo(func() float32 { return b2f(!current && revealed() && tr.Playable()) }, ui.Animation{Duration: rowHoverFadeDuration})
+				playAlpha := ui.AnimateTo(func() float32 { return b2f(!current && revealed() && a.canPlay(tr)) }, ui.Animation{Duration: rowHoverFadeDuration})
 				slot.Children(func() {
 					if current {
 						a.nowPlayingBars(white)
@@ -844,13 +847,13 @@ func (a *app) dailyPage() {
 						if a.pl.Shuffle() {
 							a.pl.ToggleShuffle()
 						}
-						a.pl.PlayQueue(songs, firstPlayable(songs))
+						a.pl.PlayQueue(songs, 0)
 					})
 					pillButton(iconShuffle, "随机播放", p.hover.Over(p.bg), p.text).OnClick(func() {
 						if !a.pl.Shuffle() {
 							a.pl.ToggleShuffle()
 						}
-						a.pl.PlayQueue(songs, firstPlayable(songs))
+						a.pl.PlayQueue(songs, 0)
 					})
 					a.batchSelectButton(songs)
 				})

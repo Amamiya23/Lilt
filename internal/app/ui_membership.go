@@ -105,10 +105,14 @@ func (a *app) acceptMembership(uid int64, gen int, level qqmusic.Membership, err
 		return true
 	}
 	m.loaded = true
-	if m.level != level {
-		m.expiry = ""
-	}
+	previous := m.level
 	m.level = level
+	if previous != level {
+		m.expiry = ""
+		if previous == qqmusic.MembershipFree || level == qqmusic.MembershipFree {
+			a.refreshView()
+		}
+	}
 	m.expiryErr = false
 	if level == qqmusic.MembershipGreen || level == qqmusic.MembershipSuper {
 		a.loadMembershipExpiry(uid, gen, level)

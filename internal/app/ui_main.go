@@ -849,12 +849,3 @@ func beijingMidnight(now time.Time) time.Time {
 func dailyRenewed(loaded, now time.Time) bool {
 	return loaded.Before(beijingMidnight(now))
 }
-
-func firstPlayable(tracks []qqmusic.Track) int {
-	for i := range tracks {
-		if tracks[i].Playable() {
-			return i
-		}
-	}
-	return 0
-}

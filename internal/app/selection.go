@@ -553,7 +553,7 @@ func (a *app) batchCapabilitiesFor(tracks []qqmusic.Track) batchCapabilities {
 	sel := a.selectedTracks(tracks)
 	var playable, online int
 	for i := range sel {
-		if sel[i].Playable() {
+		if a.canPlay(&sel[i]) {
 			playable++
 		}
 		if !isLocalTrack(sel[i]) && sel[i].ID > 0 {
@@ -605,10 +605,10 @@ func (a *app) currentBatchCapabilities() batchCapabilities {
 	return a.batchCapabilitiesFor(a.currentSelectableTracks())
 }
 
-func filterPlayable(tracks []qqmusic.Track) (playable []qqmusic.Track, skipped int) {
+func (a *app) filterPlayable(tracks []qqmusic.Track) (playable []qqmusic.Track, skipped int) {
 	playable = make([]qqmusic.Track, 0, len(tracks))
 	for i := range tracks {
-		if tracks[i].Playable() {
+		if a.canPlay(&tracks[i]) {
 			playable = append(playable, tracks[i])
 		} else {
 			skipped++
@@ -619,7 +619,7 @@ func filterPlayable(tracks []qqmusic.Track) (playable []qqmusic.Track, skipped i
 
 func (a *app) batchPlayNext(tracks []qqmusic.Track) {
 	sel := a.selectedTracks(tracks)
-	playable, skipped := filterPlayable(sel)
+	playable, skipped := a.filterPlayable(sel)
 	if len(playable) == 0 {
 		return
 	}
@@ -635,7 +635,7 @@ func (a *app) batchPlayNext(tracks []qqmusic.Track) {
 
 func (a *app) batchPlayNow(tracks []qqmusic.Track) {
 	sel := a.selectedTracks(tracks)
-	playable, _ := filterPlayable(sel)
+	playable, _ := a.filterPlayable(sel)
 	if len(playable) == 0 {
 		return
 	}

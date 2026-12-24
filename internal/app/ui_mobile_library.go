@@ -267,7 +267,7 @@ func (a *app) mobilePlayLiked() {
 	}
 	if pl := a.playlists[id]; pl != nil {
 		if len(pl.Tracks) > 0 {
-			a.pl.PlayQueue(pl.Tracks, firstPlayable(pl.Tracks))
+			a.pl.PlayQueue(pl.Tracks, 0)
 		}
 		return
 	}

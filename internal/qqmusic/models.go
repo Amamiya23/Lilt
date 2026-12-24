@@ -35,6 +35,8 @@ type Track struct {
 	Reason    string     `json:"reason"`
 	Privilege *Privilege `json:"privilege"`
 	Volume    *Loudness  `json:"volume,omitempty"`
+	// PaidPlay describes the catalog restriction independently of the listener.
+	PaidPlay bool `json:"paidPlay,omitempty"`
 	// NeedsDetails keeps a sparse search result from supplying an incomplete
 	// playback filename, including after restoring a saved queue.
 	NeedsDetails bool `json:"needsDetails,omitempty"`

@@ -110,7 +110,7 @@ func (a *app) mobilePlayPurchasedSongs(songs []qqmusic.Track, shuffle bool) {
 	if a.pl.Shuffle() != shuffle {
 		a.pl.ToggleShuffle()
 	}
-	a.pl.PlayQueue(songs, firstPlayable(songs))
+	a.pl.PlayQueue(songs, 0)
 }
 
 func (a *app) mobilePurchasedAlbumGrid(albums []qqmusic.AlbumProfile) {

@@ -187,14 +187,14 @@ func (a *app) likedCollectionHeader(id int64) {
 				if a.pl.Shuffle() {
 					a.pl.ToggleShuffle()
 				}
-				a.pl.PlayQueue(pl.Tracks, firstPlayable(pl.Tracks))
+				a.pl.PlayQueue(pl.Tracks, 0)
 			})
 		pillButton(iconShuffle, "随机播放", p.hover.Over(p.bg), p.text).Disabled(!loaded || len(pl.Tracks) == 0).
 			OnClick(func() {
 				if !a.pl.Shuffle() {
 					a.pl.ToggleShuffle()
 				}
-				a.pl.PlayQueue(pl.Tracks, firstPlayable(pl.Tracks))
+				a.pl.PlayQueue(pl.Tracks, 0)
 			})
 		a.batchSelectButton(pl.Tracks)
 	})

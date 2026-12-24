@@ -426,11 +426,11 @@ func (a *app) entityStrip(e searchEntity) {
 
 func (a *app) playEntity(r route) {
 	if ar := a.artists[r.id]; r.page == pageArtist && ar != nil && ar.profile != nil && len(ar.profile.Songs) > 0 {
-		a.pl.PlayQueue(ar.profile.Songs, firstPlayable(ar.profile.Songs))
+		a.pl.PlayQueue(ar.profile.Songs, 0)
 		return
 	}
 	if al := a.albums[r.id]; r.page == pageAlbum && al != nil && al.album != nil && len(al.album.Songs) > 0 {
-		a.pl.PlayQueue(al.album.Songs, firstPlayable(al.album.Songs))
+		a.pl.PlayQueue(al.album.Songs, 0)
 		return
 	}
 	artist, album := artistDetail, albumDetail
@@ -452,7 +452,7 @@ func (a *app) playEntity(r route) {
 				a.toast = "暂无可播放的歌曲"
 				return
 			}
-			a.pl.PlayQueue(tracks, firstPlayable(tracks))
+			a.pl.PlayQueue(tracks, 0)
 		})
 	}()
 }

@@ -7,17 +7,9 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func recentPlayableStart(tracks []qqmusic.Track) (int, bool) {
-	if len(tracks) == 0 {
-		return 0, false
-	}
-	i := firstPlayable(tracks)
-	return i, i >= 0 && i < len(tracks) && tracks[i].Playable()
-}
-
 func (a *app) playRecent(tracks []qqmusic.Track, shuffle bool) {
-	start, ok := recentPlayableStart(tracks)
-	if !ok {
+	start := a.firstPlayable(tracks)
+	if start < 0 {
 		return
 	}
 	if a.pl.Shuffle() != shuffle {
@@ -41,7 +33,7 @@ func (a *app) recentHeader(tracks []qqmusic.Track) {
 		ui.Text("最近播放").Style(style.FontSize(30), style.FontWeight(700), style.LetterSpacing(-0.6))
 		ui.Textf("%d 首歌曲", len(tracks)).Style(style.FontSize(13), style.TextColor(p.muted))
 	})
-	_, canPlay := recentPlayableStart(tracks)
+	canPlay := a.firstPlayable(tracks) >= 0
 	ui.Row().Style(style.Gap(10), style.Margin(0, 0, 18, 0), style.Align(style.Center)).Children(func() {
 		pillButton(iconPlay, "播放", p.accent, p.onAccent).Disabled(!canPlay).
 			OnClick(func() { a.playRecent(tracks, false) })

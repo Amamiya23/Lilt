@@ -119,11 +119,15 @@ type purchasedID struct {
 	mid string
 }
 
-func (d *purchasedData) markSeen(id int64, mid string) bool {
-	key := purchasedID{mid: mid}
+func purchaseKey(id int64, mid string) purchasedID {
 	if id > 0 {
-		key = purchasedID{id: id}
+		return purchasedID{id: id}
 	}
+	return purchasedID{mid: mid}
+}
+
+func (d *purchasedData) markSeen(id int64, mid string) bool {
+	key := purchaseKey(id, mid)
 	if key == (purchasedID{}) {
 		return true
 	}
@@ -399,7 +403,7 @@ func (a *app) purchasedHeader(d *purchasedData) {
 				if a.pl.Shuffle() {
 					a.pl.ToggleShuffle()
 				}
-				a.pl.PlayQueue(d.songs, firstPlayable(d.songs))
+				a.pl.PlayQueue(d.songs, 0)
 			})
 		}
 		if a.route.tab == purchasedSongs {

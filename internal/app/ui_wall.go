@@ -305,7 +305,7 @@ func (a *app) wallGrid(y, w, h, top, foot, frost float32, queue []qqmusic.Track)
 			}).
 			OnClick(func() {
 				i := hover.Peek()
-				if i >= 0 && i != playing() && queue[i].Playable() {
+				if i >= 0 && i != playing() && a.canPlay(&queue[i]) {
 					pl.Jump(i)
 				}
 			}).
@@ -438,7 +438,7 @@ func (a *app) wallTile(tr *qqmusic.Track, i int, x float32, playing, hovered, pr
 		s.Width(wallTile), s.Height(wallTile), s.Scale(lift.Get),
 		s.When(playing, s.Shadow(s.BoxShadow{Y: 14, Blur: 30, Spread: -8, Color: radixInk.Alpha(0.6)}))).
 		Label(tr.Name).ContextMenu(a.songItems(tr, 0))
-	if !tr.Playable() {
+	if !a.canPlay(tr) {
 		tile.Style(ui.LiveOpacity(float32(0.4)))
 	}
 	tile.Children(func() {

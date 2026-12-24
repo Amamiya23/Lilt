@@ -313,13 +313,13 @@ func (a *app) playlistHeader(pl *qqmusic.Playlist) {
 			if a.pl.Shuffle() {
 				a.pl.ToggleShuffle()
 			}
-			a.pl.PlayQueue(pl.Tracks, firstPlayable(pl.Tracks))
+			a.pl.PlayQueue(pl.Tracks, 0)
 		})
 		pillButton(iconShuffle, "随机播放", p.hover.Over(p.bg), p.text).OnClick(func() {
 			if !a.pl.Shuffle() {
 				a.pl.ToggleShuffle()
 			}
-			a.pl.PlayQueue(pl.Tracks, firstPlayable(pl.Tracks))
+			a.pl.PlayQueue(pl.Tracks, 0)
 		})
 		if mine := a.editable(pl.ID); mine != nil {
 			a.batchSelectButton(pl.Tracks)
@@ -542,7 +542,7 @@ func (a *app) trackRowWithSource(tracks []qqmusic.Track, i int, pid int64, playi
 	}
 	hovered := glide.background(row, p, func() bool { return playing }, allowHover)
 	revealed := rowHoverReveal(row, hovered)
-	if !tr.Playable() {
+	if !a.canPlay(tr) {
 		if selectable {
 			row.Style(ui.LiveOpacity(func() float32 {
 				if a.selectionActive() {
@@ -566,7 +566,7 @@ func (a *app) trackRowWithSource(tracks []qqmusic.Track, i int, pid int64, playi
 			}
 			ui.Box().Style(style.Width(38), style.Height(38)).Children(func() {
 				a.cover(tr.Album.PicURL, 96, 38, 6)
-				ui.Show(func() bool { return !(selectable && a.selectionActive()) && (playing || revealed() && tr.Playable()) }, func() {
+				ui.Show(func() bool { return !(selectable && a.selectionActive()) && (playing || revealed() && a.canPlay(tr)) }, func() {
 					ui.Box().Style(style.Position(style.Absolute), style.Width(38), style.Height(38), style.Radius(6), style.Background(radixInk.Alpha(.5)), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
 						ui.Dynamic(func() {
 							a.viewRevision()
@@ -591,7 +591,7 @@ func (a *app) trackRowWithSource(tracks []qqmusic.Track, i int, pid int64, playi
 						return
 					}
 					playAlpha := ui.AnimateTo(func() float32 {
-						return b2f(revealed() && tr.Playable())
+						return b2f(revealed() && a.canPlay(tr))
 					}, ui.Animation{Duration: rowHoverFadeDuration})
 					ui.Textf("%d", i+1).Style(style.FontSize(13), style.FontFeatures("tnum"), style.TextColor(p.faint),
 						ui.LiveOpacity(func() float32 { return 1 - playAlpha.Get() })).Hidden(func() bool { return playAlpha.Get() >= 0.99 })
@@ -631,10 +631,6 @@ func (a *app) trackRowWithSource(tracks []qqmusic.Track, i int, pid int64, playi
 			}
 			ui.Spans(spans).Style(style.FontSize(14), style.FontWeight(500), style.TextColor(name), style.SingleLine(true))
 			ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
-				if !tr.Playable() {
-					ui.Text("VIP").Style(style.FontSize(9), style.FontWeight(800), style.TextColor(p.accent),
-						style.Padding(0, 4), style.Radius(3), style.BorderWidth(1), style.BorderColor(p.accent.Alpha(0.6)))
-				}
 				a.artistLinks(tr, p.muted, p.text).Style(style.FontSize(12.5), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
 				if !search && tr.Reason != "" {
 					ui.Text(tr.Reason).Style(style.FontSize(10.5), style.FontWeight(600), style.TextColor(p.accent),
@@ -687,7 +683,7 @@ func (a *app) trackRowWithSource(tracks []qqmusic.Track, i int, pid int64, playi
 				return
 			}
 		}
-		if tr.Playable() {
+		if a.canPlay(tr) {
 			if playing {
 				a.pl.TogglePlay()
 			} else if search {

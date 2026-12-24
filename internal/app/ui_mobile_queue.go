@@ -209,6 +209,9 @@ func (a *app) pendingList(area ui.Element) {
 func (a *app) queueContent(tr *qqmusic.Track, distance func() float32, bind func(ui.Element)) {
 	ui.Row().Style(fullPlaybackLayer(), s.Align(s.Center), ui.LivePose(func() s.Transform { return s.Transform{X: -distance()} })).Children(func() {
 		body := ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Center), s.Gap(12))
+		if tr.PaidPlay || !tr.Playable() {
+			body.Style(ui.LiveOpacity(a.queueTrackOpacity(tr)))
+		}
 		if bind != nil {
 			bind(body)
 		}
@@ -334,7 +337,7 @@ func (a *app) pendingRow(e playingQueueRow, open *ui.Signal[int], lifted *ui.Sig
 					open.Set(-1)
 					return
 				}
-				if tr.Playable() && valid() {
+				if a.canPlay(tr) && valid() {
 					pl.Jump(i)
 				}
 			})

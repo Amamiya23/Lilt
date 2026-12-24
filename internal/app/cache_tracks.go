@@ -345,6 +345,7 @@ func (a *app) cachedLocalTracks() ([]localTrack, int64) {
 }
 
 func localPlayableTrack(tr qqmusic.Track) qqmusic.Track {
+	tr.PaidPlay = false
 	tr.Privilege = nil
 	tr.Reason = ""
 	return tr

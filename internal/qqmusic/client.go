@@ -627,6 +627,8 @@ func parseTrack(o object) Track {
 		o = nested
 	}
 	t := Track{ID: number(o, "id", "songid", "songId"), MID: text(o, "mid", "songmid", "songMid"), Name: text(o, "title", "name", "songname", "songName"), Duration: number(o, "interval") * 1000}
+	pay := obj(o["pay"])
+	t.PaidPlay = number(pay, "pay_play", "payplay") == 1 && number(pay, "time_free", "timefree") != 1
 	if raw := o["volume"]; hasRaw(raw) {
 		var volume *Loudness
 		if json.Unmarshal(raw, &volume) == nil && volume != nil && volume.Peak >= 0 {

@@ -85,7 +85,7 @@ func (a *app) albumHeader(al *qqmusic.AlbumProfile) {
 					if a.pl.Shuffle() {
 						a.pl.ToggleShuffle()
 					}
-					a.pl.PlayQueue(al.Songs, firstPlayable(al.Songs))
+					a.pl.PlayQueue(al.Songs, 0)
 				})
 				a.batchSelectButton(al.Songs)
 				a.albumLikeButton(al)

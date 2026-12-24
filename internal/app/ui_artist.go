@@ -395,13 +395,13 @@ func (a *app) artistHeader(d *artistData) {
 					if a.pl.Shuffle() {
 						a.pl.ToggleShuffle()
 					}
-					a.pl.PlayQueue(songs, firstPlayable(songs))
+					a.pl.PlayQueue(songs, 0)
 				})
 				pillButton(iconShuffle, "随机播放", p.hover.Over(p.bg), p.text).OnClick(func() {
 					if !a.pl.Shuffle() {
 						a.pl.ToggleShuffle()
 					}
-					a.pl.PlayQueue(songs, firstPlayable(songs))
+					a.pl.PlayQueue(songs, 0)
 				})
 				if a.artistTab == artistHot || a.artistTab == artistLatest {
 					a.batchSelectButton(songs)

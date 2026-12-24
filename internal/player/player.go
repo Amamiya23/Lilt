@@ -37,7 +37,9 @@ const (
 // Player plays a queue of tracks. Its methods run on the main thread;
 // loading happens on goroutines, whose results post brings back there.
 type Player struct {
-	post func(func())
+	// CanPlay checks current account access on the main thread without changing queue order.
+	CanPlay func(*qqmusic.Track) bool
+	post    func(func())
 	// Quality returns the stream level to load, as the settings say.
 	Quality func() string
 	// Normalize returns the volume-balance mode, as the settings say.
@@ -261,17 +263,8 @@ func (p *Player) ended() {
 		p.sync()
 		return
 	}
-	if p.at+1 >= len(p.order) && p.feed != nil {
-		p.awaitFeed()
-		return
-	}
-	if p.at+1 >= len(p.order) && p.repeat == RepeatOff {
-		p.playing = false
-		p.sync()
-		return
-	}
 	// Natural progression leaves a pending album or playlist selection intact.
-	p.advance()
+	p.advance(p.repeat != RepeatOff)
 }
 
 // BeginQueueRequest lets an asynchronous selection check that it is still
@@ -287,9 +280,17 @@ func (p *Player) PlayQueue(tracks []qqmusic.Track, start int) {
 	if len(tracks) == 0 {
 		return
 	}
+	start = min(max(start, 0), len(tracks)-1)
+	if p.CanPlay != nil {
+		for start < len(tracks) && !p.CanPlay(&tracks[start]) {
+			start++
+		}
+		if start == len(tracks) {
+			return
+		}
+	}
 	p.playRequest++
 	p.endRadio()
-	start = min(max(start, 0), len(tracks)-1)
 	p.queueSession++
 	p.queue = append([]qqmusic.Track(nil), tracks...)
 	p.order = make([]int, len(p.queue))
@@ -513,7 +514,7 @@ func (p *Player) Radio() string { return p.radio }
 
 // refill asks the radio for more once the queue is near its end.
 func (p *Player) refill() {
-	if p.feed == nil || p.feeding || p.at < len(p.order)-2 {
+	if p.feed == nil || p.feeding || !p.awaiting && p.at < len(p.order)-2 {
 		return
 	}
 	p.feeding = true
@@ -524,12 +525,13 @@ func (p *Player) refill() {
 		}
 		p.feeding = false
 		p.appendTracks(more)
-		switch {
-		case !p.awaiting:
-		case p.at+1 < len(p.order):
+		if !p.awaiting {
+			return
+		}
+		if at := p.playableAt(p.at+1, 1, false); at >= 0 {
 			p.awaiting = false
-			p.load(p.at + 1)
-		default:
+			p.load(at)
+		} else {
 			// The radio has nothing more: it stops at its end.
 			p.awaiting, p.playing = false, false
 			p.err = "电台暂时没有更多歌曲"
@@ -672,20 +674,38 @@ func (p *Player) Next() {
 		return
 	}
 	p.playRequest++
-	p.advance()
+	p.advance(true)
 }
 
-func (p *Player) advance() {
-	at := p.at + 1
-	if at >= len(p.order) {
-		if p.feed != nil {
-			p.stop()
-			p.awaitFeed()
-			return
+// playableAt walks the current play order, including shuffle, at most once.
+func (p *Player) playableAt(at, step int, wrap bool) int {
+	for range p.order {
+		if at < 0 || at >= len(p.order) {
+			if !wrap {
+				return -1
+			}
+			at = (at + len(p.order)) % len(p.order)
 		}
-		at = 0
+		if p.CanPlay == nil || p.CanPlay(&p.queue[p.order[at]]) {
+			return at
+		}
+		at += step
 	}
-	p.load(at)
+	return -1
+}
+
+func (p *Player) advance(wrap bool) {
+	if at := p.playableAt(p.at+1, 1, wrap && p.feed == nil); at >= 0 {
+		p.load(at)
+	} else if p.feed != nil {
+		if wrap {
+			p.stop()
+		}
+		p.awaitFeed()
+	} else {
+		p.playing = false
+		p.sync()
+	}
 }
 
 // Prev plays the track before this one, however far this one has played:
@@ -696,17 +716,15 @@ func (p *Player) Prev() {
 		return
 	}
 	p.playRequest++
-	at := p.at - 1
-	if at < 0 {
-		at = len(p.order) - 1
+	if at := p.playableAt(p.at-1, -1, true); at >= 0 {
+		p.load(at)
 	}
-	p.load(at)
 }
 
 // Jump plays the queue's track i.
 func (p *Player) Jump(i int) {
 	for k, v := range p.order {
-		if v == i {
+		if v == i && (p.CanPlay == nil || p.CanPlay(&p.queue[i])) {
 			p.playRequest++
 			p.load(k)
 			return
@@ -1126,16 +1144,17 @@ func (p *Player) loadSkipping(at, skipped int, play bool, from time.Duration) {
 					p.err = "这首歌需要 VIP 才能播放"
 				}
 				// Skip only per-track unplayable errors while actively trying to play.
-				if p.playing && unavailable && skipped+1 < len(p.order) {
-					next := at + 1
-					if next >= len(p.order) {
-						next = 0
+				if p.playing && unavailable {
+					for skipped++; skipped < len(p.order); skipped++ {
+						at = (at + 1) % len(p.order)
+						if p.CanPlay == nil || p.CanPlay(&p.queue[p.order[at]]) {
+							p.loadSkipping(at, skipped, true, 0)
+							return
+						}
 					}
-					p.loadSkipping(next, skipped+1, p.playing, 0)
-				} else {
-					p.playing = false
-					p.sync()
 				}
+				p.playing = false
+				p.sync()
 				return
 			}
 			p.stream, p.info = s, info

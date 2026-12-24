@@ -20,7 +20,7 @@ func (a *app) mobileRecentPage() {
 
 func (a *app) mobileRecentHeader(tracks []qqmusic.Track) {
 	p := a.pal
-	_, canPlay := recentPlayableStart(tracks)
+	canPlay := a.firstPlayable(tracks) >= 0
 	ui.Column().Style(s.Width(s.Fill), s.Gap(12), s.Padding(0, 0, 4, 0)).Children(func() {
 		ui.Textf("%d 首歌曲", len(tracks)).Style(
 			s.FontSize(13), s.FontWeight(500), s.FontFeatures("tnum"), s.TextColor(p.muted),

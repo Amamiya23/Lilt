@@ -147,10 +147,10 @@ func (a *app) mobileSongShelf(shelf *qqmusic.SongShelf) {
 			card := ui.ButtonBase().Key(tr.ID).Label(tr.Name).Style(
 				s.Width(132), s.NoShrink(true), s.Direction(s.Vertical), s.Align(s.Stretch), s.Gap(3),
 				s.SnapAlign(s.Start),
-			).Disabled(!tr.Playable()).OnClick(func() { a.playShelfSong(shelf, i) }).OnLongPress(func() {
+			).Disabled(!a.canPlay(tr)).OnClick(func() { a.playShelfSong(shelf, i) }).OnLongPress(func() {
 				a.mobileSongMenu(tr)
 			})
-			if !tr.Playable() {
+			if !a.canPlay(tr) {
 				card.Style(ui.LiveOpacity(0.42))
 			}
 			card.Children(func() {
@@ -358,7 +358,7 @@ func (a *app) mobileDailyCard(width float32) {
 				if ours, _ := a.dailyPlaying(); ours {
 					a.pl.TogglePlay()
 				} else {
-					a.pl.PlayQueue(songs, firstPlayable(songs))
+					a.pl.PlayQueue(songs, 0)
 				}
 			})
 		})

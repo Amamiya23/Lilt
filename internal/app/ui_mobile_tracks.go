@@ -52,11 +52,11 @@ func (a *app) mobileTrack(tracks []qqmusic.Track, i int, playing bool) ui.Elemen
 	row.Children(func() {
 		b := ui.ButtonBase().Label(tr.Name).Style(s.Height(s.Fill), s.Grow(1), s.Basis(0), s.MinWidth(0), s.Align(s.Center), s.Gap(12))
 		if !selectable {
-			b.Disabled(!tr.Playable())
+			b.Disabled(!a.canPlay(tr))
 		} else {
 			b.Checked(selected)
 		}
-		if !tr.Playable() {
+		if !a.canPlay(tr) {
 			b.Style(ui.LiveOpacity(func() float32 {
 				if selecting() {
 					if selected() {
@@ -77,7 +77,7 @@ func (a *app) mobileTrack(tracks []qqmusic.Track, i int, playing bool) ui.Elemen
 				a.toggleSelectIndex(tracks, i)
 				return
 			}
-			if !tr.Playable() {
+			if !a.canPlay(tr) {
 				return
 			}
 			if playing {
@@ -222,7 +222,7 @@ func (a *app) mobileCollection(kind, title, by, url string, songs []qqmusic.Trac
 		secondaryShadow = s.BoxShadow{Y: 2, Blur: 10, Spread: -3, Color: radixInk.Alpha(0.24)}
 	}
 	safe := ui.Current().SafeArea()
-	playable := firstPlayable(songs)
+	playable := a.firstPlayable(songs)
 	ui.Box().Style(s.Width(s.Fill)).Children(func() {
 		ui.Box().Key("mobile-collection-wash").IgnoreInput(true).Style(
 			s.Position(s.Absolute), s.Top(-24), s.Bottom(0), s.Left(-12), s.Right(-12),
@@ -279,7 +279,7 @@ func (a *app) mobileCollection(kind, title, by, url string, songs []qqmusic.Trac
 							s.BorderWidth(1), s.BorderColor(secondaryBorder), s.Shadow(secondaryShadow),
 						)
 					}
-					pill.Disabled(playable < 0 || playable >= len(songs) || !songs[playable].Playable()).OnClick(func() {
+					pill.Disabled(playable < 0).OnClick(func() {
 						if a.pl.Shuffle() != (shuffle == 1) {
 							a.pl.ToggleShuffle()
 						}
@@ -733,7 +733,7 @@ func (a *app) mobileSongSheet() {
 						}
 					}
 				default:
-					if tr.Playable() {
+					if a.canPlay(tr) {
 						action(iconPlayNext, "下一首播放", func() { a.pl.PlayNext(*tr); a.toast = "已设为下一首播放" })
 					}
 					if !isLocalTrack(*tr) {
