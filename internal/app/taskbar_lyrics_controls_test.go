@@ -15,7 +15,6 @@ import (
 func taskbarControlsFixture() (*app, *taskbarLyrics) {
 	a, d := taskbarLyricsViewFixture()
 	a.taskbarLyrics = d
-	a.settings.setProgressEffect(progressStandard)
 	tracks := []qqmusic.Track{
 		{ID: 7, Name: "我们一起听音乐", Artists: []qqmusic.Artist{{Name: "Amamiya"}}, Duration: 200000},
 		{ID: 8, Name: "下一首", Duration: 200000},
@@ -114,6 +113,45 @@ func TestTaskbarLyricsControlsCoverToggle(t *testing.T) {
 				t.Fatal("Escape did not dismiss locally or cover interaction changed playback")
 			}
 		})
+	}
+}
+
+// Opening the flyout during playback used to show a straight track until the wave faded in.
+func TestTaskbarLyricsControlsWaveOnOpen(t *testing.T) {
+	a, d := taskbarControlsFixture()
+	a.settings.setProgressEffect(progressSquiggly)
+	a.settings.TaskbarLyricsMaterial = taskbarMaterialWhite
+	out := audio.NewPlayer(&silence{})
+	defer out.Close()
+	out.SetVolume(0)
+	out.Seek(120 * time.Second)
+	a.pl.Attach(out)
+	cover := ui.NewTester(d.coverView, 34, 34)
+	defer cover.Close()
+	for _, state := range []string{"playing", "reopened", "paused"} {
+		if state == "paused" {
+			a.pl.TogglePlay()
+		}
+		if err := cover.Click("歌曲控制"); err != nil {
+			t.Fatal(err)
+		}
+		panel := ui.NewTester(d.controlsView, taskbarControlsWidth, taskbarControlsHeight)
+		bar := find(t, panel, "播放进度")
+		saveTransitionFrame(t, panel, "taskbar-wave-"+state)
+		img := panel.Image()
+		// Look above the straight stroke over several cycles, independent of phase.
+		wave := false
+		for x := int(bar.X + 30); x < int(bar.Center().X); x++ {
+			if img.RGBAAt(x, int(bar.Center().Y)-4).R < 180 {
+				wave = true
+				break
+			}
+		}
+		panel.Key(0, ui.KeyEscape)
+		panel.Close()
+		if wave != (state != "paused") {
+			t.Errorf("%s: first frame has wave = %t", state, wave)
+		}
 	}
 }
 
@@ -254,6 +292,40 @@ func TestTaskbarLyricsControlsOwnerDismissal(t *testing.T) {
 				t.Fatalf("%s left song controls open or committed the discarded seek", action)
 			}
 		})
+	}
+}
+
+// The glass thumb used to turn the transparent pixels above the track opaque black on Acrylic.
+func TestTaskbarLyricsControlsGlassTransparency(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		a, d := taskbarControlsFixture()
+		a.settings.setProgressEffect(progressGlass)
+		d.controlsOpen = true
+		tt := ui.NewTester(d.controlsView, taskbarControlsWidth, taskbarControlsHeight)
+		defer tt.Close()
+		tt.SetScale(2)
+		tt.SetDark(dark)
+		tt.SetVibrancy(true)
+		bar := find(t, tt, "播放进度")
+		tt.Press(bar.Center(), 0)
+		tt.Advance(350 * time.Millisecond)
+		name := "taskbar-glass-light"
+		if dark {
+			name = "taskbar-glass-dark"
+		}
+		saveTransitionFrame(t, tt, name)
+		img := tt.Image()
+		x, y := int(bar.Center().X*2), int(bar.Center().Y*2)
+		// The played track should also extend above its normal edge inside the lens.
+		if img.RGBAAt(x-10, y-6).A <= img.RGBAAt(x-60, y-6).A {
+			t.Errorf("dark=%v, lens did not magnify the track", dark)
+		}
+		for _, offset := range []int{-10, 10} {
+			if pixel := img.RGBAAt(x, y+offset); pixel.A > 128 {
+				t.Errorf("dark=%v, glass covered the system backdrop at offset %d: %v", dark, offset, pixel)
+			}
+		}
+		tt.Release(bar.Center())
 	}
 }
 

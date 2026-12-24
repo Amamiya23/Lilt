@@ -908,6 +908,45 @@ func TestLyricsWordFrameBudget(t *testing.T) {
 	}
 }
 
+// The mini ring animates only during visible wave playback and its pause transition.
+func TestMobileMiniRingFrames(t *testing.T) {
+	a := queuePopupApp(2)
+	a.mobile = true
+	out := audio.NewPlayer(&silence{})
+	defer out.Close()
+	out.Seek(100 * time.Second)
+	a.pl.Attach(out)
+	tt := ui.NewTester(func() { a.mobileDock(ui.NewSignal(0)) }, 390, 100)
+	defer tt.Close()
+	check := func(state string, active bool) {
+		t.Helper()
+		tt.Frame()
+		tt.Advance(time.Second)
+		if tt.FrameRequested() != active {
+			t.Fatalf("%s: continuous redraw = %v", state, !active)
+		}
+	}
+	check("glass", false)
+	a.settings.setProgressEffect(progressSquiggly)
+	a.refreshView()
+	check("wave", true)
+	tt.SetWindowHidden(true)
+	check("hidden", false)
+	tt.SetWindowHidden(false)
+	check("visible", true)
+	tt.SetReduceMotion(true)
+	check("reduced motion", false)
+	tt.SetReduceMotion(false)
+	check("motion restored", true)
+	a.pl.TogglePlay()
+	tt.Frame()
+	tt.Advance(100 * time.Millisecond)
+	if !tt.FrameRequested() {
+		t.Fatal("pause skipped the transition")
+	}
+	check("paused", false)
+}
+
 // Tab changes keep the sliding indicator alive across refreshes and stop painting at rest.
 func TestMobileDockIdleFrames(t *testing.T) {
 	for _, reduced := range []bool{false, true} {
@@ -1105,7 +1144,7 @@ func TestSquigglyFrameBudget(t *testing.T) {
 	out.Seek(70 * time.Second)
 	a.pl.Attach(out)
 	tt := ui.NewTester(func() {
-		a.scrubber(&a.barScrub, radixSage(false, 5), radixSage(false, 12), 16, style.Color{}).Style(style.Width(400))
+		a.scrubber(&a.barScrub, radixSage(false, 5), radixSage(false, 12), 16).Style(style.Width(400))
 	}, 400, 40)
 	tt.Advance(time.Second)
 	playing := tt.Stats().Frames

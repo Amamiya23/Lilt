@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/audio"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -336,6 +337,183 @@ func TestMobilePlaybackRemembersStage(t *testing.T) {
 				t.Fatal("reopened player showed the cover")
 			}
 		})
+	}
+}
+
+// A touch outside the visible ring can pause with selection haptics, while cancelling leaves playback and haptics alone.
+func TestMobileMiniPlayTouch(t *testing.T) {
+	original := mobileTabHaptic
+	t.Cleanup(func() { mobileTabHaptic = original })
+	for _, effect := range progressEffects {
+		played := 0
+		mobileTabHaptic = func() { played++ }
+		a := queuePopupApp(3)
+		a.mobile = true
+		a.settings.setProgressEffect(effect.id)
+		out := audio.NewPlayer(&silence{})
+		defer out.Close()
+		out.Seek(80 * time.Second)
+		a.pl.Attach(out)
+		tt := ui.NewTester(a.view, 390, 844)
+		defer tt.Close()
+		pt := find(t, tt, "暂停").Center()
+		pt.Y += 22
+		tt.FingerDown(pt)
+		tt.Advance(150 * time.Millisecond)
+		tt.FingerCancel()
+		if !a.pl.Playing() || a.nowPlaying || played != 0 {
+			t.Fatalf("%s: cancelled press changed playback=%v open=%v haptics=%d", effect.id, a.pl.Playing(), a.nowPlaying, played)
+		}
+		tt.FingerDown(pt)
+		tt.FingerUp(pt)
+		if a.pl.Playing() || a.nowPlaying || a.pl.Current().ID != 1 || played != 1 {
+			t.Fatalf("%s: tap outside the ring did not pause with haptic (playing=%v open=%v track=%d haptics=%d)", effect.id, a.pl.Playing(), a.nowPlaying, a.pl.Current().ID, played)
+		}
+	}
+}
+
+// Pressing the play button depresses only the play control without inflating
+// the outer mini-player capsule or moving the cover end, and returns cleanly to rest.
+func TestMobileMiniGlassQuickTap(t *testing.T) {
+	original := mobileTabHaptic
+	t.Cleanup(func() { mobileTabHaptic = original })
+	played := 0
+	mobileTabHaptic = func() { played++ }
+	a := queuePopupApp(2)
+	a.mobile = true
+	a.settings.setProgressEffect(progressGlass)
+	a.settings.setMobileGlassStyle(mobileGlassLiquid)
+	a.pl.Current().Album.PicURL = "cover"
+	seedMobileCover(a, "cover", radixGreen(false, 7))
+	out := audio.NewPlayer(&silence{})
+	defer out.Close()
+	out.Seek(90 * time.Second)
+	a.pl.Attach(out)
+	tt := ui.NewTester(func() {
+		a.pal = paletteFor(ui.Current().Theme())
+		ui.Current().Root().Style(s.Background(a.pal.bg))
+		a.mobileDock(ui.NewSignal(0))
+	}, 390, 100)
+	defer tt.Close()
+	tt.Advance(time.Second)
+	area := find(t, tt, "正在播放")
+	button := find(t, tt, "暂停")
+	rest := tt.Image()
+	coverChanges := func() int {
+		img := tt.Image()
+		changed := 0
+		for y := int(area.Y); y < int(area.Y+area.H); y++ {
+			for x := int(area.X); x < int(area.X)+38; x++ {
+				if img.RGBAAt(x, y) != rest.RGBAAt(x, y) {
+					changed++
+				}
+			}
+		}
+		return changed
+	}
+	tt.FingerDown(button.Center())
+	tt.Advance(85 * time.Millisecond)
+	heldImg := tt.Image()
+	if coverDiff := coverChanges(); coverDiff != 0 || find(t, tt, "暂停") != button || find(t, tt, "正在播放") != area {
+		t.Fatalf("pressing play moved the cover end or touch targets (coverDiff=%d)", coverDiff)
+	}
+	buttonDiff := 0
+	for y := int(button.Y); y < int(button.Y+button.H); y++ {
+		for x := int(button.X); x < int(button.X+button.W); x++ {
+			if heldImg.RGBAAt(x, y) != rest.RGBAAt(x, y) {
+				buttonDiff++
+			}
+		}
+	}
+	if buttonDiff < 20 {
+		t.Fatalf("play button did not visibly depress on press (buttonDiff=%d)", buttonDiff)
+	}
+	tt.FingerUp(button.Center())
+	if a.pl.Playing() || a.nowPlaying || played != 1 {
+		t.Fatalf("tap did not pause immediately with haptic: playing=%v open=%v haptics=%d", a.pl.Playing(), a.nowPlaying, played)
+	}
+	tt.Advance(time.Second)
+	if coverDiffAfter := coverChanges(); coverDiffAfter != 0 || tt.FrameRequested() {
+		t.Fatalf("mini player did not stay clean and return to rest after release (coverDiff=%d, frameRequested=%v)", coverDiffAfter, tt.FrameRequested())
+	}
+}
+
+// Switching between liquid glass and squiggly progress effects preserves mini-player
+// layout bounds, animates wave extremes cleanly, and restores exact glass rendering.
+func TestMobileMiniProgressEffectSwitch(t *testing.T) {
+	a := queuePopupApp(2)
+	a.mobile = true
+	a.settings.setMobileGlassStyle(mobileGlassLiquid)
+	a.settings.setProgressEffect(progressGlass)
+	out := audio.NewPlayer(&silence{})
+	defer out.Close()
+	out.Seek(90 * time.Second)
+	a.pl.Attach(out)
+	tt := ui.NewTester(func() {
+		a.pal = paletteFor(ui.Current().Theme())
+		ui.Current().Root().Style(s.Background(a.pal.bg))
+		a.mobileDock(ui.NewSignal(0))
+	}, 390, 100)
+	defer tt.Close()
+	tt.Advance(time.Second)
+	glassArea := find(t, tt, "正在播放")
+	glassButton := find(t, tt, "暂停")
+	glassImg := tt.Image()
+
+	a.settings.setProgressEffect(progressSquiggly)
+	a.refreshView()
+	tt.Advance(time.Second)
+	wavyArea := find(t, tt, "正在播放")
+	wavyButton := find(t, tt, "暂停")
+	if wavyArea != glassArea || wavyButton != glassButton {
+		t.Fatalf("switching to squiggly shifted layout: area %v->%v button %v->%v", glassArea, wavyArea, glassButton, wavyButton)
+	}
+	if !tt.FrameRequested() {
+		t.Fatal("playing squiggly ring stopped animating")
+	}
+
+	// The track used to lose most of its contrast as soon as playback started.
+	// Compare the unplayed left edge, away from both ends and the moving wave.
+	leftEdge := func() int {
+		img := tt.Image()
+		x, y := int(wavyButton.X), int(wavyButton.Center().Y)
+		contrast := 0
+		for i := 0; i < 5; i++ {
+			contrast += 255 - int(img.RGBAAt(x+i, y).G)
+		}
+		return contrast
+	}
+	dur := a.pl.Duration()
+	var initial int
+	for _, frac := range []float64{0, .05, .94, 1} {
+		out.Seek(time.Duration(float64(dur) * frac))
+		a.refreshView()
+		tt.Frame()
+		if frac == 0 {
+			initial = leftEdge()
+		} else if frac == .05 && leftEdge() < initial/2 {
+			t.Fatal("unplayed ring faded at the start of playback")
+		}
+	}
+	tt.SetReduceMotion(true)
+	tt.Frame()
+	tt.Advance(time.Second)
+	if tt.FrameRequested() {
+		t.Fatal("reduced motion kept requesting wavy ring frames")
+	}
+	tt.SetReduceMotion(false)
+
+	// Switching back to glass restores identical pixels and stops continuous redraws.
+	out.Seek(90 * time.Second)
+	a.settings.setProgressEffect(progressGlass)
+	a.refreshView()
+	tt.Advance(time.Second)
+	if tt.FrameRequested() {
+		t.Fatal("glass mode kept requesting continuous frames after switch")
+	}
+	restored := tt.Image()
+	if restored.Bounds() != glassImg.Bounds() || string(restored.Pix) != string(glassImg.Pix) {
+		t.Fatal("switching squiggly back to glass altered liquid glass rendering")
 	}
 }
 
@@ -1522,6 +1700,36 @@ func TestMobileSettingsBackdropSwitch(t *testing.T) {
 	tt.Frame()
 	if a.settings.backdropStyle() != backdropStill {
 		t.Fatalf("backdrop = %q after turning flow off", a.settings.backdropStyle())
+	}
+}
+
+// Mobile playback uses the shared glass default and saves a wave selection independently of the dock.
+func TestMobileProgressEffectSettings(t *testing.T) {
+	a := catalogApp()
+	a.mobile = true
+	a.route = route{page: pageSettings}
+	a.settings.path = filepath.Join(t.TempDir(), "settings.json")
+	tt := ui.NewTester(a.view, 390, 800)
+	tt.Advance(time.Second)
+	if a.settings.progressEffect() != progressGlass {
+		t.Fatalf("mobile default = %q", a.settings.progressEffect())
+	}
+	if err := tt.Click("选择进度条特效"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("波浪"); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(a.settings.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var restored settings
+	if err := json.Unmarshal(b, &restored); err != nil {
+		t.Fatal(err)
+	}
+	if restored.progressEffect() != progressSquiggly || restored.mobileGlassStyle() != mobileGlassLiquid {
+		t.Fatalf("restored progress %q, dock %q", restored.progressEffect(), restored.mobileGlassStyle())
 	}
 }
 

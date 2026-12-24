@@ -803,7 +803,11 @@ func (a *app) mobileTransport(m *mobileTrackMotion, mode *ui.Signal[int], spacin
 		bottom := max(lerp(28, 22, k)-safe.Get().Bottom, lerp(16, 8, k))
 		return s.Padding(0, 28, bottom, 28)
 	}), s.NoShrink(true)).Children(func() {
-		_, position := a.scrubberWithPosition(&a.npScrub, white.Alpha(.28), white, 38, s.Transparent)
+		bar, position := a.scrubberWithPosition(&a.npScrub, white.Alpha(.28), white, 38)
+		// Give the 38 DIP track a 56 DIP touch target without moving the clocks.
+		// Capture both axes so vertical drift cannot cancel a seek. Rigid zero
+		// bounds keep the track fixed while SliderBase reads only the finger's X.
+		bar.Style(s.HitSlopY(9)).Draggable(nil, ui.DraggableOptions{Bounds: &ui.Rect{}, Rigid: true})
 		ui.Row().Style(s.Justify(s.SpaceBetween), s.TextColor(white.Alpha(.8)), s.FontSize(12), s.FontFeatures("tnum")).Children(func() {
 			ui.Text(func() string { return clock(position()) })
 			ui.Text(func() string { a.viewRevision(); return "−" + clock(max(0, pl.Duration()-position())) })

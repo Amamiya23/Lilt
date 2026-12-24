@@ -686,6 +686,63 @@ func mobilePlayerTester(a *app, mode *ui.Signal[int]) *ui.Tester {
 	return tt
 }
 
+// A finger drifting vertically or reversing near its start used to cancel the seek preview.
+func TestMobileScrubTouchCapture(t *testing.T) {
+	for _, effect := range progressEffects {
+		t.Run(effect.id, func(t *testing.T) {
+			a := mobileArtPlayerApp(2)
+			a.settings.setProgressEffect(effect.id)
+			a.pl.Seek(50 * time.Second)
+			tt := mobilePlayerTester(a, ui.NewSignal(0))
+			defer tt.Close()
+			r := find(t, tt, "播放进度")
+			point := func(fraction, dy float32) ui.Point {
+				return ui.Point{X: r.X + fraction*r.W, Y: r.Center().Y + dy}
+			}
+			tt.FingerDown(point(.25, 12))
+			tt.FingerMove(point(.27, 38))
+			tt.FingerMove(point(.75, 64))
+			if !tt.HasExactText("2:30") || a.pl.Position() != 50*time.Second {
+				t.Fatal("diagonal drag lost its preview or sought before release")
+			}
+			tt.FingerMove(point(.25, -55))
+			end := point(.5, -70)
+			tt.FingerMove(end)
+			tt.FingerUp(end)
+			if a.pl.Position() != 100*time.Second || a.pl.Playing() {
+				t.Fatalf("release after reversal: position %v, playing %v", a.pl.Position(), a.pl.Playing())
+			}
+			tt.FingerDown(point(.5, 0))
+			tt.FingerMove(point(.75, 50))
+			tt.FingerCancel()
+			if a.pl.Position() != 100*time.Second || !tt.HasExactText("1:40") || a.npScrub.held {
+				t.Fatal("system cancellation did not restore the original position")
+			}
+		})
+	}
+}
+
+// A glass scrub can start above or below the visible track without changing the layout.
+func TestMobileGlassScrubTouchArea(t *testing.T) {
+	a := mobileArtPlayerApp(2)
+	a.settings.setProgressEffect(progressGlass)
+	tt := mobilePlayerTester(a, ui.NewSignal(0))
+	defer tt.Close()
+	r := find(t, tt, "播放进度")
+	for i, dy := range []float32{-23, 23} {
+		fraction := float32(.25 + .5*float32(i))
+		p := ui.Point{X: r.X + r.W*fraction, Y: r.Center().Y + dy}
+		tt.FingerDown(p)
+		if !a.npScrub.held {
+			t.Errorf("missed press at %g from the track", dy)
+		}
+		tt.FingerUp(p)
+		if a.pl.Position() != time.Duration(50+100*i)*time.Second || find(t, tt, "播放进度") != r {
+			t.Errorf("tap at %g: position %v or track bounds changed", dy, a.pl.Position())
+		}
+	}
+}
+
 func mobileLyricTestLines(translated bool) []lyrics.Line {
 	if translated {
 		pairs := [][2]string{

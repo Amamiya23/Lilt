@@ -782,9 +782,7 @@ func Run() error {
 	mygo.App.WhenReady(func() {
 		a.settings = loadSettings()
 		a.loadRecent()
-		if mobile {
-			a.prepareMobile()
-		} else {
+		if !mobile {
 			a.prepareDesktop()
 		}
 		a.applyAppearance()

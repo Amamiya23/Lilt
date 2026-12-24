@@ -257,25 +257,35 @@ func TestSidebarMaterialSettings(t *testing.T) {
 	}
 }
 
-// Choosing a progress effect from the dropdown saves it across launches and replaces the old smoke-only choice.
+// Existing wave choices survive upgrades and retired effects fall back to glass.
+func TestProgressEffectMigration(t *testing.T) {
+	for _, saved := range []string{
+		`{}`, `{"smoke":true}`, `{"progressEffect":"standard"}`, `{"progressEffect":"smoke"}`,
+		`{"progressEffect":""}`, `{"progressEffect":"unknown"}`,
+	} {
+		s := defaultSettings()
+		if err := json.Unmarshal([]byte(saved), &s); err != nil {
+			t.Fatal(err)
+		}
+		if got := s.progressEffect(); got != progressGlass {
+			t.Fatalf("%s resolved to %q, want %q", saved, got, progressGlass)
+		}
+	}
+	if got := (settings{ProgressEffect: "squiggly"}).progressEffect(); got != progressSquiggly {
+		t.Fatalf("saved wave resolved to %q", got)
+	}
+}
+
+// Choosing a progress effect in settings persists across launches.
 func TestProgressEffectSettings(t *testing.T) {
 	a := newTestApp()
 	a.settings = defaultSettings()
-	a.settings.setVolumeBalance(volumeBalanceHigh)
-	if err := json.Unmarshal([]byte("{\"smoke\":true}"), &a.settings); err != nil {
-		t.Fatal(err)
-	}
-	if got := a.settings.progressEffect(); got != progressSmoke {
-		t.Fatalf("old smoke setting selects %q, want %q", got, progressSmoke)
-	}
 	a.settings.path = filepath.Join(t.TempDir(), "settings.json")
 	tt := ui.NewTester(a.settingsView, 560, 2000)
 	tt.Frame()
 	for _, choice := range []struct{ label, effect string }{
 		{"波浪", progressSquiggly},
-		{"标准", progressStandard},
-		{"烟雾", progressSmoke},
-		{"波浪", progressSquiggly},
+		{"液态玻璃", progressGlass},
 	} {
 		if err := tt.Click("选择进度条特效"); err != nil {
 			t.Fatal(err)
@@ -297,9 +307,6 @@ func TestProgressEffectSettings(t *testing.T) {
 		}
 		if got := restored.progressEffect(); got != choice.effect {
 			t.Fatalf("after choosing %q, restored effect = %q, want %q", choice.label, got, choice.effect)
-		}
-		if restored.Smoke != (choice.effect == progressSmoke) {
-			t.Fatalf("after choosing %q, saved smoke compatibility = %t", choice.label, restored.Smoke)
 		}
 	}
 }

@@ -61,11 +61,7 @@ type settings struct {
 	MobileGlassStyle string `json:"mobileGlassStyle,omitempty"`
 	// SidebarMaterial selects solid or the platform's available translucent materials.
 	SidebarMaterial string `json:"sidebarMaterial,omitempty"`
-	// Smoke makes the progress bars comets trailing smoke as music plays,
-	// for a few percent of a core: the listener turns it on.
-	Smoke bool `json:"smoke"`
-	// ProgressEffect selects the progress bar's look. Empty keeps the old
-	// Smoke choice when reading settings saved before the effect selector.
+	// ProgressEffect styles playback progress and the Now Playing volume slider.
 	ProgressEffect string `json:"progressEffect,omitempty"`
 	// LyricsStage shows lyrics on the stage, Folia's style, in Now
 	// Playing, rather than scrolling.
@@ -117,7 +113,7 @@ type settings struct {
 }
 
 func defaultSettings() settings {
-	return settings{NotchActivity: true, Quality: "exhigh", Appearance: "system", SidebarMaterial: "acrylic", Volume: 0.8, PlaybackFade: true, Normalize: true, AppIcon: "dock-and-menubar", CacheMB: 2048}
+	return settings{NotchActivity: true, Quality: "exhigh", Appearance: "system", SidebarMaterial: "acrylic", ProgressEffect: progressGlass, Volume: 0.8, PlaybackFade: true, Normalize: true, AppIcon: "dock-and-menubar", CacheMB: 2048}
 }
 
 func (s settings) autoCheckUpdates() bool {
@@ -155,31 +151,25 @@ func (s *settings) setVolumeBalance(mode string) {
 }
 
 const (
-	progressStandard = "standard"
-	progressSmoke    = "smoke"
 	progressSquiggly = "squiggly"
+	progressGlass    = "glass"
 )
 
 var progressEffects = []struct{ id, label string }{
-	{progressStandard, "标准"},
-	{progressSmoke, "烟雾"},
+	{progressGlass, "液态玻璃"},
 	{progressSquiggly, "波浪"},
 }
 
 func (s settings) progressEffect() string {
-	switch s.ProgressEffect {
-	case progressStandard, progressSmoke, progressSquiggly:
-		return s.ProgressEffect
+	if s.ProgressEffect == progressSquiggly {
+		return progressSquiggly
 	}
-	if s.Smoke {
-		return progressSmoke
-	}
-	return progressStandard
+	// Unset and retired standard/smoke choices use the new default.
+	return progressGlass
 }
 
 func (s *settings) setProgressEffect(effect string) {
 	s.ProgressEffect = effect
-	s.Smoke = effect == progressSmoke
 }
 
 const (
@@ -268,6 +258,7 @@ func loadSettings() settings {
 		s.path = path
 		s.readLegacyUpdateSettings()
 	}
+	s.ProgressEffect = s.progressEffect()
 	s.normalizeLyrics()
 	return s
 }

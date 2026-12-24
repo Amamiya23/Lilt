@@ -5,12 +5,6 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func (a *app) prepareMobile() {
-	if a.settings.ProgressEffect == "" && !a.settings.Smoke {
-		a.settings.setProgressEffect(progressSquiggly)
-	}
-}
-
 func (a *app) startMobile() {
 	a.win = mygo.NewWindow(mygo.WindowOptions{
 		Title:           mygo.App.Name(),

@@ -57,7 +57,7 @@ func TestNotchLyricsFollowPausedSeek(t *testing.T) {
 	n := &notch{a: a, w0: 200, h0: 32, winW: notchOpenW + 60, winH: 32 + notchOpenH + 30}
 	a.notch = n
 	main := ui.NewTester(func() {
-		a.scrubber(&a.barScrub, white, white, 14, s.Color{}).Style(s.Width(400))
+		a.scrubber(&a.barScrub, white, white, 14).Style(s.Width(400))
 	}, 400, 40)
 	compact := ui.NewTester(n.view, float32(n.winW), float32(n.winH))
 	main.Advance(time.Second)

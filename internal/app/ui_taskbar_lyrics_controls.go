@@ -1,14 +1,69 @@
 package app
 
 import (
+	"math"
+	"sync"
+
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/shader"
+
 	"lilt/internal/qqmusic"
 )
 
 type taskbarControlsTrack struct {
 	id  int64
 	mid string
+}
+
+// Acrylic is composited after the flyout. glass.Effect only samples RGB
+// and returns opaque pixels, so clear areas of the window would turn black.
+// MyGo's shader backdrop retains all four premultiplied channels.
+var taskbarLens = sync.OnceValue(func() *shader.Shader {
+	return shader.MustCompile(`package main
+
+var Lift float
+var Light vec2
+var Rim float
+
+func Fragment(dst vec4, pos vec2) vec4 {
+	halfSize := rectSize() * 0.5
+	r := halfSize.y
+	q := pos - halfSize
+	end := halfSize.x - r
+	q.x -= clamp(q.x, -end, end)
+	d := length(q)
+	n := q / max(d, 0.001)
+	// Bend the sampled track towards the capsule axis, most at the rim.
+	u := min(1.0, d/r)
+	c := backdropSample(pos - q*(0.40*Lift*u))
+	// The track is already behind the lens. Add just the extra coverage
+	// from magnification, or translucent tracks would darken twice.
+	base := backdropSample(pos)
+	if base.a < 0.999 {
+		added := clamp((c.a-base.a)/(1.0-base.a), 0.0, 1.0)
+		c = c * (added/max(c.a, 0.001))
+	}
+	edge := max(r-d, 0.0) / max(0.8, 1.0/pixelScale())
+	shine := Rim * Lift * exp(-edge*edge)
+	light := abs(dot(n, Light))
+	return c*(1.0-shine) + vec4(light, light, light, 1.0)*shine
+}
+`)
+})
+
+func paintTaskbarLens(p *ui.Painter, box ui.Rect, lift, travel float32) {
+	sin, cos := math.Sincos(.32 - .48*float64(travel))
+	rim := float32(.38)
+	if p.Preferences().HighContrast {
+		rim = .85
+	}
+	taskbarLens().Draw(p, box, shader.Options{
+		Radius: box.H / 2,
+		Uniforms: map[string]any{
+			"Lift": lift, "Light": [2]float32{float32(sin), float32(cos)}, "Rim": rim,
+		},
+	})
 }
 
 // controlsView is a small player above the taskbar cover, independent of the main window.
@@ -29,6 +84,10 @@ func (d *taskbarLyrics) controlsView() {
 	c.Root().Style(s.Background(func() s.Color {
 		d.observeView()
 		if d.a.settings.TaskbarLyricsMaterial != taskbarMaterialWhite && c.Vibrancy().Get() {
+			// Bright content behind dark Acrylic can wash out the small clocks.
+			if themeDark.Get() {
+				return radixBlack(5)
+			}
 			return s.Transparent
 		}
 		return radixGray(themeDark.Get(), 2)
@@ -51,7 +110,7 @@ func (d *taskbarLyrics) controlsView() {
 			return
 		}
 		// A new track or a newly opened player starts with no held scrub.
-		d.scrub = scrubState{}
+		d.scrub = scrubState{surface: taskbarSlider}
 		d.controlsBody(layout.dark)
 	})
 }
@@ -60,6 +119,9 @@ func (d *taskbarLyrics) controlsBody(dark bool) {
 	a, pl := d.a, d.a.pl
 	p := paletteForDark(dark)
 	text, muted := radixGray(dark, 12), radixGray(dark, 11)
+	if dark {
+		muted = text.Alpha(.86)
+	}
 	surface := playerSurface
 	if !dark {
 		surface = playerLightSurface
@@ -105,19 +167,14 @@ func (d *taskbarLyrics) controlsBody(dark bool) {
 			ui.Row().Style(s.NoShrink(true), s.Gap(8), s.Align(s.Center)).Children(func() {
 				iconButton(iconPrev, 18, text, "上一首", surface).Style(s.Width(28), s.Height(28), s.NoShrink(true)).
 					OnClick(func() { pl.Prev(); a.redraw() })
-				ui.Show(playing, func() {
-					playButton(true, 20, text, surface).Style(s.Width(36), s.Height(36), s.NoShrink(true)).
-						OnClick(func() { pl.TogglePlay(); a.redraw() })
-				}, func() {
-					playButton(false, 20, text, surface).Style(s.Width(36), s.Height(36), s.NoShrink(true)).
-						OnClick(func() { pl.TogglePlay(); a.redraw() })
-				})
+				playButtonFor(playing, 20, text, surface).Style(s.Width(36), s.Height(36), s.NoShrink(true)).
+					OnClick(func() { pl.TogglePlay(); a.redraw() })
 				iconButton(iconNext, 18, text, "下一首", surface).Style(s.Width(28), s.Height(28), s.NoShrink(true)).
 					OnClick(func() { pl.Next(); a.redraw() })
 			})
 		})
 		ui.Column().Style(s.Gap(0)).Children(func() {
-			slider, position := a.scrubberWithPosition(&d.scrub, radixGray(dark, 8), p.text.Alpha(0.75), 14, p.accent)
+			slider, position := a.scrubberWithPosition(&d.scrub, text.Alpha(.14), p.text.Alpha(0.75), 14)
 			slider.Style(s.Width(s.Fill))
 			ui.Row().Style(s.Height(14), s.Justify(s.SpaceBetween), s.TextColor(muted)).Children(func() {
 				ui.Text(func() string { return clock(position()) }).Style(s.FontSize(11.5), s.FontFeatures("tnum"))

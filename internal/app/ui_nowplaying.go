@@ -379,17 +379,17 @@ func (a *app) nowPlayingView() {
 						if parts.track != nil {
 							color := ui.Untrack(accent)
 							a.stage(parts.track, color)
-							a.stageBar(parts.track, parts.art, color)
+							a.stageBar(parts.track, parts.art)
 						}
 					})
 				case paneWall:
 					ui.DynamicOn(content.Get, func(parts composition) {
 						if parts.track != nil {
-							a.wallPane(parts.track, parts.art, ui.Untrack(accent), w, h, pointerIn)
+							a.wallPane(parts.track, parts.art, w, h, pointerIn)
 						}
 					})
 				default:
-					a.nowPlayingBody(track, pane, accent, w, h)
+					a.nowPlayingBody(track, pane, w, h)
 				}
 			})
 		})
@@ -397,7 +397,7 @@ func (a *app) nowPlayingView() {
 	})
 }
 
-func (a *app) nowPlayingBody(track func() *qqmusic.Track, selectedPane func() int, accent func() mygostyle.Color, w, h float32) {
+func (a *app) nowPlayingBody(track func() *qqmusic.Track, selectedPane func() int, w, h float32) {
 	pl := a.pl
 
 	coverSize := max(48, npCoverSize(w, h))
@@ -429,9 +429,9 @@ func (a *app) nowPlayingBody(track func() *qqmusic.Track, selectedPane func() in
 					a.songMenu(tr, 22, white.Alpha(0.7), mediaSurface).Style(mygostyle.Margin(0, -8, 0, 0))
 				})
 			})
-			ui.DynamicOn(accent, func(color mygostyle.Color) {
-				a.npRise(a.scrubber(&a.npScrub, white.Alpha(0.18), white.Alpha(0.9), 16, color.Mix(white, 0.35)), 2)
-			})
+			// Borrow space from the track title's bottom margin to clear the quality badge.
+			a.npRise(a.scrubber(&a.npScrub, white.Alpha(0.18), white.Alpha(0.9), 16), 2).
+				Style(mygostyle.When(a.wavyProgress, mygostyle.Margin(-5, 0, 5, 0)))
 			a.npRise(ui.Row().Style(mygostyle.Height(16), mygostyle.Align(mygostyle.Center)), 2).Children(func() {
 				ui.Text(func() string { return clock(position.Get()) }).Style(mygostyle.FontSize(11), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(white.Alpha(0.5)))
 				ui.Spacer()
@@ -450,7 +450,7 @@ func (a *app) nowPlayingBody(track func() *qqmusic.Track, selectedPane func() in
 				a.transport(white, white.Alpha(0.42), white, 28, mediaSurface)
 			})
 			a.npRise(ui.Row().Style(mygostyle.Justify(mygostyle.Center)), 4).Children(func() {
-				a.volumeSlider(white.Alpha(0.7), white.Alpha(0.18), 180, mediaSurface)
+				a.volumeSlider(white.Alpha(0.7), white.Alpha(0.15), 180, mediaSurface)
 			})
 		})
 
@@ -781,12 +781,12 @@ func qualityBadge(st *qqmusic.Stream) {
 
 // stageBar is the slim bar along the foot of the stage: what plays, where
 // it is, and the controls.
-func (a *app) stageBar(tr *qqmusic.Track, art *artwork, accent mygostyle.Color) {
+func (a *app) stageBar(tr *qqmusic.Track, art *artwork) {
 	c := ui.Current()
 	pl := a.pl
 	position := a.playbackPosition()
 	ui.Column().Style(mygostyle.Padding(0, 48, 28, 48), mygostyle.Gap(10)).Children(func() {
-		a.npRise(a.scrubber(&a.npScrub, white.Alpha(0.18), white.Alpha(0.9), 14, accent.Mix(white, 0.35)), 2)
+		a.npRise(a.scrubber(&a.npScrub, white.Alpha(0.18), white.Alpha(0.9), 14), 2)
 		ui.Row().Style(mygostyle.Gap(14), mygostyle.Align(mygostyle.Center)).Children(func() {
 			ui.Row().Style(mygostyle.Grow(1), mygostyle.Basis(0), mygostyle.MinWidth(0), mygostyle.Gap(12), mygostyle.Align(mygostyle.Center)).Children(func() {
 				if bmp := bitmap(art); bmp != nil {

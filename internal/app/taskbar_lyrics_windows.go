@@ -14,6 +14,14 @@ import (
 	"unsafe"
 )
 
+// Keep the system's rounded corners and shadow without the flyout's
+// contrasting one-pixel frame. Older Windows ignores this attribute.
+func styleTaskbarControls(w *mygo.Window) {
+	border := uint32(0xFFFFFFFE) // DWMWA_COLOR_NONE
+	dwm := syscall.NewLazyDLL("dwmapi.dll").NewProc("DwmSetWindowAttribute")
+	dwm.Call(w.NativeHandle(), 34, uintptr(unsafe.Pointer(&border)), 4) // DWMWA_BORDER_COLOR
+}
+
 var (
 	taskbarUser32   = syscall.NewLazyDLL("user32.dll")
 	taskbarOle32    = syscall.NewLazyDLL("ole32.dll")

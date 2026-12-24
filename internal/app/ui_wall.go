@@ -94,7 +94,7 @@ func (l wallLayout) shows(i int, off ui.Point, w, h, top, foot float32) bool {
 
 // wallPane fills Now Playing with the wall, the song playing over it and
 // the controls along its foot.
-func (a *app) wallPane(tr *qqmusic.Track, art *artwork, accent s.Color, w, h float32, pointerIn func() bool) {
+func (a *app) wallPane(tr *qqmusic.Track, art *artwork, w, h float32, pointerIn func() bool) {
 	// The song starts below the shared top bar.
 	top := topBar() + 6
 	songH := min(max(h*0.36, 200), 320)
@@ -122,7 +122,7 @@ func (a *app) wallPane(tr *qqmusic.Track, art *artwork, accent s.Color, w, h flo
 			a.backdropOver(p, ui.Rect{W: w, H: h}, r, func(t float32) float32 { return 0.7 * smoothstep(0, 0.9, t) })
 		})
 	a.wallSong(tr, art, top, songH)
-	a.wallBar(accent)
+	a.wallBar()
 }
 
 // wallSong is the song playing, over the wall: its cover, which breathes
@@ -461,11 +461,11 @@ func (a *app) wallTile(tr *qqmusic.Track, i int, x float32, playing, hovered, pr
 
 // wallBar is the controls along the foot of the wall: where the song is,
 // and the transport between how far it has gone and how far it has left.
-func (a *app) wallBar(accent s.Color) {
+func (a *app) wallBar() {
 	pl := a.pl
 	position := a.playbackPosition()
 	a.npRise(ui.Column().Key("wall-bar"), 3).Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0), s.Padding(0, 48, 24, 48), s.Gap(10)).Children(func() {
-		a.scrubber(&a.npScrub, white.Alpha(0.18), white.Alpha(0.9), 14, accent.Mix(white, 0.35))
+		a.scrubber(&a.npScrub, white.Alpha(0.18), white.Alpha(0.9), 14)
 		ui.Row().Style(s.Gap(14), s.Align(s.Center)).Children(func() {
 			ui.Row().Style(s.Grow(1), s.Basis(0), s.MinWidth(0)).Children(func() {
 				ui.Text(func() string { return clock(position.Get()) }).Style(s.FontSize(11.5), s.FontFeatures("tnum"), s.TextColor(white.Alpha(0.5)))

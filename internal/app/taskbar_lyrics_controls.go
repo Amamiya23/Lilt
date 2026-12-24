@@ -144,6 +144,7 @@ func (d *taskbarLyrics) toggleControls() {
 	})
 	w.OnReadyToShow(func() {
 		if d.controls == w && d.controlsOpen && d.visible && !d.a.quitting {
+			styleTaskbarControls(w)
 			w.Show()
 		}
 	})

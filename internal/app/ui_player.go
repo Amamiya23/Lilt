@@ -13,94 +13,138 @@ import (
 	"lilt/internal/qqmusic"
 )
 
-// scrubState is a progress bar's own: the value dragged, while it is, and
-// the levels of the music its smoke follows.
 type scrubState struct {
-	// held is set while the pointer pressed on the bar is down, wherever
-	// it has gone since: Pressed is false off the bar, which is thin.
-	held   bool
-	active bool // dragged since the last frame, to seek once let go
-	level  barState
+	held    bool // pointer remains captured even outside the thin bar
+	active  bool
+	surface sliderSurface
 }
 
 func secs(s float64) time.Duration { return time.Duration(s * float64(time.Second)) }
 
-// scrubber shows how far the track is, and seeks where it is dragged or
-// clicked: the bar thickens under the pointer, and its knob shows. With a
-// smoke color, the bar is a comet while music plays: what has played is a
-// streak brightening to the playhead, which glows and trails smoke that
-// rises and fades, thicker as the music is louder.
-func (a *app) scrubber(st *scrubState, track, fill style.Color, height float32, smoke style.Color) ui.Element {
-	slider, _ := a.scrubberWithPosition(st, track, fill, height, smoke)
+type sliderSurface uint8
+
+const (
+	playbackSlider sliderSurface = iota
+	volumeSliderSurface
+	taskbarSlider
+)
+
+// Reserve room for the full wave even while paused, so playback never moves the controls.
+func (a *app) wavyProgress() bool {
+	a.viewRevision()
+	return a.settings.progressEffect() == progressSquiggly
+}
+
+// Horizontal sliders share pointer feedback, but only playback previews a
+// value before committing it. Each mounted slider has its own motion.
+type sliderFeedback struct {
+	effect             *ui.Memo[string]
+	dragging           *ui.Signal[bool]
+	hot, press, travel *ui.Animated
+	surface            sliderSurface
+	waveform           seekWave
+}
+
+func (a *app) sliderFeedback(s ui.Element, surface sliderSurface) *sliderFeedback {
+	dragging, hover := ui.NewSignal(false), ui.NewSignal(false)
+	effect := ui.NewMemo(func() string {
+		a.viewRevision()
+		return a.settings.progressEffect()
+	})
+	// Only lens deformation follows the spring. Values follow the pointer directly.
+	travel := ui.NewAnimated(0, ui.Animation{Spring: ui.SpringOptions{Duration: 185 * time.Millisecond, Bounce: .14}})
+	s.OnHover(hover.Set).OnPointer(func(ev ui.PointerEvent) {
+		switch ev.Kind {
+		case ui.PointerPress:
+			if ev.Button == 0 {
+				if effect.Peek() == progressGlass {
+					travel.Jump(ev.X)
+					travel.Stop()
+				}
+				dragging.Set(true)
+			}
+		case ui.PointerMove:
+			if dragging.Peek() && effect.Peek() == progressGlass {
+				travel.Set(ev.X)
+			}
+		case ui.PointerRelease, ui.PointerCancel:
+			dragging.Set(false)
+		}
+	})
+	hot := ui.AnimateTo(func() float32 {
+		return b2f((surface == volumeSliderSurface || effect.Get() == progressSquiggly) && (hover.Get() || dragging.Get() || s.FocusVisible()))
+	}, ui.Snappy)
+	press := ui.AnimateTo(func() float32 {
+		return b2f(dragging.Get())
+	}, ui.Animation{Spring: ui.SpringOptions{Duration: 290 * time.Millisecond, Bounce: .28}})
+	ui.Effect(func() {
+		effect.Get()
+		hot.Get()
+		press.Get()
+		travel.Get()
+		s.Repaint()
+	})
+	return &sliderFeedback{effect: effect, dragging: dragging, hot: hot, press: press, travel: travel,
+		surface: surface, waveform: seekWave{origin: ui.Current().Now()}}
+}
+
+func (f *sliderFeedback) draw(p *ui.Painter, r ui.Rect, fraction, amplitude, buffered float32, track, fill style.Color) bool {
+	head := r.X + r.W*clamp01(fraction)
+	if f.effect.Peek() == progressSquiggly {
+		if f.surface == volumeSliderSurface {
+			// A shorter handle inside the full hit area. Only playback flows.
+			r.Y += (r.H - 17) / 2
+			r.H = 17
+		}
+		return f.waveform.draw(p, r, head, f.hot.Peek(), amplitude, f.press.Peek(), track, fill)
+	}
+	f.drawGlass(p, r, head, buffered, track, fill)
+	return false
+}
+
+func (a *app) scrubber(st *scrubState, track, fill style.Color, height float32) ui.Element {
+	slider, _ := a.scrubberWithPosition(st, track, fill, height)
 	return slider
 }
 
-func (a *app) scrubberWithPosition(st *scrubState, track, fill style.Color, height float32, smoke style.Color) (ui.Element, func() time.Duration) {
-	return a.scrubberWithClock(st, track, fill, height, smoke, nil)
+func (a *app) scrubberWithPosition(st *scrubState, track, fill style.Color, height float32) (ui.Element, func() time.Duration) {
+	return a.scrubberWithClock(st, track, fill, height, nil)
 }
 
-func (a *app) scrubberWithClock(st *scrubState, track, fill style.Color, height float32, smoke style.Color, position *ui.Signal[time.Duration]) (ui.Element, func() time.Duration) {
+func (a *app) scrubberWithClock(st *scrubState, track, fill style.Color, height float32, position *ui.Signal[time.Duration]) (ui.Element, func() time.Duration) {
 	c := ui.Current()
 	pl := a.pl
 	value := ui.NewSignal(pl.Position().Seconds())
-	dragging, hover := ui.NewSignal(false), ui.NewSignal(false)
 	s := ui.SliderBase(value, 0, func() float64 {
 		a.viewRevision()
 		return max(1, pl.Duration().Seconds())
-	}).Style(style.Height(height), style.Cursor(style.CursorPointer)).FocusRing(false).Label("播放进度")
+	}).Style(style.Height(height), style.Radius(5), style.Cursor(style.CursorPointer)).
+		FocusRingOffset(0).FocusRingColor(fill).Label("播放进度")
+	feedback := a.sliderFeedback(s, st.surface)
 	seek := func() { pl.Seek(secs(min(value.Peek(), max(0, pl.Duration().Seconds()-1)))) }
 	s.OnPointer(func(ev ui.PointerEvent) {
 		switch ev.Kind {
 		case ui.PointerPress:
 			if ev.Button == 0 {
 				st.active, st.held = true, true
-				dragging.Set(true)
 			}
 		case ui.PointerRelease:
-			if dragging.Peek() {
+			if st.held {
 				st.active, st.held = false, false
-				dragging.Set(false)
 				seek()
 			}
 		case ui.PointerCancel:
 			st.active, st.held = false, false
-			dragging.Set(false)
 			value.Set(pl.Position().Seconds())
 		}
 	})
 	s.OnChange(func() {
-		if !dragging.Peek() {
+		if !feedback.dragging.Peek() {
 			seek()
 		}
-	}).OnHover(hover.Set)
+	})
 	ui.OnCleanup(func() { st.active, st.held = false, false })
-	effect := ui.NewMemo(func() string {
-		a.viewRevision()
-		return a.settings.progressEffect()
-	})
-	hot := func() bool { return hover.Get() || dragging.Get() || s.FocusVisible() }
-	thickness := ui.AnimateTo(func() float32 { return 4 + 2*b2f(hot()) }, ui.Snappy)
-	headSize := ui.AnimateTo(func() float32 {
-		if hot() {
-			return 1
-		}
-		return 2.0 / 3 * b2f(effect.Get() == progressSquiggly)
-	}, ui.Snappy)
-	wave := ui.NewAnimated(0, ui.Animation{})
-	ui.Watch(func() bool {
-		a.viewRevision()
-		return effect.Get() == progressSquiggly && pl.Playing() && !pl.Loading() && !c.Preferences().ReduceMotion
-	}, func(playing, _ bool) {
-		if playing {
-			wave.Animate(1, ui.Animation{Duration: 800 * time.Millisecond, Delay: 60 * time.Millisecond})
-		} else {
-			wave.Animate(0, ui.Animation{Duration: 550 * time.Millisecond})
-		}
-	})
-	smokeLevel := ui.AnimateTo(func() float32 {
-		a.viewRevision()
-		return b2f(smoke.A > 0 && effect.Get() == progressSmoke && pl.Playing() && !pl.Loading() && !dragging.Get())
-	}, ui.Animation{Duration: 600 * time.Millisecond})
+	wave := a.playbackWave()
 	if position == nil {
 		position = a.playbackPosition()
 	}
@@ -111,7 +155,7 @@ func (a *app) scrubberWithClock(st *scrubState, track, fill style.Color, height 
 	ui.Watch(func() playhead {
 		position.Get()
 		a.viewRevision()
-		return playhead{pl.Position().Seconds(), dragging.Get()}
+		return playhead{pl.Position().Seconds(), feedback.dragging.Get()}
 	}, func(head, _ playhead) {
 		if !head.dragging {
 			value.Set(head.seconds)
@@ -120,114 +164,37 @@ func (a *app) scrubberWithClock(st *scrubState, track, fill style.Color, height 
 	ui.Effect(func() {
 		a.viewRevision()
 		value.Get()
-		effect.Get()
-		thickness.Get()
-		headSize.Get()
 		wave.Get()
-		smokeLevel.Get()
 		s.Repaint()
 	})
 	s.Draw(func(p *ui.Painter, r ui.Rect) {
 		dur := pl.Duration().Seconds()
 		at := value.Peek()
-		if !dragging.Peek() {
+		if !feedback.dragging.Peek() {
 			at = pl.Position().Seconds()
 		}
-		thick, knob := thickness.Peek(), headSize.Peek()
-		waveHeight, smoking := wave.Peek(), smokeLevel.Peek()
-		wavy := effect.Peek() == progressSquiggly
-		frac := float32(0)
+		var frac, buffered float32
 		if dur > 0 {
-			frac = float32(min(1, max(0, at/dur)))
+			frac = float32(at / dur)
 		}
-		y := r.Y + (r.H-thick)/2
-		head, cy := r.X+r.W*frac, r.Y+r.H/2
-		if wavy {
-			drawSquiggly(p, r, head, thick, waveHeight, track, fill)
-		} else {
-			p.Fill(ui.Rect{X: r.X, Y: y, W: r.W, H: thick}, track, thick/2)
-			// What has downloaded, a shade lighter.
-			if got, ok := pl.Downloaded(); ok && float32(got) < 1 {
-				p.Fill(ui.Rect{X: r.X, Y: y, W: r.W * float32(got), H: thick}, track, thick/2)
-			}
-			played := ui.Rect{X: r.X, Y: y, W: max(thick, head-r.X), H: thick}
-			if smoking > 0.01 {
-				// A streak of light, brightest at the head.
-				p.FillGradient(played, ui.LinearGradient{Angle: 90, Oklab: true,
-					From: fill.Mix(smoke, smoking).Alpha(0.3), To: fill.Mix(smoke, 0.8*smoking)}, thick/2)
-				lv, live := pl.Levels()
-				st.level.step(p.Now(), lv, live)
-				bass := st.level.group(0, 6)
-				drawSmoke(p, head, cy, p.Now(), bass, smoke, smoking)
-				// The glow of the head, swelling with the bass, and its core.
-				glow := 9 + 8*bass
-				p.Shadow(ui.Rect{X: head, Y: cy}, 0, 0, 0, glow, 2.5+2.5*bass, smoke.Alpha(0.95*smoking))
-				core := thick * (1 + 0.25*bass)
-				p.Fill(ui.Rect{X: head - core/2, Y: cy - core/2, W: core, H: core}, white.Mix(smoke, 0.15).Alpha(smoking), core/2)
-			} else {
-				p.Fill(played, fill, thick/2)
+		if feedback.effect.Peek() == progressGlass {
+			if got, ok := pl.Downloaded(); ok && got < 1 {
+				buffered = float32(got)
 			}
 		}
-		if knob > 0.01 {
-			k := 12 * knob
-			p.Shadow(ui.Rect{X: head - k/2, Y: r.Y + (r.H-k)/2, W: k, H: k}, k/2, 0, 1, 3, 0, radixInk.Alpha(0.3))
-			p.Fill(ui.Rect{X: head - k/2, Y: r.Y + (r.H-k)/2, W: k, H: k}, fill, k/2)
-		}
-		switch {
-		case wavy && waveHeight > 0.01 && frac > 0:
-			p.RepaintAfter(time.Second / 30)
-		case smoking > 0.01 && (pl.Playing() || smoking < 1):
-			// The smoke drifts slowly, under a point a frame at 30 frames
-			// a second, which show it smooth for a quarter of what a 120 Hz
-			// display would draw.
-			p.RepaintAfter(time.Second / 30)
-		case pl.Playing() && !st.active && dur > 0 && !c.Preferences().ReduceMotion:
-			// Again when the fill has moved a pixel of the screen, which
-			// takes a good part of a second, rather than every frame.
+		if feedback.draw(p, r, frac, wave.Peek(), buffered, track, fill) {
+			p.RepaintNext()
+		} else if pl.Playing() && !st.active && dur > 0 && !c.Preferences().ReduceMotion {
+			// A straight fill only needs repainting when it moves a pixel.
 			perPixel := dur / float64(r.W*p.Scale())
 			p.RepaintAfter(max(16*time.Millisecond, secs(perPixel)))
 		}
 	})
 	return s, func() time.Duration {
-		if dragging.Get() {
+		if feedback.dragging.Get() {
 			return secs(value.Get())
 		}
 		return position.Get()
-	}
-}
-
-// Smoke from the playhead: wisps shed one after another, each drifting
-// back along the bar and rising, growing and fading over its life. Where a
-// wisp is follows from the time alone, so nothing is kept between frames.
-const (
-	smokeLife  = 1.4 // seconds
-	smokeWisps = 36  // alive at once, at most
-)
-
-// drawSmoke draws the smoke of a playhead at (x, y) at now, thicker as
-// loud (0 to 1) is higher, at opacity shown.
-func drawSmoke(p *ui.Painter, x, y float32, now time.Time, loud float32, color style.Color, shown float32) {
-	t := float64(now.UnixMilli()) / 1000
-	interval := smokeLife / smokeWisps
-	first := math.Floor(t / interval)
-	for j := range smokeWisps {
-		k := first - float64(j)
-		age := float32(t - k*interval)
-		if age < 0 || age > smokeLife {
-			continue
-		}
-		// A wisp of its own: how fast it drifts and rises, how it curls,
-		// how large it grows. Quiet music sheds fewer of them.
-		r := func(o float64) float32 { return lineRandom(k, o) }
-		if r(5) > 0.6+0.4*loud {
-			continue
-		}
-		f := age / smokeLife
-		wx := x - age*(12+22*r(1))
-		wy := y - age*(12+18*r(2)) + float32(math.Sin(float64(age)*(2.5+2*float64(r(3)))+float64(r(4))*2*math.Pi))*6*f
-		size := 3 + f*(12+10*r(4))
-		alpha := 0.5 * float32(math.Pow(float64(1-f), 1.4)) * shown * (0.75 + 0.5*loud)
-		p.Shadow(ui.Rect{X: wx, Y: wy}, 0, 0, 0, size, size*0.45, color.Alpha(alpha))
 	}
 }
 
@@ -405,14 +372,9 @@ func (a *app) muteButton(color style.Color, surface ...buttonSurface) {
 	vol := a.volumeSignal()
 	b := roundButton(16, color, "静音", surface...)
 	b.Children(func() {
-		ui.Icon(func() *ui.SVG {
-			if vol.Get() == 0 {
-				return iconMute
-			}
-			return iconVolume
-		}).Style(style.Width(18), style.Height(18))
+		ui.Icon(func() *ui.SVG { return volumeIcon(vol.Get()) }).Style(style.Width(18), style.Height(18))
 	})
-	b.OnClick(func() {
+	b.OnScroll(a.scrollVolume).OnClick(func() {
 		if a.volume > 0 {
 			a.mutedFrom = a.volume
 			a.setVolume(0)
@@ -427,23 +389,13 @@ func (a *app) volumeSlider(color, track style.Color, width float32, surface ...b
 	ui.Row().Style(style.Gap(4), style.Align(style.Center)).Children(func() {
 		a.muteButton(color, surface...)
 		value := a.volumeValue()
-		s := ui.SliderBase(value, 0, 1).Key("volume").Style(style.Width(width), style.Height(16), style.Cursor(style.CursorPointer)).FocusRing(false).Label("音量")
-		hover, pressed := ui.NewSignal(false), ui.NewSignal(false)
-		s.OnChange(func() { a.setVolume(value.Peek()) }).OnHover(hover.Set).OnPress(pressed.Set)
-		motion := ui.Animation{Duration: 140 * time.Millisecond}
-		hot := ui.AnimateTo(func() float32 { return b2f(hover.Get() || pressed.Get() || s.FocusVisible()) }, motion)
-		ui.Effect(func() { value.Get(); hot.Get(); s.Repaint() })
+		s := ui.SliderBase(value, 0, 1).Key("volume").Style(style.Width(width), style.Height(24), style.Radius(5), style.Cursor(style.CursorPointer)).
+			FocusRingOffset(0).FocusRingColor(color).Label("音量")
+		feedback := a.sliderFeedback(s, volumeSliderSurface)
+		s.OnChange(func() { a.setVolume(value.Peek()) }).OnScroll(a.scrollVolume)
+		ui.Effect(func() { value.Get(); s.Repaint() })
 		s.Draw(func(p *ui.Painter, r ui.Rect) {
-			knob, v := hot.Peek(), float32(value.Peek())
-			thick, fill := 4+knob, color.Mix(color.Alpha(1), knob)
-			y := r.Y + (r.H-thick)/2
-			p.Fill(ui.Rect{X: r.X, Y: y, W: r.W, H: thick}, track, thick/2)
-			p.Fill(ui.Rect{X: r.X, Y: y, W: max(thick, r.W*v), H: thick}, fill, thick/2)
-			if knob > 0.01 {
-				k := 10 * knob
-				x := r.X + r.W*v
-				p.Fill(ui.Rect{X: x - k/2, Y: r.Y + (r.H-k)/2, W: k, H: k}, fill, k/2)
-			}
+			feedback.draw(p, r, float32(value.Peek()), 0, 0, track, color)
 		})
 	})
 }
@@ -620,9 +572,10 @@ func (a *app) playerBar() {
 		// Controls over the progress.
 		ui.Column().Style(style.Width(440), style.Shrink(1), style.MinWidth(300), style.Gap(0), style.Align(style.Stretch)).Children(func() {
 			a.transport(p.text, p.muted, p.accent, 18, playerSurface)
-			ui.Row().Style(style.Gap(10), style.Align(style.Center), style.Margin(-4, 0, 0, 0)).Children(func() {
+			ui.Row().Style(style.Gap(10), style.Align(style.Center), style.Margin(-4, 0, 0, 0),
+				style.When(a.wavyProgress, style.Margin(2, 0, 4, 0))).Children(func() {
 				ui.Text(func() string { return clock(position.Get()) }).Style(style.FontSize(10.5), style.FontFeatures("tnum"), style.TextColor(p.faint), style.Width(34), style.TextAlign(style.End))
-				bar, _ := a.scrubberWithClock(&a.barScrub, p.press, p.text.Alpha(0.75), 14, p.accent, position)
+				bar, _ := a.scrubberWithClock(&a.barScrub, p.press, p.text.Alpha(0.75), 14, position)
 				bar.Style(style.Grow(1))
 				ui.Text(func() string { a.viewRevision(); return clock(pl.Duration()) }).Style(style.FontSize(10.5), style.FontFeatures("tnum"), style.TextColor(p.faint), style.Width(34))
 			})

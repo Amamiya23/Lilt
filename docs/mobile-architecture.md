@@ -19,7 +19,7 @@ Lilt 最初是桌面客户端，移动端（Android 与 iOS）作为同一应用
 | 文件 | 职责 |
 |------|------|
 | `app.go` | `app` 状态、公共方法、`Run()` 公共启动流程与 `newApp` / `initPlayer` |
-| `app_mobile.go` | 移动端启动前设置与窗口/前后台生命周期（`prepareMobile`、`startMobile`） |
+| `app_mobile.go` | 移动端窗口启动与前后台生命周期（`startMobile`） |
 | `mobile_media.go` | 移动端系统媒体控制桥接（Android / iOS）：播放器状态同步与通知/锁屏/媒体按键控制分发 |
 | `app_desktop.go` | 桌面端启动前设置与窗口/托盘/桌面歌词等初始化（`prepareDesktop`、`startDesktop`） |
 | `ui_main.go` | 视图入口，按 `a.mobile` 分发到 `mobileView()` 或 `mainView()` |

@@ -519,7 +519,7 @@ func (n *notch) expanded(tr *qqmusic.Track, open, left, housingHeight func() flo
 		ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
 			ui.Text(func() string { return clock(position.Get()) }).Style(style.FontSize(10.5), style.FontFeatures("tnum"),
 				style.TextColor(white.Alpha(0.5)), style.Width(30))
-			a.scrubber(&n.scrub, white.Alpha(0.18), white.Alpha(0.9), 14, style.Color{}).Style(style.Grow(1))
+			a.scrubber(&n.scrub, white.Alpha(0.18), white.Alpha(0.9), 14).Style(style.Grow(1))
 			ui.Text(func() string {
 				n.observeView()
 				return "-" + clock(pl.Duration()-position.Get())

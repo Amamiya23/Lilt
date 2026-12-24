@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"fmt"
 	"image"
 	"image/draw"
@@ -107,6 +108,69 @@ func TestPlayerVolumeSliderInput(t *testing.T) {
 	}
 	if a.pl.Playing() || a.pl.Position() != 24*time.Second {
 		t.Fatal("adjusting volume changed playback or the current position")
+	}
+}
+
+// Both Now Playing styles adjust volume live, including outside the track,
+// without moving the playhead or keeping the paused page animating.
+func TestNowPlayingVolumeInput(t *testing.T) {
+	a := playerHoverApp()
+	a.nowPlaying = true
+	tt := ui.NewTester(a.view, 1100, 720)
+	tt.Advance(time.Second)
+	for _, mode := range []string{progressGlass, progressSquiggly} {
+		a.settings.setProgressEffect(mode)
+		a.refreshView()
+		tt.Frame()
+		r := find(t, tt, "音量")
+		point := func(v float32) ui.Point { return ui.Point{X: r.X + v*r.W, Y: r.Y + r.H/2} }
+		capture := func(stage string) { saveTransitionFrame(t, tt, "volume-"+mode+"-"+stage) }
+		check := func(want float64) {
+			t.Helper()
+			if math.Abs(a.volume-want) > 1e-6 || a.pl.Playing() || a.pl.Position() != 24*time.Second {
+				t.Fatalf("%s: volume %g, want %g, playing %t, position %s", mode, a.volume, want, a.pl.Playing(), a.pl.Position())
+			}
+		}
+		capture("rest")
+		start := point(.25)
+		start.Y -= 10 // Press inside the hit target but well above the visible track.
+		tt.MoveTo(start)
+		tt.Advance(300 * time.Millisecond)
+		capture("hover")
+		tt.Press(start, 0)
+		tt.Advance(200 * time.Millisecond)
+		check(.25)
+		capture("press")
+		end := point(.8)
+		end.Y += 32
+		tt.MoveTo(end)
+		tt.Advance(32 * time.Millisecond)
+		check(.8)
+		capture("drag")
+		tt.Release(end)
+		tt.Advance(60 * time.Millisecond)
+		capture("release")
+		tt.Advance(time.Second)
+		capture("settled")
+		if tt.FrameRequested() {
+			t.Fatalf("%s: volume motion did not settle", mode)
+		}
+		tt.Key(0, ui.KeyLeft)
+		check(.79)
+		tt.Wheel(point(.5), 0, -99, false, 0)
+		check(.84)
+		tt.Scroll(point(.5), 0, 4)
+		check(.83)
+		if err := tt.Click("静音"); err != nil {
+			t.Fatal(err)
+		}
+		check(0)
+		tt.Advance(350 * time.Millisecond)
+		capture("muted")
+		if err := tt.Click("静音"); err != nil {
+			t.Fatal(err)
+		}
+		check(.83)
 	}
 }
 
@@ -304,7 +368,7 @@ func TestSquigglyPausedSeek(t *testing.T) {
 	a.pl.Cue([]qqmusic.Track{{ID: 7, Name: "宝船", Duration: 200000}})
 	a.pl.Seek(40 * time.Second)
 	tt := ui.NewTester(func() {
-		a.scrubber(&a.barScrub, radixSage(false, 5), radixGreen(false, 9), 16, s.Color{}).Style(s.Width(400))
+		a.scrubber(&a.barScrub, radixSage(false, 5), radixGreen(false, 9), 16).Style(s.Width(400))
 	}, 400, 48)
 	tt.Frame()
 	bar, ok := tt.Find("播放进度")
@@ -331,6 +395,87 @@ func TestSquigglyPausedSeek(t *testing.T) {
 	}
 }
 
+// The glass bar used to accept Tab and arrow keys without showing keyboard focus.
+func TestGlassScrubKeyboardFocus(t *testing.T) {
+	a := playerHoverApp()
+	a.settings.setProgressEffect(progressGlass)
+	tt := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Padding(12), s.Background(radixPaper))
+		a.scrubber(&a.barScrub, radixSage(false, 5), radixGreen(false, 9), 14).Style(s.Width(300))
+	}, 324, 40)
+	defer tt.Close()
+	tt.Advance(time.Second)
+	rest := tt.Image()
+	at := a.pl.Position()
+	tt.Key(0, ui.KeyTab)
+	tt.Advance(time.Second)
+	if !tt.Focused("播放进度") || bytes.Equal(rest.Pix, tt.Image().Pix) || a.pl.Position() != at {
+		t.Fatal("Tab should visibly focus the paused progress bar without seeking")
+	}
+	tt.Key(0, ui.KeyRight)
+	if a.pl.Position() <= at || a.pl.Playing() {
+		t.Fatal("focused slider did not seek forward while paused")
+	}
+}
+
+// Switching effects on a mounted bar keeps its drag preview and stops animating after release.
+func TestGlassScrubTransition(t *testing.T) {
+	for _, height := range []float32{14, 38} {
+		a := newTestApp()
+		a.settings.setProgressEffect(progressSquiggly)
+		a.pl.Cue([]qqmusic.Track{{ID: 7, Duration: 200000}})
+		a.pl.Seek(40 * time.Second)
+		var displayed func() time.Duration
+		tt := ui.NewTester(func() {
+			dark := height == 38
+			ui.Current().Root().Style(s.Background(radixSage(dark, 2)), s.Padding(20, 32))
+			bar, position := a.scrubberWithPosition(&a.barScrub, radixSage(dark, 6), radixGreen(dark, 9), height)
+			bar.Style(s.Width(320))
+			displayed = position
+		}, 384, 80)
+		tt.SetScale(2)
+		tt.SetDark(height == 38)
+		tt.Frame()
+		a.settings.setProgressEffect(progressGlass)
+		a.refreshView()
+		tt.Frame()
+		capture := func(stage string) {
+			saveTransitionFrame(t, tt, fmt.Sprintf("glass-%g-%s", height, stage))
+		}
+		capture("rest")
+		bar := find(t, tt, "播放进度")
+		start := ui.Point{X: bar.X + bar.W*.2, Y: bar.Y + bar.H/2}
+		end := ui.Point{X: bar.X + bar.W*.75, Y: start.Y}
+		tt.MoveTo(start)
+		tt.Advance(time.Second)
+		capture("hover")
+		tt.Press(start, 0)
+		tt.Advance(48 * time.Millisecond)
+		capture("press")
+		tt.Advance(240 * time.Millisecond)
+		capture("held")
+		for i := 1; i <= 8; i++ {
+			tt.MoveTo(ui.Point{X: start.X + 3*float32(i), Y: start.Y})
+			tt.Frame()
+		}
+		capture("slow")
+		tt.MoveTo(end)
+		tt.Advance(32 * time.Millisecond)
+		capture("drag")
+		if displayed() != 150*time.Second || a.pl.Position() != 40*time.Second {
+			t.Fatalf("drag preview %v, committed %v", displayed(), a.pl.Position())
+		}
+		tt.Release(end)
+		tt.Advance(64 * time.Millisecond)
+		capture("release")
+		tt.Advance(time.Second)
+		capture("settled")
+		if tt.FrameRequested() || a.pl.Playing() || a.pl.Position() != 150*time.Second {
+			t.Fatalf("after release: frames %v, playing %v, position %v", tt.FrameRequested(), a.pl.Playing(), a.pl.Position())
+		}
+	}
+}
+
 // Canceling a progress drag used to seek on capture loss; discard it and allow the next drag to commit.
 func TestScrubCanceledDrag(t *testing.T) {
 	for _, effect := range progressEffects {
@@ -341,7 +486,7 @@ func TestScrubCanceledDrag(t *testing.T) {
 			a.pl.Seek(40 * time.Second)
 			var position func() time.Duration
 			tt := ui.NewTester(func() {
-				slider, displayed := a.scrubberWithPosition(&a.barScrub, radixSage(false, 5), radixGreen(false, 9), 16, s.Color{})
+				slider, displayed := a.scrubberWithPosition(&a.barScrub, radixSage(false, 5), radixGreen(false, 9), 16)
 				position = displayed
 				slider.Style(s.Width(400))
 			}, 400, 48)
@@ -394,7 +539,7 @@ func TestSquigglyFrames(t *testing.T) {
 			c.Root().Style(s.Background(radixSage(dark, 1)), s.Padding(16, 24))
 			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(10)).Children(func() {
 				ui.Text(label).Style(s.FontSize(12), s.TextColor(radixSage(dark, 11)))
-				a.scrubber(&a.barScrub, radixSage(dark, 5), radixGreen(dark, 9), 16, s.Color{}).Style(s.Width(552))
+				a.scrubber(&a.barScrub, radixSage(dark, 5), radixGreen(dark, 9), 16).Style(s.Width(552))
 			})
 		}, 600, 76)
 		tt.SetScale(2)

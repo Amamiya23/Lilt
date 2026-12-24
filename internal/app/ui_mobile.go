@@ -1,7 +1,6 @@
 package app
 
 import (
-	"math"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -770,12 +769,17 @@ func (a *app) mobileNav(morph *ui.Animated, liquid bool) {
 
 func (a *app) mobileMini(mode *ui.Signal[int], morph *ui.Animated, liquid bool) {
 	c, p := ui.Current(), a.pal
-	pos := a.playbackPosition()
 	body := func() {
 		area := ui.ButtonBase().Label("正在播放").Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Overflow(s.Clip))
-		offset := a.mobileMiniSwipe(area, func() { a.setNowPlaying(true) })
+		offset, areaPress := a.mobileMiniSwipe(area, func() { a.setNowPlaying(true) })
 		area.Children(func() {
-			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Gap(8), ui.LivePose(func() s.Transform { return s.Transform{X: offset.Get()} }), ui.LiveOpacity(func() float32 { return 1 - .35*clamp01(abs32(offset.Get())/100) })).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Gap(8), ui.LivePose(func() s.Transform {
+				scale := float32(1)
+				if !c.Preferences().ReduceMotion {
+					scale = 1 - .025*clamp01(areaPress.Get())
+				}
+				return s.Transform{X: offset.Get(), Scale: scale}
+			}), ui.LiveOpacity(func() float32 { return 1 - .35*clamp01(abs32(offset.Get())/100) })).Children(func() {
 				ui.Dynamic(func() {
 					a.viewRevision()
 					tr := a.pl.Current()
@@ -796,52 +800,7 @@ func (a *app) mobileMini(mode *ui.Signal[int], morph *ui.Animated, liquid bool) 
 				})
 			})
 		})
-		play := ui.ButtonBase().Label(func() string {
-			a.viewRevision()
-			if a.pl.Playing() {
-				return "暂停"
-			}
-			return "播放"
-		}).Style(s.Width(36), s.Height(36), s.Radius(18), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.Pressed(s.Scale(.94)))
-		play.OnClick(a.action(a.pl.TogglePlay))
-		play.Children(func() {
-			ui.DynamicOn(func() bool { a.viewRevision(); return a.pl.Playing() }, func(playing bool) {
-				icon := iconPlay
-				margin := s.Margin(0, 0, 0, 2)
-				if playing {
-					icon = iconPause
-					margin = s.Margin(0, 0, 0, 0)
-				}
-				ui.Icon(icon).Style(s.Width(13), s.Height(13), margin)
-			})
-		})
-		play.Draw(func(pr *ui.Painter, r ui.Rect) {
-			cx, cy := r.X+r.W/2, r.Y+r.H/2
-			radius := r.W/2 - 1
-			pr.StrokePath((&ui.Path{}).Circle(cx, cy, radius), 2, p.muted.Alpha(.18))
-			progress := clamp01(float32(pos.Peek()) / float32(max(1, a.pl.Duration())))
-			if progress <= 0 {
-				return
-			}
-			path := &ui.Path{}
-			start, sweep := -math.Pi/2, float64(progress)*2*math.Pi
-			const steps = 64
-			for i := 0; i <= steps; i++ {
-				angle := start + sweep*float64(i)/steps
-				x, y := cx+radius*float32(math.Cos(angle)), cy+radius*float32(math.Sin(angle))
-				if i == 0 {
-					path.MoveTo(x, y)
-				} else {
-					path.LineTo(x, y)
-				}
-			}
-			pr.StrokePath(path, 2, p.accent)
-		})
-		ui.Effect(func() {
-			a.viewRevision()
-			pos.Get()
-			play.Repaint()
-		})
+		a.mobileMiniPlayButton()
 	}
 	miniStyle := []s.Attr{s.Gap(4), s.NoShrink(true), s.Width(func() s.Length {
 		w := c.Size().Get().Width
@@ -853,11 +812,11 @@ func (a *app) mobileMini(mode *ui.Signal[int], morph *ui.Animated, liquid bool) 
 		ui.Animate(&ui.Transition{Animation: playerSpring, Size: true, Pose: true, Opacity: true})}
 	var mini ui.Element
 	if liquid {
-		surfaceStyle := append([]s.Attr{s.Height(mobileBarHeight), s.Padding(0, 7, 0, 8), s.Align(s.Center), s.Radius(mobileBarHeight / 2), s.BorderWidth(1), s.BorderColor(mobileLiquidBorder(p.dark))}, miniStyle...)
-		mini = ui.Row().Style(surfaceStyle...)
-		mini.Material(glass.Glass{Interactive: true}).Children(body)
+		surfaceStyle := append([]s.Attr{s.Height(mobileBarHeight), s.Padding(0, 9, 0, 8), s.Align(s.Center), s.Radius(mobileBarHeight / 2), s.BorderWidth(1), s.BorderColor(mobileLiquidBorder(p.dark))}, miniStyle...)
+		mini = ui.Row().Style(surfaceStyle...).Material(glass.Glass{})
+		mini.Children(body)
 	} else {
-		mini = a.mobileGlass(p.dark, mobileBarHeight/2, s.Padding(0, 7, 0, 8), body)
+		mini = a.mobileGlass(p.dark, mobileBarHeight/2, s.Padding(0, 9, 0, 8), body)
 		mini.Style(miniStyle...)
 	}
 	mini.IgnoreInput(func() bool { return morph.Get() < .98 })
@@ -870,9 +829,10 @@ func mobileLiquidBorder(dark bool) s.Color {
 	return radixSage(false, 7).Alpha(.86)
 }
 
-func (a *app) mobileMiniSwipe(area ui.Element, tap func()) *ui.Animated {
+func (a *app) mobileMiniSwipe(area ui.Element, tap func()) (*ui.Animated, *ui.Animated) {
 	c := ui.Current()
 	offset := ui.NewAnimated(0, playerSpring)
+	pressed := ui.NewAnimated(0, mobileDockPressMotion)
 	var start ui.Point
 	var lastMove time.Time
 	var dragged bool
@@ -886,15 +846,28 @@ func (a *app) mobileMiniSwipe(area ui.Element, tap func()) *ui.Animated {
 			offset.Set(0)
 		}
 	}
+	releasePress := func() {
+		if c.Preferences().ReduceMotion {
+			pressed.Jump(0)
+		} else {
+			pressed.Set(0)
+		}
+	}
 	area.DragAxis(s.Horizontal).OnPointer(func(ev ui.PointerEvent) {
 		dx, dy := ev.Window.X-start.X, ev.Window.Y-start.Y
 		switch ev.Kind {
 		case ui.PointerPress:
 			start, dragged = ev.Window, false
 			offset.Jump(0)
+			if !c.Preferences().ReduceMotion {
+				pressed.Set(1)
+			}
 		case ui.PointerMove:
 			if !dragged && (abs32(dx) < 8 || abs32(dx) <= abs32(dy)) {
 				return
+			}
+			if !dragged {
+				releasePress()
 			}
 			dragged = true
 			limit := float32(64)
@@ -904,6 +877,7 @@ func (a *app) mobileMiniSwipe(area ui.Element, tap func()) *ui.Animated {
 			offset.Jump(ui.Rubberband(dx, -limit, limit, 96))
 			lastMove = c.Now()
 		case ui.PointerRelease:
+			releasePress()
 			if !dragged {
 				return
 			}
@@ -923,6 +897,7 @@ func (a *app) mobileMiniSwipe(area ui.Element, tap func()) *ui.Animated {
 			}
 			settle()
 		case ui.PointerCancel:
+			releasePress()
 			if dragged {
 				settle()
 			}
@@ -932,7 +907,7 @@ func (a *app) mobileMiniSwipe(area ui.Element, tap func()) *ui.Animated {
 			tap()
 		}
 	})
-	return offset
+	return offset, pressed
 }
 
 func (a *app) mobileSearchRoute(r route) {
