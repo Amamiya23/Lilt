@@ -314,8 +314,20 @@ func (a *app) cover(url string, px int, size, radius float32) ui.Element {
 			ui.LiveOpacity(func() float32 { return 1 - in.Get() }))
 		ui.Image(func() ui.ImageSource { return bmp.Get() }).Fit(ui.Cover).Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0),
 			style.Radius(radius), ui.LiveOpacity(in))
+		coverRim(p.dark, radius, in)
 	})
 	return box
+}
+
+// Keep matching artwork and page backgrounds distinct without clipping or resizing the image.
+func coverRim(dark bool, radius float32, fade *ui.Animated) {
+	color := radixBlack(2)
+	if dark {
+		color = radixWhite(2)
+	}
+	ui.Box().PassThrough(true).Style(style.Position(style.Absolute),
+		style.Top(0), style.Left(0), style.Right(0), style.Bottom(0),
+		style.Radius(radius), style.BorderWidth(1), style.BorderColor(color), ui.LiveOpacity(fade))
 }
 
 // bitmap returns the cover of art, nil while it loads.

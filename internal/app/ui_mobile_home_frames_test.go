@@ -64,7 +64,8 @@ func mobileBrowseFixture(page pageKind) *app {
 	}
 	a.daily = daily
 	a.songShelves = &songShelfData{shelves: []qqmusic.SongShelf{{Title: "值得红心的宝藏歌曲", Tracks: a.daily}}}
-	recTints := []s.Color{s.RGB(78, 150, 118), s.RGB(196, 116, 96), s.RGB(92, 122, 186), s.RGB(170, 104, 168), s.RGB(214, 160, 86), s.RGB(96, 158, 172)}
+	// Include covers that blend into the page in each appearance.
+	recTints := []s.Color{s.RGB(78, 150, 118), radixPaper, radixSage(true, 1), s.RGB(170, 104, 168), s.RGB(214, 160, 86), s.RGB(96, 158, 172)}
 	recPlays := []float64{9640000, 1410000, 320000, 128000000, 85000, 4200000}
 	for i, title := range []string{"春日来信", "深夜循环", "雨后散步", "日系摇滚", "晴空之下", "温柔晚风"} {
 		url := fmt.Sprintf("rec-%d", i)

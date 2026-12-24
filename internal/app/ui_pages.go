@@ -223,6 +223,7 @@ func (a *app) coverFill(url string, px int, radius float32) {
 	ui.Box().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0),
 		style.Radius(radius), style.Background(func() style.Color { return a.pal.hover.Alpha(1 - in.Get()) })).Children(func() {
 		ui.Image(func() ui.ImageSource { return bmp.Get() }).Fit(ui.Cover).Style(style.Width(style.Fill), style.Height(style.Fill), style.Radius(radius), ui.LiveOpacity(in))
+		coverRim(a.pal.dark, radius, in)
 	})
 }
 
