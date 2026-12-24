@@ -31,7 +31,7 @@ func TestSearchFallbackAndPinnedPages(t *testing.T) {
 		if page != "1" && page != "2" {
 			t.Errorf("wrong fallback page %q", page)
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{"song": map[string]any{"totalnum": 60, "list": []any{map[string]any{"id": 8101, "mid": "fallback-song", "title": "Song", "interval": 180, "file": map[string]any{"media_mid": "fallback-media", "size_128mp3": 123456}}}}}})
+		_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{"song": map[string]any{"totalnum": 60, "list": []any{map[string]any{"id": 8101, "albummid": "fixtureAlbum", "mid": "fallback-song", "title": "Song", "interval": 180, "file": map[string]any{"media_mid": "fallback-media", "size_128mp3": 123456}}}}}})
 	})
 	first, err := SearchPage("Song", SearchSongs, 20, 0)
 	if err != nil || first.Source != SearchLegacy || first.NextOffset != 20 || first.Len() != 1 {
@@ -154,7 +154,7 @@ func TestSearchContextCancelsHTTPWithoutFallback(t *testing.T) {
 			close(aborted)
 			return
 		}
-		rpcReply(w, map[string]any{"body": map[string]any{"song": map[string]any{"list": []any{map[string]any{"id": 8105, "mid": "after-cancel", "name": "Song"}}}}, "meta": map[string]any{"sum": 1}})
+		rpcReply(w, map[string]any{"body": map[string]any{"song": map[string]any{"list": []any{map[string]any{"id": 8105, "albummid": "fixtureAlbum", "mid": "after-cancel", "name": "Song"}}}}, "meta": map[string]any{"sum": 1}})
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -209,7 +209,7 @@ func TestSearchEmptyDoesNotFailOver(t *testing.T) {
 // Paging advances by upstream page size even when a malformed identity is filtered out.
 func TestSearchNextOffsetUsesUpstreamPage(t *testing.T) {
 	withQQServer(t, func(w http.ResponseWriter, r *http.Request) {
-		rpcReply(w, map[string]any{"body": map[string]any{"item_song": []any{map[string]any{"id": 8102, "mid": "page-song", "name": "Song"}, map[string]any{"name": "unusable"}}}, "meta": map[string]any{"sum": 100}})
+		rpcReply(w, map[string]any{"body": map[string]any{"item_song": []any{map[string]any{"id": 8102, "albummid": "fixtureAlbum", "mid": "page-song", "name": "Song"}, map[string]any{"name": "unusable"}}}, "meta": map[string]any{"sum": 100}})
 	})
 	result, err := SearchPageSource("Song", SearchSongs, 20, 20, SearchLite)
 	if err != nil || result.Len() != 1 || result.NextOffset != 40 {
@@ -396,7 +396,7 @@ func TestDesktopSearchCategories(t *testing.T) {
 			code      int
 			item      map[string]any
 		}{
-			{"songs", "song", SearchSongs, 0, map[string]any{"id": 8201, "mid": "desktop-song", "name": "Song", "file": map[string]any{"media_mid": "desktop-media"}}},
+			{"songs", "song", SearchSongs, 0, map[string]any{"id": 8201, "albummid": "fixtureAlbum", "mid": "desktop-song", "name": "Song", "file": map[string]any{"media_mid": "desktop-media"}}},
 			{"artists", "singer", SearchArtists, 1, map[string]any{"id": 8202, "mid": "desktop-artist", "name": "Artist"}},
 			{"albums", "album", SearchAlbums, 2, map[string]any{"id": 8203, "mid": "desktop-album", "name": "Album"}},
 		} {
@@ -467,7 +467,7 @@ func TestSearchSessionSelection(t *testing.T) {
 				} else if request.Comm["tmeAppID"] != "qqmusiclight" || request.Comm["authst"] != nil || r.Header.Get("Cookie") != "tmeLoginType=-1" || request.Req.Param["search_type"] != float64(7) {
 					t.Error("anonymous search sent an invalid or expired account")
 				}
-				rpcReply(w, map[string]any{"code": 0, "body": map[string]any{"item_song": []any{map[string]any{"id": 101, "mid": "songMid", "title": "Song"}}}, "meta": map[string]any{"sum": 1}})
+				rpcReply(w, map[string]any{"code": 0, "body": map[string]any{"item_song": []any{map[string]any{"id": 101, "albummid": "fixtureAlbum", "mid": "songMid", "title": "Song"}}}, "meta": map[string]any{"sum": 1}})
 			})
 			setSession(tc.session)
 			result, err := SearchPageSource("Song", SearchSongs, 20, 0, SearchLite)

@@ -1,6 +1,7 @@
 package qqmusic
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 	"strings"
@@ -208,15 +209,23 @@ func (s songFeedShelf) songIDs() []int64 {
 }
 
 func songFeedTracks(ids []int64, comm map[string]any) ([]Track, error) {
+	entries, err := trackInfoBatch(context.Background(), sessionSnapshot(), ids, comm)
+	if err != nil {
+		return nil, err
+	}
+	return convertTracks(entries), nil
+}
+
+func trackInfoBatch(ctx context.Context, session Session, ids []int64, comm map[string]any) ([]object, error) {
 	var data struct {
 		Tracks []object `json:"tracks"`
 	}
 	param := map[string]any{"ids": ids, "types": make([]int, len(ids))}
-	if err := rpcWithComm("music.trackInfo.UniformRuleCtrl", "CgiGetTrackInfo", param, &data, comm, nil); err != nil {
+	if err := rpcWithSession(ctx, session, "music.trackInfo.UniformRuleCtrl", "CgiGetTrackInfo", param, &data, comm, nil); err != nil {
 		return nil, err
 	}
 	if data.Tracks == nil {
-		return nil, fmt.Errorf("qqmusic: missing song feed track details")
+		return nil, fmt.Errorf("qqmusic: missing track details")
 	}
-	return convertTracks(data.Tracks), nil
+	return data.Tracks, nil
 }

@@ -195,10 +195,47 @@ func (e *searchEngine) load(ctx context.Context, source SearchSource, query stri
 }
 
 func fetchSearchPage(ctx context.Context, source SearchSource, query string, kind SearchType, limit, offset int, s Session) (SearchResult, error) {
+	var result SearchResult
+	var err error
 	if source == SearchLegacy {
-		return searchLegacy(ctx, query, kind, limit, offset, s)
+		result, err = searchLegacy(ctx, query, kind, limit, offset, s)
+	} else {
+		result, err = searchMusicu(ctx, source, query, kind, limit, offset, s)
 	}
-	return searchMusicu(ctx, source, query, kind, limit, offset, s)
+	if err == nil && len(result.Songs) > 0 {
+		fillSearchCovers(ctx, result.Songs)
+	}
+	return result, err
+}
+
+// Search omits vs even for songs whose only artwork is a recording cover.
+// Fetch those pictures in one optional metadata request per page.
+func fillSearchCovers(ctx context.Context, tracks []Track) {
+	var ids []int64
+	for _, tr := range tracks {
+		if tr.Album.PicURL == "" {
+			ids = append(ids, tr.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	entries, err := trackInfoBatch(ctx, Session{}, ids, nil)
+	if err != nil {
+		return
+	}
+	covers := make(map[int64]string, len(entries))
+	for _, entry := range entries {
+		tr := parseTrack(entry)
+		covers[tr.ID] = tr.Album.PicURL
+	}
+	for i := range tracks {
+		if tracks[i].Album.PicURL == "" {
+			tracks[i].Album.PicURL = covers[tracks[i].ID]
+		}
+	}
 }
 
 func legacySearchSupported(kind SearchType) bool {

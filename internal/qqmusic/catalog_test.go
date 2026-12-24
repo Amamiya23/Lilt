@@ -160,7 +160,7 @@ func TestSearchUsesPCIdentityWithSession(t *testing.T) {
 		key  string
 		item string
 	}{
-		{"songs", SearchSongs, 0, "item_song", `{"id":101,"mid":"songMid","title":"Song"}`},
+		{"songs", SearchSongs, 0, "item_song", `{"id":101,"mid":"songMid","title":"Song","albummid":"fixtureAlbum"}`},
 		{"artists", SearchArtists, 1, "singer", `{"id":201,"mid":"artistMid","name":"Artist"}`},
 		{"albums", SearchAlbums, 2, "item_album", `{"id":301,"mid":"albumMid","name":"Album"}`},
 	} {
@@ -265,6 +265,52 @@ func TestLegacyTrackAlbum(t *testing.T) {
 	track := convertTrack(obj(json.RawMessage(`{"songid":777,"songmid":"legacySong","songname":"Song","albumid":888,"albummid":"legacyAlbum","albumname":"Album","interval":1}`)))
 	if track.Album.ID != 888 || track.Album.Name != "Album" || track.Album.MID != "legacyAlbum" {
 		t.Fatalf("wrong legacy album: %+v", track.Album)
+	}
+}
+
+// Search omitted the recording picture MID for albumless songs such as 梨花又开放.
+func TestSearchRecordingCovers(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		t.Run(fmt.Sprintf("failure=%t", fail), func(t *testing.T) {
+			withQQServer(t, func(w http.ResponseWriter, r *http.Request) {
+				var req struct {
+					Call struct {
+						Method string
+						Param  struct{ IDs []int64 }
+					} `json:"req_0"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+					t.Error(err)
+					return
+				}
+				switch req.Call.Method {
+				case "DoSearchForQQMusicDesktop":
+					rpcReply(w, json.RawMessage(`{"body":{"song":{"list":[
+						{"id":126990906,"mid":"004AbYAt4KT4Bh","album":{"id":0,"mid":""},"file":{"media_mid":"original"}},
+						{"id":104364064,"mid":"live","album":{"id":1,"mid":"album"}},
+						{"id":323900921,"mid":"clip"}
+					]}},"meta":{"sum":3}}`))
+				case "CgiGetTrackInfo":
+					if ids := req.Call.Param.IDs; len(ids) != 2 || ids[0] != 126990906 || ids[1] != 323900921 {
+						t.Errorf("unexpected cover batch %v", ids)
+					}
+					if fail {
+						w.WriteHeader(http.StatusBadGateway)
+						return
+					}
+					rpcReply(w, json.RawMessage(`{"tracks":[{"id":323900921,"vs":["","clipPicture"]},{"id":126990906,"vs":["","002XNZrK0xHLfV","other"]}]}`))
+				default:
+					t.Errorf("unexpected method %s", req.Call.Method)
+				}
+			})
+			tracks, err := Search("梨花又开放", 3)
+			if err != nil || len(tracks) != 3 || tracks[0].MediaMID != "original" || tracks[1].Album.PicURL != albumCover("album") {
+				t.Fatalf("search results changed: %+v %v", tracks, err)
+			}
+			if !fail && (tracks[0].Album.PicURL != "https://y.gtimg.cn/music/photo_new/T062R500x500M000002XNZrK0xHLfV.jpg?max_age=2592000" || !strings.Contains(tracks[2].Album.PicURL, "clipPicture")) {
+				t.Fatalf("wrong recording covers: %+v", tracks)
+			}
+		})
 	}
 }
 
@@ -416,7 +462,7 @@ func TestOwnedPlaylistBypassesPublicShell(t *testing.T) {
 
 // Arbitrary UI sizes used to produce QQ CDN 404s: 96 and 600 failed where the player's 120 worked.
 func TestSizedArtwork(t *testing.T) {
-	for _, kind := range []string{"T001", "T002"} {
+	for _, kind := range []string{"T001", "T002", "T062"} {
 		for _, size := range []struct{ request, want int }{
 			{38, 90}, {90, 90}, {96, 120}, {120, 120}, {150, 150},
 			{160, 180}, {180, 180}, {200, 300}, {240, 300}, {300, 300},

@@ -826,7 +826,7 @@ func TestOperationsRenewExpiredSession(t *testing.T) {
 				case "get_radio_track":
 					rpcReply(w, map[string]any{"tracks": []any{map[string]any{"id": 101, "mid": "songMid", "title": "Song"}}})
 				case "DoSearchForQQMusicLite":
-					rpcReply(w, map[string]any{"body": map[string]any{"item_song": []any{map[string]any{"id": 101, "mid": "songMid", "title": "Song"}}}, "meta": map[string]any{"sum": 1}})
+					rpcReply(w, map[string]any{"body": map[string]any{"item_song": []any{map[string]any{"id": 101, "albummid": "fixtureAlbum", "mid": "songMid", "title": "Song"}}}, "meta": map[string]any{"sum": 1}})
 				default:
 					t.Errorf("unexpected operation %s", body.Req0.Method)
 					w.WriteHeader(http.StatusBadRequest)
