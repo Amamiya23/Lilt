@@ -410,7 +410,7 @@ func (a *app) trackRowsWithKey(key any, state *listScrollState, tracks []qqmusic
 	a.setPageScroll(scroll)
 	rowHeight := float32(trackRowHeight)
 	if a.mobile {
-		rowHeight = mobileTrackRowHeight
+		rowHeight = a.mobileTrackHeight()
 	}
 	items := make([]int, 2+len(tracks)+len(footer))
 	for i := range items {

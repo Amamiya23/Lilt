@@ -12,6 +12,29 @@ import (
 	"lilt/internal/qqmusic"
 )
 
+// Check album row alignment with a paused track, guest credit and long title.
+func TestMobileAlbumFrames(t *testing.T) {
+	if os.Getenv("NM_FRAMES") == "" {
+		t.Skip()
+	}
+	for _, dark := range []bool{false, true} {
+		a := catalogApp()
+		a.mobile = true
+		a.route = route{page: pageAlbum, id: 8}
+		al := a.albums[8].album
+		al.PicURL = "album-frame"
+		seedMobileCover(a, al.PicURL, radixSage(dark, 8))
+		al.Songs[1].Artists = append(al.Songs[1].Artists, qqmusic.Artist{Name: "Guest"})
+		al.Songs[2].Name = "Blue Jeans (Album Version | Remastered 2012)"
+		a.pl.Cue(al.Songs)
+		tt := ui.NewTester(a.view, 360, 800)
+		tt.SetDark(dark)
+		tt.Advance(time.Second)
+		tt.Frame()
+		saveSettingsFrame(t, fmt.Sprintf("mobile-album-dark-%t.png", dark), tt)
+	}
+}
+
 // Render the centered mobile collection header for liked songs and a playlist.
 func TestMobilePlaylistFrames(t *testing.T) {
 	dir := os.Getenv("NM_FRAMES")

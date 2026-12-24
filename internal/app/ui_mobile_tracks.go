@@ -11,19 +11,46 @@ import (
 	"lilt/internal/qqmusic"
 )
 
-const mobileTrackRowHeight float32 = 57
+func (a *app) mobileTrackHeight() float32 {
+	if a.route.page == pageAlbum {
+		return 52
+	}
+	return 57
+}
 
-func (a *app) mobileTrackInfo(tr *qqmusic.Track, size float32, color s.Color, subtitle string) {
-	a.cover(tr.Album.PicURL, 128, size, 8)
+func (a *app) mobileTrackInfo(tr *qqmusic.Track, index int, album *qqmusic.AlbumProfile, color func(s.Color) s.Color) {
+	p := a.pal
+	subtitle := tr.ArtistNames()
+	if album != nil {
+		ui.Textf("%d", index+1).Style(s.Width(24), s.TextAlign(s.Center), s.FontSize(13), s.FontFeatures("tnum"),
+			s.TextColor(func() s.Color { return color(p.muted) }))
+		if subtitle == album.ArtistNames() {
+			subtitle = ""
+		}
+	} else {
+		a.cover(tr.Album.PicURL, 128, 42, 8)
+		if a.route.page == pageSearch && tr.Album.Name != "" {
+			subtitle += " · " + tr.Album.Name
+		}
+	}
 	ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(3)).Children(func() {
-		mediumMusicText(tr.Name).Style(s.FontSize(15), s.TextColor(color), s.SingleLine(true))
-		musicText(subtitle).Style(s.FontSize(12), s.TextColor(a.pal.muted), s.SingleLine(true))
+		mediumMusicText(tr.Name).Style(s.FontSize(15), s.TextColor(func() s.Color { return color(p.text) }), s.SingleLine(true))
+		if album == nil || subtitle != "" {
+			musicText(subtitle).Style(s.FontSize(12), s.TextColor(p.muted), s.SingleLine(true))
+		}
 	})
+	if album != nil && tr.Duration > 0 {
+		ui.Text(clock(tr.Length())).Style(s.FontSize(12.5), s.FontFeatures("tnum"), s.TextColor(p.muted), s.SingleLine(true))
+	}
 }
 
 func (a *app) mobileTrack(tracks []qqmusic.Track, i int, playing bool) ui.Element {
 	tr := &tracks[i]
 	p := a.pal
+	var album *qqmusic.AlbumProfile
+	if a.route.page == pageAlbum {
+		album = a.albums[a.route.id].album
+	}
 	selectable := a.isCurrentListSelectable()
 	selected := func() bool {
 		return selectable && a.isTrackSelected(tr)
@@ -32,22 +59,22 @@ func (a *app) mobileTrack(tracks []qqmusic.Track, i int, playing bool) ui.Elemen
 		return selectable && a.selectionActive()
 	}
 	row := ui.Row().Style(
-		s.Height(mobileTrackRowHeight), s.Align(s.Center), s.Radius(10), s.Padding(0, 0, 0, 8),
+		s.Height(a.mobileTrackHeight()), s.Align(s.Center), s.Radius(10), s.Padding(0, 0, 0, 8),
 		s.Background(func() s.Color {
 			if selected() {
 				return p.accent.Alpha(0.12)
 			}
-			if playing && !selecting() {
+			if album == nil && playing && !selecting() {
 				return radixGreen(p.dark, 3)
 			}
 			return s.Transparent
 		}),
 	)
-	color := func() s.Color {
+	color := func(normal s.Color) s.Color {
 		if playing && !selecting() {
 			return radixGreen(p.dark, 11)
 		}
-		return p.text
+		return normal
 	}
 	row.Children(func() {
 		b := ui.ButtonBase().Label(tr.Name).Style(s.Height(s.Fill), s.Grow(1), s.Basis(0), s.MinWidth(0), s.Align(s.Center), s.Gap(12))
@@ -93,15 +120,7 @@ func (a *app) mobileTrack(tracks []qqmusic.Track, i int, playing bool) ui.Elemen
 					a.mobileSelectionCheckbox(selected)
 				})
 			}
-			subtitle := tr.ArtistNames()
-			if a.route.page == pageSearch && tr.Album.Name != "" {
-				subtitle += " · " + tr.Album.Name
-			}
-			a.cover(tr.Album.PicURL, 128, 42, 8)
-			ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(3)).Children(func() {
-				mediumMusicText(tr.Name).Style(s.FontSize(15), s.TextColor(color), s.SingleLine(true))
-				musicText(subtitle).Style(s.FontSize(12), s.TextColor(a.pal.muted), s.SingleLine(true))
-			})
+			a.mobileTrackInfo(tr, i, album, color)
 		})
 		openMenu := func() {
 			if a.route.page == pagePlaylist {
@@ -125,6 +144,7 @@ func (a *app) mobileLocateTrackButton(state *listScrollState, index int, header 
 	c := ui.Current()
 	p := a.pal
 	safe := c.SafeArea()
+	rowHeight := a.mobileTrackHeight()
 	listTop := func() float32 {
 		if bounds := state.Bounds(); bounds.H > 0 {
 			return max(bounds.Y, safe.Peek().Top)
@@ -136,7 +156,7 @@ func (a *app) mobileLocateTrackButton(state *listScrollState, index int, header 
 		if row := current.Get(); row.Valid() {
 			return row.LayoutBounds().Y
 		}
-		return listTop() + header.Get() + float32(index)*mobileTrackRowHeight - scrollY
+		return listTop() + header.Get() + float32(index)*rowHeight - scrollY
 	}
 	ui.DynamicOn(func() int {
 		_, bottom := a.insets()
@@ -145,7 +165,7 @@ func (a *app) mobileLocateTrackButton(state *listScrollState, index int, header 
 			return 0
 		}
 		y := rowTop()
-		if y+mobileTrackRowHeight <= listTop() {
+		if y+rowHeight <= listTop() {
 			return -1
 		}
 		if y >= height-bottom {
