@@ -879,9 +879,8 @@ func TestLikeTracksBatchesDedupsAndSkipsMatching(t *testing.T) {
 	fakeLibraryRPC(t, func(method string, param map[string]json.RawMessage) any {
 		switch method {
 		case "get_song_detail_yqq":
-			var rawID string
-			_ = json.Unmarshal(param["song_id"], &rawID)
-			id, _ := strconv.ParseInt(rawID, 10, 64)
+			var id int64
+			_ = json.Unmarshal(param["song_id"], &id)
 			return map[string]any{"track_info": map[string]any{"id": id, "mid": fmt.Sprintf("m%d", id), "title": "Song"}}
 		case "IsSongFanByMid":
 			var mids []string
@@ -964,9 +963,8 @@ func TestLikeTracksWithMIDsPartialAndSessionSwitch(t *testing.T) {
 		switch method {
 		case "get_song_detail_yqq":
 			detailCalls++
-			var rawID string
-			_ = json.Unmarshal(param["song_id"], &rawID)
-			id, _ := strconv.ParseInt(rawID, 10, 64)
+			var id int64
+			_ = json.Unmarshal(param["song_id"], &id)
 			return map[string]any{"track_info": map[string]any{"id": id, "mid": fmt.Sprintf("m%d", id), "title": "Song"}}
 		case "IsSongFanByMid":
 			var mids []string
@@ -1056,9 +1054,8 @@ func TestLikeTracksWithMIDsPartialAndSessionSwitch(t *testing.T) {
 	var detailIDs []int64
 	fakeLibraryRPC(t, func(method string, param map[string]json.RawMessage) any {
 		if method == "get_song_detail_yqq" {
-			var rawID string
-			_ = json.Unmarshal(param["song_id"], &rawID)
-			id, _ := strconv.ParseInt(rawID, 10, 64)
+			var id int64
+			_ = json.Unmarshal(param["song_id"], &id)
 			detailIDs = append(detailIDs, id)
 			if len(detailIDs) == 1 {
 				setSession(Session{MusicID: "777777", MusicKey: "switched-key"})

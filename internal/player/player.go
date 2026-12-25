@@ -1141,7 +1141,7 @@ func (p *Player) loadSkipping(at, skipped int, play bool, from time.Duration) {
 				p.err = err.Error()
 				unavailable := errors.Is(err, qqmusic.ErrUnavailable)
 				if unavailable {
-					p.err = "这首歌需要 VIP 才能播放"
+					p.err = "这首歌暂时无法播放，可能需要购买单曲或开通会员"
 				}
 				// Skip only per-track unplayable errors while actively trying to play.
 				if p.playing && unavailable {

@@ -201,9 +201,9 @@ func decodeSuggestions(b []byte) (Suggestions, error) {
 			}
 			switch group.kind {
 			case "songs":
-				// Candidates lack file/MediaMID: registering them as full tracks
-				// would overwrite metadata needed by playback.
-				result.Songs = append(result.Songs, Track{ID: id, MID: mid, Name: name, Artists: artists})
+				// Candidates lack file/MediaMID, so playback must resolve details
+				// before building a filename, including after restoring a saved queue.
+				result.Songs = append(result.Songs, Track{ID: id, MID: mid, Name: name, Artists: artists, NeedsDetails: true})
 			case "artists":
 				artist := Artist{ID: id, MID: mid, Name: name}
 				mediaRegistry.Lock()

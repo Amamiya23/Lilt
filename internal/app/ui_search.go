@@ -21,6 +21,17 @@ var (
 	searchHot     = qqmusic.HotSearchesContext
 	// mineDetail loads a playlist of the listener's for searchMine.
 	mineDetail = qqmusic.PlaylistDetail
+	// searchTrackDetail fills in a sparse Smartbox candidate that formal search never repeats.
+	searchTrackDetail = func(ctx context.Context, id int64) (qqmusic.Track, error) {
+		tracks, err := qqmusic.SongDetailsContext(ctx, []int64{id})
+		if err != nil {
+			return qqmusic.Track{}, err
+		}
+		if len(tracks) == 0 {
+			return qqmusic.Track{}, errors.New("qqmusic: song detail missing")
+		}
+		return tracks[0], nil
+	}
 )
 
 const hotSearchRefresh = 5 * time.Minute

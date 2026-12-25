@@ -55,7 +55,7 @@ func TestSmartboxCandidatesKeepPlaybackMetadata(t *testing.T) {
 	if !reflect.DeepEqual(result.Order, []string{"artists", "albums", "songs"}) || len(result.Songs) != 2 || len(result.Artists) != 1 || len(result.Albums) != 1 {
 		t.Fatalf("candidate kinds/order: %+v", result)
 	}
-	if result.Songs[0].ID != 91001 || result.Songs[0].ArtistNames() != "歌手文本" || result.Songs[1].ID != 0 || result.Songs[1].MID != "mid-only" {
+	if result.Songs[0].ID != 91001 || result.Songs[0].ArtistNames() != "歌手文本" || result.Songs[1].ID != 0 || result.Songs[1].MID != "mid-only" || !result.Songs[0].NeedsDetails || !result.Songs[1].NeedsDetails {
 		t.Fatalf("song candidates lost sparse identity: %+v", result.Songs)
 	}
 	if result.Artists[0].ID != 9007199254740993 || artistMID(9007199254740993) != "artist-mid" || albumMID(92001) != "album-mid" || result.Albums[0].ArtistNames() != "专辑歌手" {

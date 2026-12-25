@@ -325,7 +325,12 @@ func dissInfoPlaylist(id int64) (*Playlist, error) {
 }
 
 func SongDetails(ids []int64) ([]Track, error) {
-	return songDetails(context.Background(), ids)
+	return SongDetailsContext(context.Background(), ids)
+}
+
+// SongDetailsContext resolves song metadata with the caller's cancellation scope.
+func SongDetailsContext(ctx context.Context, ids []int64) ([]Track, error) {
+	return songDetails(ctx, ids)
 }
 
 func songDetails(ctx context.Context, ids []int64) ([]Track, error) {
@@ -371,7 +376,9 @@ func songDetailWithSession(ctx context.Context, session Session, id int64) (Trac
 	track, err := songDetailRequests.do(ctx, key, func(ctx context.Context) (Track, error) {
 		var data object
 		t, _ := knownTrack(id)
-		param := map[string]any{"song_type": 0, "song_mid": t.MID, "song_id": numericID}
+		// QQ returns 404 for a string song_id when song_mid is absent, as for a
+		// Smartbox candidate that never appeared in formal search results.
+		param := map[string]any{"song_type": 0, "song_mid": t.MID, "song_id": id}
 		if err := rpcWithSession(ctx, session, "music.pf_song_detail_svr", "get_song_detail_yqq", param, &data, nil, nil); err != nil {
 			return Track{}, err
 		}

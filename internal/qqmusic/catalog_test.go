@@ -113,6 +113,39 @@ func TestSongDetailsCoalesceByAccount(t *testing.T) {
 	})
 }
 
+// A sparse track with no remembered MID must still resolve: QQ rejects a
+// string song_id with 404 when song_mid is empty, while a numeric one works.
+func TestSongDetailWithoutMIDUsesNumericID(t *testing.T) {
+	withQQServer(t, func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			Req struct {
+				Method string                     `json:"method"`
+				Param  map[string]json.RawMessage `json:"param"`
+			} `json:"req_0"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Error(err)
+			return
+		}
+		if request.Req.Method != "get_song_detail_yqq" {
+			t.Errorf("unexpected method %q", request.Req.Method)
+			return
+		}
+		if got := string(request.Req.Param["song_id"]); got != "991243" {
+			t.Errorf("song_id = %s, want numeric 991243", got)
+		}
+		rpcReply(w, map[string]any{"track_info": map[string]any{"id": 991243, "mid": "sparse-mid", "title": "Song", "interval": 200, "file": map[string]any{"media_mid": "sparse-media", "size_128mp3": 1234}}})
+	})
+	const id = int64(991243)
+	mediaRegistry.Lock()
+	forgetTestTrack(id)
+	mediaRegistry.Unlock()
+	tracks, err := SongDetails([]int64{id})
+	if err != nil || len(tracks) != 1 || tracks[0].MID != "sparse-mid" || tracks[0].MediaMID != "sparse-media" {
+		t.Fatalf("SongDetails(%d) = %+v, %v", id, tracks, err)
+	}
+}
+
 // Anonymous Lite search retains the IDs needed by later playback.
 func TestAnonymousSearchKeepsMID(t *testing.T) {
 	withQQServer(t, func(w http.ResponseWriter, r *http.Request) {

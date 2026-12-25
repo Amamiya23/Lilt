@@ -1047,12 +1047,15 @@ func TestMobileSearchResultsEditCancelRestoresQuery(t *testing.T) {
 // Tapping an online song suggestion on mobile opens the Songs search tab with
 // the chosen song pinned at the top and exits suggestion mode.
 func TestMobileSearchSongSuggestionPinsTrack(t *testing.T) {
-	oldSuggest, oldResults := searchSuggest, searchResults
+	oldSuggest, oldResults, oldDetail := searchSuggest, searchResults, searchTrackDetail
 	searchSuggest = func(context.Context, string) (qqmusic.Suggestions, error) { return qqmusic.Suggestions{}, nil }
 	searchResults = func(context.Context, string, qqmusic.SearchType, int, int, qqmusic.SearchSource) (qqmusic.SearchResult, error) {
 		return qqmusic.SearchResult{}, context.Canceled
 	}
-	t.Cleanup(func() { searchSuggest, searchResults = oldSuggest, oldResults })
+	searchTrackDetail = func(context.Context, int64) (qqmusic.Track, error) {
+		return qqmusic.Track{}, context.Canceled
+	}
+	t.Cleanup(func() { searchSuggest, searchResults, searchTrackDetail = oldSuggest, oldResults, oldDetail })
 	a := mobileBrowseFixture(pageSearch)
 	tt := ui.NewTester(a.view, 390, 844)
 	defer tt.Close()

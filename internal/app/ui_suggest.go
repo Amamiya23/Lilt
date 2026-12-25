@@ -280,6 +280,7 @@ func (a *app) openSuggestion(sg suggestion, q string) {
 		a.searchFor(sg.route)
 		if d := a.searches[sg.route]; d != nil {
 			d.pinned = sg.track
+			a.resolvePinnedTrack(d, sg.track)
 		}
 		return
 	}

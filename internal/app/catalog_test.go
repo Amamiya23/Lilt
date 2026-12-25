@@ -713,6 +713,60 @@ func TestSuggestionOpensPage(t *testing.T) {
 	}
 }
 
+// A sparse Smartbox song that formal search never repeats must still load its
+// real duration and artwork for the pinned row.
+func TestPinnedSuggestionLoadsDetails(t *testing.T) {
+	old := searchTrackDetail
+	t.Cleanup(func() { searchTrackDetail = old })
+	asked := make(chan int64, 1)
+	searchTrackDetail = func(_ context.Context, id int64) (qqmusic.Track, error) {
+		asked <- id
+		return qqmusic.Track{
+			ID: id, MID: "shadow-mid", MediaMID: "shadow-media", Name: "明年依然好时节", Duration: 226000,
+			Artists: []qqmusic.Artist{{ID: 5556, Name: "许飞"}},
+			Album:   qqmusic.Album{ID: 9, Name: "许飞", PicURL: "https://example.invalid/cover.png"},
+		}, nil
+	}
+	a := newTestApp()
+	a.settings = defaultSettings()
+	posted := make(chan func(), 2)
+	a.postFn = func(fn func()) { posted <- fn }
+	sparse := qqmusic.Track{ID: 737242047, MID: "shadow-mid", Name: "明年依然好时节", Artists: []qqmusic.Artist{{Name: "许飞"}}, NeedsDetails: true}
+	d := &searchData{pinned: &sparse}
+	a.resolvePinnedTrack(d, &sparse)
+	if id := wait(t, asked, "pinned detail request"); id != sparse.ID {
+		t.Fatalf("detail requested for %d, want %d", id, sparse.ID)
+	}
+	wait(t, posted, "pinned detail update")()
+	if d.pinned == &sparse || d.pinned == nil {
+		t.Fatal("pinned track was not replaced by details")
+	}
+	if d.pinned.Duration != 226000 || d.pinned.MediaMID != "shadow-media" || d.pinned.Album.PicURL == "" || len(d.pinned.Artists) != 1 || d.pinned.Artists[0].ID != 5556 {
+		t.Fatalf("pinned track metadata not enriched: %+v", *d.pinned)
+	}
+}
+
+// A sparse formal search record must not replace a pinned record that already
+// carries resolved playback metadata, whichever response arrives first.
+func TestDisplaySongsKeepsEnrichedPinnedRecord(t *testing.T) {
+	enriched := qqmusic.Track{ID: 737242047, MID: "shadow-mid", MediaMID: "shadow-media", Duration: 226000, Name: "明年依然好时节"}
+	sparse := qqmusic.Track{ID: 737242047, MID: "shadow-mid", Name: "明年依然好时节", NeedsDetails: true}
+	t.Run("details first", func(t *testing.T) {
+		d := &searchData{pinned: &enriched, res: qqmusic.SearchResult{Songs: []qqmusic.Track{sparse, {ID: 1, Name: "Other"}}}}
+		songs := d.displaySongs()
+		if len(songs) != 2 || songs[0].Duration != 226000 || songs[0].MediaMID != "shadow-media" || songs[1].ID != 1 {
+			t.Fatalf("enriched pinned record lost: %+v", songs)
+		}
+	})
+	t.Run("search first", func(t *testing.T) {
+		d := &searchData{pinned: &sparse, res: qqmusic.SearchResult{Songs: []qqmusic.Track{enriched, {ID: 1, Name: "Other"}}}}
+		songs := d.displaySongs()
+		if len(songs) != 2 || songs[0].Duration != 226000 || songs[0].MediaMID != "shadow-media" || songs[1].ID != 1 {
+			t.Fatalf("formal enriched record lost: %+v", songs)
+		}
+	})
+}
+
 // Desktop search suggestions glide one shared highlight capsule on both pointer hover and keyboard navigation.
 func TestSearchSuggestionsHoverGlide(t *testing.T) {
 	old := searchSuggest
