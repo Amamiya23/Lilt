@@ -4,6 +4,7 @@ import (
 	"errors"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -23,12 +24,19 @@ type drainingDevice interface {
 	drain() (reopen bool, err error)
 }
 
+// hasFinishing tracks whether any active voice is awaiting natural-EOF drain,
+// letting steady-state writes skip a second mu.Lock per buffer.
+var hasFinishing atomic.Bool
+
 // naturalDrain reports a primary natural EOF, or all remaining voices at EOF.
 // It excludes user pauses/stops and never holds mu during a backend operation.
 func naturalDrain() bool {
+	if !desktopAudioFeatures || !hasFinishing.Load() {
+		return false
+	}
 	mu.Lock()
 	defer mu.Unlock()
-	if !desktopAudioFeatures || len(voices) == 0 {
+	if len(voices) == 0 {
 		return false
 	}
 	all := true
@@ -195,7 +203,11 @@ func playOutput() {
 					v.step[i] = (v.target[i] - v.gain[i]) / float32(v.rampLeft)
 				}
 			}
+			v.syncPosLocked()
 		}
+		syncTrailingLocked()
+		clear(trailing)
+		trailing = trailing[:0]
 	}
 	mu.Unlock()
 	buf := make([]float32, n*channels)
@@ -226,8 +238,10 @@ func playOutput() {
 		if primary {
 			naturalTailPlayed = false
 		}
-		// Release the P before the blocking cCaller write, as upstream does.
-		runtime.Gosched()
+		if outputWriteNeedsGosched {
+			// Release the P before the blocking cCaller write, as upstream does.
+			runtime.Gosched()
+		}
 		if err := dev.write(buf); err != nil {
 			// Lost, or a null device trying the real one again.
 			sessionErr = err
@@ -269,6 +283,7 @@ func playOutput() {
 				}
 				mu.Lock()
 				unheard = 0
+				syncAllPosLocked()
 				// The natural tail was heard already; do not append a manual fade.
 				naturalTailPlayed = true
 				hasAudio = false
@@ -296,6 +311,10 @@ func playOutput() {
 	mu.Lock()
 	outputState, deviceRate = outputClosed, 0
 	held, unheard = 0, 0
+	hasFinishing.Store(false)
+	syncAllPosLocked()
+	clear(trailing)
+	trailing = trailing[:0]
 	completeShutdownLocked(sessionErr)
 	mu.Unlock()
 }

@@ -122,7 +122,7 @@ func openWAVStream(dl *download) (*wavStream, error) {
 		bits:       format.bits,
 		dataOffset: dataOffset,
 		frames:     frames,
-		r:          bufio.NewReaderSize(&downloadReader{d: dl, pos: dataOffset}, 64<<10),
+		r:          bufio.NewReaderSize(&downloadReader{d: dl, pos: dataOffset}, streamReadBufferSize()),
 		spec:       newSpectrum(format.sampleRate),
 	}, nil
 }

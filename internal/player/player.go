@@ -171,6 +171,7 @@ func (p *Player) SuspendForCacheMove() (wait func(context.Context), resume func(
 	sess, hasSession := p.Session()
 	p.playRequest++
 	wasPlaying := p.playing
+	wasLoading := p.loading
 	p.cancelTrackTasks()
 	p.loading = false
 	out, st := p.out, p.stream
@@ -184,7 +185,7 @@ func (p *Player) SuspendForCacheMove() (wait func(context.Context), resume func(
 	p.out, p.stream, p.info = nil, nil, nil
 	p.playing, p.seeking = false, false
 	p.fade.attach(nil, 1)
-	if out != nil || st != nil || wasPlaying {
+	if out != nil || st != nil || wasPlaying || wasLoading {
 		p.gen++
 		p.sync()
 	}
@@ -623,6 +624,10 @@ func (p *Player) markQueueChanged() {
 
 // Playing reports what the listener wants: false while paused.
 func (p *Player) Playing() bool { return p.playing }
+
+// ActiveAudio reports whether audio is actively playing, loading, or still
+// completing a pause fade-out and should stay opted out of background CPU throttling.
+func (p *Player) ActiveAudio() bool { return p.playing || p.loading || p.fade.fadingOut() }
 
 // Loading reports whether the current track is still loading.
 func (p *Player) Loading() bool { return p.loading || p.awaiting }

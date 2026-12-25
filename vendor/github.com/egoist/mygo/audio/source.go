@@ -89,8 +89,13 @@ func newStream(d Decoder) *stream {
 	ch := max(d.Channels(), 1)
 	s := &stream{d: d, rate: d.SampleRate(), channels: ch, keep: min(ch, 2), seekTo: -1}
 	s.cond.L = &s.mu
-	// About a second ahead, and a quarter holds what the decoder decodes.
+	// About a second ahead, or two on desktop (capped at 2s of maxRate so
+	// extreme synthetic headers stay bounded) to weather CPU/IO spikes; a
+	// quarter holds what the decoder decodes.
 	frames := max(s.rate, 4*decodeFrames)
+	if desktopAudioFeatures {
+		frames = max(min(2*s.rate, max(s.rate, 2*maxRate)), 4*decodeFrames)
+	}
 	s.ring = make([]float32, frames*s.keep)
 	go s.decode()
 	return s
@@ -104,18 +109,41 @@ func (s *stream) decode() {
 	if s.keep != s.channels {
 		kept = make([]float32, decodeFrames*s.keep)
 	}
+	var revertBurst func()
+	releaseBurst := func() {
+		if revertBurst != nil {
+			revertBurst()
+			revertBurst = nil
+		}
+	}
+	defer releaseBurst()
 	s.mu.Lock()
 	for {
 		for !s.closed && s.seekTo < 0 && !s.wrap && (s.atEOF && !s.loop || s.full) {
+			if revertBurst != nil {
+				// Release OS thread priority outside s.mu so mixer reads never wait on syscalls.
+				s.mu.Unlock()
+				releaseBurst()
+				s.mu.Lock()
+				continue
+			}
 			s.cond.Wait()
 		}
 		if s.closed {
 			// Close can call back into the player, as Read and SetPosition can.
 			s.mu.Unlock()
+			releaseBurst()
 			if c, ok := s.d.(io.Closer); ok {
 				c.Close()
 			}
 			return
+		}
+		if revertBurst == nil {
+			// Elevate thread priority outside s.mu, then recheck state under s.mu.
+			s.mu.Unlock()
+			revertBurst = promoteDecodeBurst()
+			s.mu.Lock()
+			continue
 		}
 		if s.seekTo >= 0 || s.wrap || s.atEOF {
 			// A seek, or a loop back to its start.

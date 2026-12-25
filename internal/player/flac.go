@@ -45,7 +45,7 @@ func openFLACStream(dl *download, from int64) (*flacStream, error) {
 	return &flacStream{
 		dl: dl, info: st.Info, start: start,
 		spec: newSpectrum(int(st.Info.SampleRate)),
-		r:    bufio.NewReaderSize(&downloadReader{d: dl, pos: start}, 64<<10),
+		r:    bufio.NewReaderSize(&downloadReader{d: dl, pos: start}, streamReadBufferSize()),
 	}, nil
 }
 
@@ -186,7 +186,7 @@ func (s *flacStream) SetPosition(target int64) error {
 		}
 	}
 	if s.r == nil {
-		s.r = bufio.NewReaderSize(&downloadReader{d: s.dl, pos: loOff}, 64<<10)
+		s.r = bufio.NewReaderSize(&downloadReader{d: s.dl, pos: loOff}, streamReadBufferSize())
 	} else {
 		s.r.Reset(&downloadReader{d: s.dl, pos: loOff})
 	}

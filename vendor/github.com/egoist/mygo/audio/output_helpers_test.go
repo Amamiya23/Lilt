@@ -8,7 +8,10 @@ func resetOutputTest(t *testing.T) {
 	mu.Lock()
 	testMode = true
 	voices = nil
+	trailing = nil
 	shuttingDown = nil
+	shuttingDownAtomic.Store(false)
+	hasFinishing.Store(false)
 	outputRate, warmupFrames = 48000, 0
 	outputState, deviceRate = outputClosed, 0
 	mixed, held, unheard = 0, 0, 0
@@ -21,7 +24,10 @@ func resetOutputTest(t *testing.T) {
 			v.close()
 		}
 		voices = nil
+		trailing = nil
 		shuttingDown = nil
+		shuttingDownAtomic.Store(false)
+		hasFinishing.Store(false)
 		testMode = true
 		openOutput = original
 		mu.Unlock()

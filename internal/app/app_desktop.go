@@ -37,6 +37,20 @@ func (a *app) startDesktop() {
 		BackgroundColor:      "light-dark(#ffffff, #101211)",
 		Content:              ui.View(a.view),
 	})
+	// Register focus hooks before any win32 call (such as SetThumbBar) can
+	// settle initial window show, then sync the current focus state once.
+	a.win.OnFocus(func() {
+		setUIThreadFocused(true)
+		a.syncKeepRunning()
+		a.freshenHome()
+		a.resumeMainWindow()
+	})
+	a.win.OnBlur(func() {
+		setUIThreadFocused(false)
+	})
+	setUIThreadFocused(a.win.IsFocused())
+	a.offPowerSource = watchPowerSourceChanges(a.win, a.syncKeepRunning)
+	a.offPowerResume = mygo.Power.OnResume(a.syncKeepRunning)
 	a.refreshWindowChrome = styleWindowChrome(a.win)
 	if runtime.GOOS == "windows" {
 		a.thumbnailBar.set = a.win.SetThumbBar
@@ -65,11 +79,6 @@ func (a *app) startDesktop() {
 	a.win.OnHide(a.suspendMainWindow)
 	a.win.OnMinimize(a.suspendMainWindow)
 	a.win.OnRestore(a.resumeMainWindow)
-	// Shown or switched to the morning after, it shows the new day's.
-	a.win.OnFocus(func() {
-		a.freshenHome()
-		a.resumeMainWindow()
-	})
 	a.applyTray()
 	a.syncDesktopLyrics()
 	a.syncTaskbarLyrics()

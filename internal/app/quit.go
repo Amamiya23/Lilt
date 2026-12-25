@@ -27,6 +27,7 @@ func (a *app) mainWindowClose(e *mygo.CloseEvent, hide, quit func()) {
 var shutdownAudio = audio.Shutdown
 
 func (a *app) finishAudio() {
+	defer a.releaseKeepRunning()
 	var fade time.Duration
 	if a.settings.PlaybackFade {
 		fade = player.FadeOutDuration

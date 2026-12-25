@@ -91,6 +91,9 @@ type app struct {
 	mainHidden          bool
 	hiddenTrimTimer     *time.Timer
 	lastHiddenTrim      atomic.Int64
+	keepRunning         func()
+	offPowerSource      func()
+	offPowerResume      func()
 	notch               *notch
 	desktopLyrics       *desktopLyrics
 	taskbarLyrics       *taskbarLyrics
@@ -636,9 +639,41 @@ func (a *app) redraw() {
 
 var invalidateWindow = (*mygo.Window).Invalidate
 
+var acquireKeepRunning = func(reason string) func() {
+	return mygo.Power.KeepRunning(reason)
+}
+
+var acPowerOnline = systemACPowerOnline
+
+// syncKeepRunning opts desktop playback out of background OS power throttling
+// (Windows EcoQoS / macOS App Nap) on AC power while audio is playing, loading,
+// or fading out. On battery power it releases the hold so the OS can save
+// battery while WASAPI MMCSS still protects the audio render thread.
+func (a *app) syncKeepRunning() {
+	if a.mobile || !supportsDesktopKeepRunning || a.win == nil || a.quitting {
+		return
+	}
+	want := a.pl != nil && a.pl.ActiveAudio() && acPowerOnline()
+	if want {
+		if a.keepRunning == nil {
+			a.keepRunning = acquireKeepRunning("播放音乐")
+		}
+		return
+	}
+	a.releaseKeepRunning()
+}
+
+func (a *app) releaseKeepRunning() {
+	if a.keepRunning != nil {
+		a.keepRunning()
+		a.keepRunning = nil
+	}
+}
+
 // Remember following before a hidden window can discard its scroll layout.
 func (a *app) suspendMainWindow() {
 	a.mainHidden = true
+	setUIThreadFocused(false)
 	if !a.lyricBrowse {
 		a.lyricResume = true
 	}
@@ -683,6 +718,7 @@ func (a *app) resumeMainWindow() {
 func (a *app) playerChanged() {
 	a.rememberCurrentTrack()
 	a.notePlayback()
+	a.syncKeepRunning()
 	a.syncThumbnailBar()
 	if a.notch != nil {
 		a.notch.lyricRevision++
@@ -796,6 +832,15 @@ func Run() error {
 	})
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
 		a.quitting = true
+		setUIThreadFocused(false)
+		if a.offPowerSource != nil {
+			a.offPowerSource()
+			a.offPowerSource = nil
+		}
+		if a.offPowerResume != nil {
+			a.offPowerResume()
+			a.offPowerResume = nil
+		}
 		if a.hiddenTrimTimer != nil {
 			a.hiddenTrimTimer.Stop()
 			a.hiddenTrimTimer = nil

@@ -22,7 +22,7 @@ go run ./scripts/vendor-patches apply   # 重建整个 vendor，应用补丁并�
 | `mygo-v1.0.0-beta.15-radix-color-swatches.patch` | ColorPicker / ColorWell 内置色块使用 Radix Colors 第 9 阶与黑色端点，保留自选色及透明度。 |
 | `mygo-v1.0.0-beta.15-linux-layer-drag.patch` | 以 GTK 4 提供的显示器逻辑坐标约束面板拖动，并在显示器几何变化后通知应用。 |
 | `mygo-v1.0.0-beta.15-window-state-settle.patch` | 允许桌面歌词在移动或调宽停稳后保存窗口状态。 |
-| `mygo-v1.0.0-beta.15-desktop-audio.patch` | 保留原采样率、可选预热、尾音排空及重开、ALSA 回退、暂停旧曲隔离、终止性 Shutdown 和 WSOLA 输出率步进。 |
+| `mygo-v1.0.0-beta.15-desktop-audio.patch` | 保留原采样率、可选预热、尾音排空及重开、ALSA 回退、暂停旧曲隔离、终止性 Shutdown、WSOLA 输出率步进，以及桌面高负载抗卡顿（Windows WASAPI MMCSS 实时线程优先级、事件驱动默认设备变更检测、免 `Gosched` 写入、无锁 `Position`/`Playing` 与 2 秒高优先级解码缓冲）。 |
 | `mygo-v1.0.0-beta.15-render-resource-lifetime.patch` | 跨开关复用闲置遮罩，为固定坐标裁剪保留可复用尺寸，让 D3D11、GL、Metal 和 Vulkan 清理退场的临时纹理及离屏层，并在 Windows D3D11 闲置或遮挡时回收离屏纹理、画布、临时模糊目标、闲置 CPU 遮罩并调用 `IDXGIDevice3::Trim`；闲置清理保留最新帧图片纹理以避免恢复窗口时同步重解码。 |
 | `mygo-v1.0.0-beta.15-virtual-list-glide.patch` | 虚拟列表平滑定位以当前锚点行和典型行高计算位移，避免较高的表头行拉偏平均估算而导致滚动停在目标之外再跳回。 |
 | `mygo-v1.0.0-beta.15-windows-menu-min-width.patch` | Windows 11 自绘 Fluent 弹出菜单遵循 WinUI `FlyoutThemeMinWidth`（96 DIP），避免中文等短标签右键菜单缩成极窄长条（上游 PR [#4424](https://github.com/egoist/mygo/pull/4424)）。 |

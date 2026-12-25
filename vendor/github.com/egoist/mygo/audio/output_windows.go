@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unsafe"
@@ -25,6 +27,8 @@ type guid struct {
 var (
 	clsidMMDeviceEnumerator   = guid{0xbcde0395, 0xe52f, 0x467c, [8]byte{0x8e, 0x3d, 0xc4, 0x57, 0x92, 0x91, 0x69, 0x2e}}
 	iidIMMDeviceEnumerator    = guid{0xa95664d2, 0x9614, 0x4f35, [8]byte{0xa7, 0x46, 0xde, 0x8d, 0xb6, 0x36, 0x17, 0xe6}}
+	iidIMMNotificationClient  = guid{0x7991eec9, 0x7e89, 0x4d85, [8]byte{0x83, 0x90, 0x6c, 0x70, 0x3c, 0xec, 0x60, 0xc0}}
+	iidIUnknown               = guid{0x00000000, 0x0000, 0x0000, [8]byte{0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}}
 	iidIAudioClient           = guid{0x1cb9ad4c, 0xdbfa, 0x4c32, [8]byte{0xb1, 0x78, 0xc2, 0xf5, 0x68, 0xa7, 0x03, 0xb2}}
 	iidIAudioRenderClient     = guid{0xf294acfc, 0x3146, 0x4483, [8]byte{0xa7, 0xbf, 0xad, 0xdc, 0xa7, 0xc2, 0x60, 0xe2}}
 	ksDataFormatSubtypeFloat  = guid{0x00000003, 0x0000, 0x0010, [8]byte{0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71}}
@@ -107,12 +111,77 @@ func release(obj uintptr) {
 	}
 }
 
+type immNotificationClientVtbl struct {
+	queryInterface         uintptr
+	addRef                 uintptr
+	release                uintptr
+	onDeviceStateChanged   uintptr
+	onDeviceAdded          uintptr
+	onDeviceRemoved        uintptr
+	onDefaultDeviceChanged uintptr
+	onPropertyValueChanged uintptr
+}
+
+// A process-lifetime IMMNotificationClient singleton: COM RPC callbacks only
+// bump defaultOutputGen, avoiding per-session callback leaks and eliminating
+// synchronous COM RPC polling from the real-time WASAPI render thread.
+type immNotificationClient struct {
+	vtbl *immNotificationClientVtbl
+}
+
+var (
+	defaultOutputGen      atomic.Uint64
+	defaultOutputClientMu sync.Once
+	defaultOutputVtbl     immNotificationClientVtbl
+	defaultOutputNotif    immNotificationClient
+)
+
+func getDefaultOutputClient() *immNotificationClient {
+	defaultOutputClientMu.Do(func() {
+		defaultOutputVtbl = immNotificationClientVtbl{
+			queryInterface: syscall.NewCallback(func(this, riid, ppv uintptr) uintptr {
+				if riid == 0 || ppv == 0 {
+					return 0x80004003 // E_POINTER
+				}
+				g := *(*guid)(native(riid))
+				if g == iidIUnknown || g == iidIMMNotificationClient {
+					*(*uintptr)(native(ppv)) = this
+					// Process-lifetime singleton with constant refcount (IUnknown::AddRef).
+					comCall(this, 1)
+					return 0
+				}
+				*(*uintptr)(native(ppv)) = 0
+				return 0x80004002 // E_NOINTERFACE
+			}),
+			addRef:                 syscall.NewCallback(func(this uintptr) uintptr { return 1 }),
+			release:                syscall.NewCallback(func(this uintptr) uintptr { return 1 }),
+			onDeviceStateChanged:   syscall.NewCallback(func(this, id, state uintptr) uintptr { return 0 }),
+			onDeviceAdded:          syscall.NewCallback(func(this, id uintptr) uintptr { return 0 }),
+			onDeviceRemoved:        syscall.NewCallback(func(this, id uintptr) uintptr { return 0 }),
+			onDefaultDeviceChanged: syscall.NewCallback(onDefaultOutputChanged),
+			onPropertyValueChanged: syscall.NewCallback(func(this, id, key uintptr) uintptr { return 0 }),
+		}
+		defaultOutputNotif.vtbl = &defaultOutputVtbl
+	})
+	return &defaultOutputNotif
+}
+
+func onDefaultOutputChanged(this, flow, role, id uintptr) uintptr {
+	if uint32(flow) == eRender && uint32(role) == eConsole {
+		defaultOutputGen.Add(1)
+	}
+	return 0
+}
+
 type wasapiDevice struct {
 	enumerator, client, render uintptr
 	event                      uintptr
 	frames                     uint32 // the client's buffer
-	id                         string // the device's endpoint ID
+	id                         string // fallback endpoint ID when notification registration fails
 	checked                    time.Time
+	defaultGen                 uint64
+	notified                   bool
+	revertThread               func()
 }
 
 // defaultID returns the endpoint ID of the default output.
@@ -157,9 +226,15 @@ func openDevice(ahead time.Duration, rate int) (device, int, int, error) {
 }
 
 func (d *wasapiDevice) open(ahead time.Duration, rate int) error {
+	d.revertThread = promoteOutputThread()
 	if hr, _, _ := procCoCreateInstance.Call(uintptr(unsafe.Pointer(&clsidMMDeviceEnumerator)), 0, clsctxAll,
 		uintptr(unsafe.Pointer(&iidIMMDeviceEnumerator)), uintptr(unsafe.Pointer(&d.enumerator))); failed(hr) {
 		return hresult("CoCreateInstance(MMDeviceEnumerator)", hr)
+	}
+	client := getDefaultOutputClient()
+	if hr := comCall(d.enumerator, 6, uintptr(unsafe.Pointer(client))); !failed(hr) {
+		d.notified = true
+		d.defaultGen = defaultOutputGen.Load()
 	}
 	var dev uintptr
 	if hr := comCall(d.enumerator, 4, eRender, eConsole, uintptr(unsafe.Pointer(&dev))); failed(hr) {
@@ -169,11 +244,13 @@ func (d *wasapiDevice) open(ahead time.Duration, rate int) error {
 		return hresult("GetDefaultAudioEndpoint", hr)
 	}
 	defer release(dev)
-	id, err := defaultID(d.enumerator)
-	if err != nil {
-		return err
+	if !d.notified {
+		id, err := defaultID(d.enumerator)
+		if err != nil {
+			return err
+		}
+		d.id = id
 	}
-	d.id = id
 	if hr := comCall(dev, 3, uintptr(unsafe.Pointer(&iidIAudioClient)), clsctxAll, 0, uintptr(unsafe.Pointer(&d.client))); failed(hr) {
 		return hresult("IMMDevice.Activate", hr)
 	}
@@ -244,7 +321,11 @@ func (d *wasapiDevice) write(samples []float32) error {
 	}
 	// The default output changing (headphones plugged in, a choice in
 	// Settings) moves a shared stream nowhere: open the new one.
-	if time.Since(d.checked) > 500*time.Millisecond {
+	if d.notified {
+		if defaultOutputGen.Load() != d.defaultGen {
+			return errDefaultDeviceChanged
+		}
+	} else if time.Since(d.checked) > 500*time.Millisecond {
 		d.checked = time.Now()
 		if id, err := defaultID(d.enumerator); err != nil || id != d.id {
 			return errDefaultDeviceChanged
@@ -257,6 +338,10 @@ func (d *wasapiDevice) close() {
 	if d.client != 0 {
 		comCall(d.client, 11)
 	}
+	if d.notified && d.enumerator != 0 {
+		comCall(d.enumerator, 7, uintptr(unsafe.Pointer(getDefaultOutputClient())))
+		d.notified = false
+	}
 	release(d.render)
 	release(d.client)
 	release(d.enumerator)
@@ -264,6 +349,10 @@ func (d *wasapiDevice) close() {
 	if d.event != 0 {
 		procCloseHandle.Call(d.event)
 		d.event = 0
+	}
+	if d.revertThread != nil {
+		d.revertThread()
+		d.revertThread = nil
 	}
 }
 

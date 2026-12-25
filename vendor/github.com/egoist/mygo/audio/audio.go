@@ -229,10 +229,10 @@ func (s *Sound) Play() *Player {
 }
 
 // OpenStream returns a paused player decoding r as it plays, for music and
-// other long audio: it decodes about a second ahead. On success the player
-// owns r. Closing the player lets decoding finish, then closes the decoder
-// and r, in that order, if they implement io.Closer. If the decoder closes
-// its input, the player does not close r again.
+// other long audio: it decodes about a second ahead (two on desktop). On
+// success the player owns r. Closing the player lets decoding finish, then
+// closes the decoder and r, in that order, if they implement io.Closer. If
+// the decoder closes its input, the player does not close r again.
 func OpenStream(r io.ReadSeeker) (*Player, error) {
 	var reader *streamReader
 	if c, ok := r.(io.ReadSeekCloser); ok {
@@ -280,8 +280,8 @@ func (d closingDecoder) Close() error {
 }
 
 // NewPlayer returns a paused player decoding d as it plays, about a second
-// ahead. d is used by one goroutine at a time. Closing the player closes d
-// if d is an io.Closer.
+// ahead (two on desktop). d is used by one goroutine at a time. Closing the
+// player closes d if d is an io.Closer.
 func NewPlayer(d Decoder) *Player {
 	ch, length := min(d.Channels(), 2), d.Len()
 	s := newStream(d)
@@ -337,7 +337,8 @@ func (p *Player) Play() {
 		v.src.seek(0, false)
 		v.reset(0)
 	}
-	v.playing = true
+	v.setPlayingLocked(true)
+	removeTrailingLocked(v)
 	if !v.active {
 		// A sound starting at its start starts at once; one resuming in
 		// the middle fades in, as one pausing fades out, without a click.
@@ -381,7 +382,7 @@ func (p *Player) Pause() {
 	mu.Lock()
 	defer mu.Unlock()
 	v := p.v
-	v.playing = false
+	v.setPlayingLocked(false)
 }
 
 // Stop pauses the player and moves it to the start.
@@ -392,8 +393,9 @@ func (p *Player) Stop() {
 	if v.closed {
 		return
 	}
-	v.playing = false
+	v.setPlayingLocked(false)
 	v.seekRampLeft = 0
+	removeTrailingLocked(v)
 	v.src.seek(0, false)
 	v.reset(0)
 }
@@ -401,9 +403,7 @@ func (p *Player) Stop() {
 // Playing reports whether the player plays: false once paused, stopped,
 // closed, or at its end.
 func (p *Player) Playing() bool {
-	mu.Lock()
-	defer mu.Unlock()
-	return p.v.playing && shuttingDown == nil
+	return p.v.playingAtomic.Load() && !shuttingDownAtomic.Load()
 }
 
 // endListener is a function OnEnd registered.
@@ -458,6 +458,7 @@ func (p *Player) Seek(t time.Duration) {
 	}
 	ramp := v.active
 	tailL, tailR := v.lastL, v.lastR
+	removeTrailingLocked(v)
 	v.src.seek(f, true)
 	v.reset(f)
 	if ramp {
@@ -471,9 +472,7 @@ func (p *Player) Seek(t time.Duration) {
 // the output mixes ahead of it (SetLatency), and the player goes on for
 // as long after a pause, but it is where Seek moved it at once.
 func (p *Player) Position() time.Duration {
-	mu.Lock()
-	defer mu.Unlock()
-	return time.Duration(p.v.position(p.v.heardAt()) / p.v.rate * float64(time.Second))
+	return time.Duration(p.v.posNS.Load())
 }
 
 // Duration returns how long the player's audio is, or 0 if unknown.
@@ -610,6 +609,7 @@ func (p *Player) SetLoop(loop bool) *Player {
 	if !p.v.closed {
 		p.v.loop = loop
 		p.v.src.setLoop(loop, p.v.loopStart, p.v.loopEnd)
+		p.v.syncPosLocked()
 	}
 	return p
 }
@@ -641,6 +641,7 @@ func (p *Player) SetLoopFrames(start, end int64) *Player {
 	}
 	v.loopStart, v.loopEnd, v.loop = s, e, true
 	v.src.setLoop(true, s, e)
+	v.syncPosLocked()
 	return p
 }
 
@@ -656,7 +657,7 @@ func (p *Player) Loop() bool {
 func (p *Player) Close() {
 	mu.Lock()
 	defer mu.Unlock()
-	p.v.playing = false
+	p.v.setPlayingLocked(false)
 	p.v.seekRampLeft = 0
 	p.v.close()
 }

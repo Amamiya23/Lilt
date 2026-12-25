@@ -240,16 +240,21 @@ func TestSpectrumNearbySeek(t *testing.T) {
 
 // Frequency analysis has a fixed memory budget even for sample rates above normal music streams.
 func TestSpectrumMemoryBudget(t *testing.T) {
-	for _, rate := range []int{44100, 192000, 768000, 1048575} {
+	for _, rate := range []int{44100, 192000, 384000, 768000, 1048575} {
 		s := newSpectrum(rate)
 		bytes := uintptr(cap(s.chunks))*unsafe.Sizeof(spectrumChunk{}) + unsafe.Sizeof(*s) + fftSize*4
 		if bytes > 9000000 {
 			t.Fatalf("%d Hz spectrum needs %d bytes, above the 9 MB budget", rate, bytes)
 		}
-		// The oldest audible chunk must remain while MyGo has a second
-		// decoded and another quarter second held by the audio output.
-		if len(s.chunks)*fftSize < rate*5/4+fftSize {
-			t.Fatalf("%d Hz spectrum discards audio before the listener hears it", rate)
+		// Match MyGo's actual predecode window (2s on desktop capped at 2*384kHz,
+		// 1s on mobile) plus 250ms of output look-ahead.
+		predecode := rate
+		if !isMobilePlatform {
+			predecode = min(2*rate, max(rate, 2*384000))
+		}
+		need := predecode + rate/4 + fftSize
+		if len(s.chunks)*fftSize < need {
+			t.Fatalf("%d Hz spectrum holds %d frames, need %d for predecode + output delay", rate, len(s.chunks)*fftSize, need)
 		}
 	}
 }

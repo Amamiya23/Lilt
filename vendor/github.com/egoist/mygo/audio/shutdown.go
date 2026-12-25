@@ -3,6 +3,7 @@ package audio
 import (
 	"context"
 	"math"
+	"sync/atomic"
 	"time"
 )
 
@@ -14,7 +15,10 @@ type outputShutdown struct {
 }
 
 // Guarded by mu. Shutdown is terminal for the process's audio output.
-var shuttingDown *outputShutdown
+var (
+	shuttingDown       *outputShutdown
+	shuttingDownAtomic atomic.Bool
+)
 
 // Shutdown stops all players and closes the desktop output on its owning
 // thread, fading continuous music for fade when playing, then draining. It never opens
@@ -44,6 +48,7 @@ func beginShutdown(fade time.Duration) *outputShutdown {
 	defer mu.Unlock()
 	if shuttingDown == nil {
 		shuttingDown = &outputShutdown{done: make(chan struct{}), voices: voices, fade: fade}
+		shuttingDownAtomic.Store(true)
 		// Keep voices active until their fade is rendered, so Player cleanup
 		// cannot close an orphaned decoder in the middle of the fade.
 		voices = nil
@@ -61,6 +66,7 @@ func completeShutdownLocked(err error) {
 		case <-s.done:
 		default:
 			for _, v := range s.voices {
+				v.syncPosLocked()
 				v.active = false
 				v.close()
 			}
@@ -102,6 +108,7 @@ func finishShutdown(dev device, rate, block int, hasAudio bool, last [channels]f
 		for _, v := range fading {
 			if !v.closed && v.playing && !v.finishing {
 				v.play(out, volume, rate)
+				v.storePos(v.at())
 			}
 		}
 		mu.Unlock()

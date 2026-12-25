@@ -89,7 +89,7 @@ index 0000000..3233d84
 +	}
 +}
 diff --git a/audio/audio.go b/audio/audio.go
-index 027c3f9..b42c539 100644
+index 027c3f9..5e5beec 100644
 --- a/audio/audio.go
 +++ b/audio/audio.go
 @@ -33,12 +33,16 @@ import (
@@ -124,9 +124,29 @@ index 027c3f9..b42c539 100644
  	return newPlayer(src, s.rate, s.channels, int64(len(s.samples)/s.channels))
  }
  
-@@ -279,9 +283,9 @@ func (d closingDecoder) Close() error {
- // ahead. d is used by one goroutine at a time. Closing the player closes d
- // if d is an io.Closer.
+@@ -225,10 +229,10 @@ func (s *Sound) Play() *Player {
+ }
+ 
+ // OpenStream returns a paused player decoding r as it plays, for music and
+-// other long audio: it decodes about a second ahead. On success the player
+-// owns r. Closing the player lets decoding finish, then closes the decoder
+-// and r, in that order, if they implement io.Closer. If the decoder closes
+-// its input, the player does not close r again.
++// other long audio: it decodes about a second ahead (two on desktop). On
++// success the player owns r. Closing the player lets decoding finish, then
++// closes the decoder and r, in that order, if they implement io.Closer. If
++// the decoder closes its input, the player does not close r again.
+ func OpenStream(r io.ReadSeeker) (*Player, error) {
+ 	var reader *streamReader
+ 	if c, ok := r.(io.ReadSeekCloser); ok {
+@@ -276,12 +280,12 @@ func (d closingDecoder) Close() error {
+ }
+ 
+ // NewPlayer returns a paused player decoding d as it plays, about a second
+-// ahead. d is used by one goroutine at a time. Closing the player closes d
+-// if d is an io.Closer.
++// ahead (two on desktop). d is used by one goroutine at a time. Closing the
++// player closes d if d is an io.Closer.
  func NewPlayer(d Decoder) *Player {
 -	ch := min(d.Channels(), 2)
 +	ch, length := min(d.Channels(), 2), d.Len()
@@ -136,7 +156,7 @@ index 027c3f9..b42c539 100644
  	// A player dropped while paused would leave its decoder waiting; one
  	// dropped while playing plays to its end, as a sound's do.
  	runtime.AddCleanup(p, func(v *voice) {
-@@ -326,7 +330,7 @@ func (p *Player) Play() {
+@@ -326,14 +330,15 @@ func (p *Player) Play() {
  	mu.Lock()
  	defer mu.Unlock()
  	v := p.v
@@ -145,7 +165,16 @@ index 027c3f9..b42c539 100644
  		return
  	}
  	if v.ended() {
-@@ -344,6 +348,32 @@ func (p *Player) Play() {
+ 		v.src.seek(0, false)
+ 		v.reset(0)
+ 	}
+-	v.playing = true
++	v.setPlayingLocked(true)
++	removeTrailingLocked(v)
+ 	if !v.active {
+ 		// A sound starting at its start starts at once; one resuming in
+ 		// the middle fades in, as one pausing fades out, without a click.
+@@ -344,6 +349,32 @@ func (p *Player) Play() {
  		voices = append(voices, v)
  		wakeOutput()
  	}
@@ -178,12 +207,34 @@ index 027c3f9..b42c539 100644
  }
  
  // Pause pauses the player where it is.
-@@ -373,7 +403,7 @@ func (p *Player) Stop() {
- func (p *Player) Playing() bool {
+@@ -351,7 +382,7 @@ func (p *Player) Pause() {
  	mu.Lock()
  	defer mu.Unlock()
+ 	v := p.v
+-	v.playing = false
++	v.setPlayingLocked(false)
+ }
+ 
+ // Stop pauses the player and moves it to the start.
+@@ -362,8 +393,9 @@ func (p *Player) Stop() {
+ 	if v.closed {
+ 		return
+ 	}
+-	v.playing = false
++	v.setPlayingLocked(false)
+ 	v.seekRampLeft = 0
++	removeTrailingLocked(v)
+ 	v.src.seek(0, false)
+ 	v.reset(0)
+ }
+@@ -371,9 +403,7 @@ func (p *Player) Stop() {
+ // Playing reports whether the player plays: false once paused, stopped,
+ // closed, or at its end.
+ func (p *Player) Playing() bool {
+-	mu.Lock()
+-	defer mu.Unlock()
 -	return p.v.playing
-+	return p.v.playing && shuttingDown == nil
++	return p.v.playingAtomic.Load() && !shuttingDownAtomic.Load()
  }
  
  // endListener is a function OnEnd registered.
@@ -197,7 +248,13 @@ index 027c3f9..b42c539 100644
  func (p *Player) OnEnd(fn func()) (off func()) {
  	mu.Lock()
  	defer mu.Unlock()
-@@ -432,7 +463,7 @@ func (p *Player) Seek(t time.Duration) {
+@@ -427,12 +458,13 @@ func (p *Player) Seek(t time.Duration) {
+ 	}
+ 	ramp := v.active
+ 	tailL, tailR := v.lastL, v.lastR
++	removeTrailingLocked(v)
+ 	v.src.seek(f, true)
+ 	v.reset(f)
  	if ramp {
  		v.seekTailL, v.seekTailR = tailL, tailR
  		v.lastL, v.lastR = tailL, tailR
@@ -206,7 +263,14 @@ index 027c3f9..b42c539 100644
  	}
  }
  
-@@ -446,6 +477,8 @@ func (p *Player) Position() time.Duration {
+@@ -440,12 +472,12 @@ func (p *Player) Seek(t time.Duration) {
+ // the output mixes ahead of it (SetLatency), and the player goes on for
+ // as long after a pause, but it is where Seek moved it at once.
+ func (p *Player) Position() time.Duration {
+-	mu.Lock()
+-	defer mu.Unlock()
+-	return time.Duration(p.v.position(p.v.heardAt()) / p.v.rate * float64(time.Second))
++	return time.Duration(p.v.posNS.Load())
  }
  
  // Duration returns how long the player's audio is, or 0 if unknown.
@@ -215,7 +279,7 @@ index 027c3f9..b42c539 100644
  func (p *Player) Duration() time.Duration {
  	if p.v.length < 0 {
  		return 0
-@@ -540,8 +573,8 @@ func (p *Player) PreservesPitch() bool {
+@@ -540,8 +572,8 @@ func (p *Player) PreservesPitch() bool {
  // the system's output at the rate the player plays at, and opens it again
  // when the rate changes, which drops what it held. An app that plays
  // music and effects marks the music primary, so that the output takes the
@@ -226,7 +290,7 @@ index 027c3f9..b42c539 100644
  func (p *Player) SetPrimary(on bool) *Player {
  	mu.Lock()
  	defer mu.Unlock()
-@@ -554,6 +587,9 @@ func (p *Player) SetPrimary(on bool) *Player {
+@@ -554,6 +586,9 @@ func (p *Player) SetPrimary(on bool) *Player {
  	} else {
  		p.v.primary = false
  	}
@@ -236,6 +300,31 @@ index 027c3f9..b42c539 100644
  	return p
  }
  
+@@ -574,6 +609,7 @@ func (p *Player) SetLoop(loop bool) *Player {
+ 	if !p.v.closed {
+ 		p.v.loop = loop
+ 		p.v.src.setLoop(loop, p.v.loopStart, p.v.loopEnd)
++		p.v.syncPosLocked()
+ 	}
+ 	return p
+ }
+@@ -605,6 +641,7 @@ func (p *Player) SetLoopFrames(start, end int64) *Player {
+ 	}
+ 	v.loopStart, v.loopEnd, v.loop = s, e, true
+ 	v.src.setLoop(true, s, e)
++	v.syncPosLocked()
+ 	return p
+ }
+ 
+@@ -620,7 +657,7 @@ func (p *Player) Loop() bool {
+ func (p *Player) Close() {
+ 	mu.Lock()
+ 	defer mu.Unlock()
+-	p.v.playing = false
++	p.v.setPlayingLocked(false)
+ 	p.v.seekRampLeft = 0
+ 	p.v.close()
+ }
 diff --git a/audio/device_integration_linux_test.go b/audio/device_integration_linux_test.go
 new file mode 100644
 index 0000000..91cd15f
@@ -284,10 +373,26 @@ index 0000000..91cd15f
 +	}
 +}
 diff --git a/audio/mixer.go b/audio/mixer.go
-index 72787a4..725dbd4 100644
+index 72787a4..95b6426 100644
 --- a/audio/mixer.go
 +++ b/audio/mixer.go
-@@ -11,7 +11,7 @@ var voices []*voice
+@@ -3,15 +3,22 @@ package audio
+ import (
+ 	"math"
+ 	"slices"
++	"sync/atomic"
++	"time"
+ )
+ 
+ // voices are the voices playing, or fading out, under mu.
+-var voices []*voice
++// trailing holds recently retired voices whose queued audio is still playing
++// in the output device so their atomic Position() keeps advancing until heard.
++var (
++	voices   []*voice
++	trailing []*voice
++)
+ 
  // The rates the output may open at: what the system's devices take.
  const (
  	minRate = 8000
@@ -296,7 +401,7 @@ index 72787a4..725dbd4 100644
  )
  
  // primaryGen counts the players marked primary, so that the last one
-@@ -30,8 +30,8 @@ func primaryRateLocked() int {
+@@ -30,8 +37,8 @@ func primaryRateLocked() int {
  	var last int64
  	rate := 0
  	for _, v := range voices {
@@ -307,7 +412,7 @@ index 72787a4..725dbd4 100644
  		}
  	}
  	if rate < minRate || rate > maxRate {
-@@ -48,8 +48,8 @@ func wantedRateLocked() int {
+@@ -48,8 +55,8 @@ func wantedRateLocked() int {
  		return r
  	}
  	for _, v := range voices {
@@ -318,7 +423,15 @@ index 72787a4..725dbd4 100644
  				return r
  			}
  		}
-@@ -80,11 +80,21 @@ func setHeld(n int64) {
+@@ -72,6 +79,7 @@ func setHeld(n int64) {
+ 	defer mu.Unlock()
+ 	if !testMode {
+ 		held, unheard = n, 0
++		syncAllPosLocked()
+ 	}
+ }
+ 
+@@ -80,11 +88,21 @@ func setHeld(n int64) {
  func heard() int64 { return mixed - unheard }
  
  // rampFrames is how long volume changes, fades in and fades out take: 5 ms.
@@ -341,7 +454,7 @@ index 72787a4..725dbd4 100644
  	// read reads frames into dst, interleaved, and returns how many it
  	// read: fewer than fit only at the end, where ended is true, or while
  	// a stream decodes, where it is false. It goes on from the start when
-@@ -105,6 +115,7 @@ type voice struct {
+@@ -105,6 +123,7 @@ type voice struct {
  	mono   bool
  	length int64 // frames, or -1
  
@@ -349,7 +462,7 @@ index 72787a4..725dbd4 100644
  	// The app marked this voice primary: the output plays at its rate.
  	primary   bool
  	primaryAt int64 // which mark came last: the one that counts
-@@ -161,7 +172,10 @@ type voice struct {
+@@ -161,7 +180,67 @@ type voice struct {
  
  	// Where the voice was in its source as the output mixed its frames,
  	// oldest first, for Position to say where it is heard.
@@ -358,10 +471,67 @@ index 72787a4..725dbd4 100644
 +	finishing bool  // natural EOF rendered, waiting for the device to play its tail
 +	finishOut int64 // output frame after the final source frame
 +	mixedRate int   // session rate at which this voice last rendered source frames
++
++	// Cached atomic snapshots updated under mu so Position and Playing never
++	// contend with the real-time audio thread for mu.
++	posNS         atomic.Int64
++	playingAtomic atomic.Bool
++}
++
++func (v *voice) setPlayingLocked(on bool) {
++	v.playing = on
++	v.playingAtomic.Store(on)
++}
++
++func (v *voice) storePos(srcFrame float64) {
++	v.posNS.Store(int64(time.Duration(v.position(srcFrame) / v.rate * float64(time.Second))))
++}
++
++func (v *voice) syncPosLocked() {
++	v.storePos(v.heardAt())
++}
++
++func addTrailingLocked(v *voice) {
++	if v.closed || len(v.marks) == 0 || v.marks[len(v.marks)-1].out <= heard() {
++		return
++	}
++	if !slices.Contains(trailing, v) {
++		trailing = append(trailing, v)
++	}
++}
++
++func removeTrailingLocked(v *voice) {
++	if i := slices.Index(trailing, v); i >= 0 {
++		trailing = slices.Delete(trailing, i, i+1)
++	}
++}
++
++func syncTrailingLocked() {
++	h := heard()
++	n := 0
++	for _, v := range trailing {
++		if v.active || v.closed {
++			continue
++		}
++		v.syncPosLocked()
++		if len(v.marks) > 0 && v.marks[len(v.marks)-1].out > h {
++			trailing[n] = v
++			n++
++		}
++	}
++	clear(trailing[n:])
++	trailing = trailing[:n]
++}
++
++func syncAllPosLocked() {
++	for _, v := range voices {
++		v.syncPosLocked()
++	}
++	syncTrailingLocked()
  }
  
  // A mark is the voice at output frame out: at frame pos of its source,
-@@ -175,6 +189,8 @@ type mark struct {
+@@ -175,6 +254,8 @@ type mark struct {
  // reset starts the voice over at frame f of its source, which the caller
  // has moved there.
  func (v *voice) reset(f int64) {
@@ -370,7 +540,30 @@ index 72787a4..725dbd4 100644
  	// Silence before f.
  	clear(v.ringL)
  	if v.ringR != nil {
-@@ -368,6 +384,9 @@ func (v *voice) gains(master float64) [4]float32 {
+@@ -188,9 +269,12 @@ func (v *voice) reset(f int64) {
+ 		v.st.reset(f, v.pitch)
+ 	}
+ 	// What it mixed before is not where it is any more, even while heard.
++	// Publish the reset source frame directly without reading the global
++	// output clock (newPlayer calls reset before holding mu).
+ 	v.marks = v.marks[:0]
+ 	v.lastL, v.lastR = 0, 0
+ 	v.seekRampLeft = 0
++	v.storePos(float64(f))
+ }
+ 
+ // ended reports whether the voice played to the end of its source.
+@@ -284,7 +368,8 @@ func (v *voice) close() {
+ 		return
+ 	}
+ 	v.closed = true
+-	v.playing = false
++	v.setPlayingLocked(false)
++	removeTrailingLocked(v)
+ 	v.src.close()
+ }
+ 
+@@ -368,6 +453,9 @@ func (v *voice) gains(master float64) [4]float32 {
  		x := (v.pan + 1) / 2 * math.Pi / 2
  		return [4]float32{float32(g * math.Sqrt2 * math.Cos(x)), 0, 0, float32(g * math.Sqrt2 * math.Sin(x))}
  	}
@@ -380,7 +573,7 @@ index 72787a4..725dbd4 100644
  	// Web Audio's StereoPannerNode for stereo input.
  	if v.pan <= 0 {
  		x := (v.pan + 1) * math.Pi / 2
-@@ -378,7 +397,7 @@ func (v *voice) gains(master float64) [4]float32 {
+@@ -378,7 +466,7 @@ func (v *voice) gains(master float64) [4]float32 {
  }
  
  // retarget ramps the gains to t from now.
@@ -389,7 +582,7 @@ index 72787a4..725dbd4 100644
  	switch {
  	case v.snap:
  		v.snap, v.fadeIn = false, false
-@@ -391,10 +410,11 @@ func (v *voice) retarget(t [4]float32) {
+@@ -391,10 +479,11 @@ func (v *voice) retarget(t [4]float32) {
  		return
  	}
  	v.target = t
@@ -403,7 +596,7 @@ index 72787a4..725dbd4 100644
  }
  
  // advanceGain moves the voice's gain by one sample toward its target.
-@@ -414,9 +434,30 @@ func (v *voice) advanceGain() {
+@@ -414,9 +503,35 @@ func (v *voice) advanceGain() {
  // its frame at, and reports whether it is still active: false once at its
  // end, or faded out.
  func (v *voice) mix(out []float32, master float64, at, heard int64, rate int) bool {
@@ -413,7 +606,8 @@ index 72787a4..725dbd4 100644
 +			return false
 +		}
 +		if heard >= v.finishOut {
-+			v.finishing, v.playing, v.atEnd = false, false, true
++			v.finishing, v.atEnd = false, true
++			v.setPlayingLocked(false)
 +			return false
 +		}
 +		return true
@@ -427,14 +621,18 @@ index 72787a4..725dbd4 100644
 +	if desktopAudioFeatures && !ok && v.atEnd {
 +		// Keep Playing true and postpone OnEnd until the queued tail is heard.
 +		// User Pause/Stop/Close can still cancel this natural finish.
-+		v.atEnd, v.playing, v.finishing = false, true, true
++		v.atEnd, v.finishing = false, true
++		v.setPlayingLocked(true)
 +		v.finishOut = at + int64(n)
 +		return true
 +	}
++	// Publish the final playing state once after play() and natural-EOF handling
++	// settle, so lock-free Playing() never observes a transient false at EOF.
++	v.playingAtomic.Store(v.playing)
  	return ok
  }
  
-@@ -429,7 +470,7 @@ const (
+@@ -429,7 +544,7 @@ const (
  // play adds the voice's next frames to out and returns how many it moved
  // through its source for, and whether it is still active.
  func (v *voice) play(out []float32, master float64, rate int) (int, bool) {
@@ -443,7 +641,7 @@ index 72787a4..725dbd4 100644
  	effSpeed := v.speed
  	if v.st != nil && v.st.on {
  		// Stretched to the speed already.
-@@ -479,19 +520,20 @@ func (v *voice) play(out []float32, master float64, rate int) (int, bool) {
+@@ -479,19 +594,20 @@ func (v *voice) play(out []float32, master float64, rate int) (int, bool) {
  		reach = min(int(math.Ceil(interReach*scale)), maxReach)
  		// Give each row at least two uses in a full buffer.
  		if p := rowPeriod(step, reach); p != 0 && len(out)/channels >= 2*p {
@@ -469,7 +667,7 @@ index 72787a4..725dbd4 100644
  	// Keep the product in the same function as the phase update so that
  	// arm64 can still fuse the multiply and add as in the original loop.
  	step := ratio * effSpeed
-@@ -527,7 +569,7 @@ func (v *voice) playFrames(out []float32, mode, reach int, ratio, effSpeed, scal
+@@ -527,7 +643,7 @@ func (v *voice) playFrames(out []float32, mode, reach int, ratio, effSpeed, scal
  						if v.seekRampLeft == 0 {
  							v.lastL, v.lastR = 0, 0
  							v.fadeIn = true
@@ -478,7 +676,33 @@ index 72787a4..725dbd4 100644
  						}
  						return len(out) / 2, true
  					}
-@@ -656,16 +698,28 @@ func (v *voice) playFrames(out []float32, mode, reach int, ratio, effSpeed, scal
+@@ -561,10 +677,9 @@ func (v *voice) playFrames(out []float32, mode, reach int, ratio, effSpeed, scal
+ 		}
+ 		if v.ended() {
+ 			v.lastL, v.lastR = lastL, lastR
+-			v.atEnd = v.atEnd || v.playing
+-			v.playing = false
+ 			if v.seekRampLeft > 0 {
+-				// Finish the seek ramp to silence before removing the voice.
++				// Finish the seek ramp to silence before ending the voice so a
++				// multi-buffer ramp keeps Playing() true until tail drain starts.
+ 				j := i
+ 				for ; j < len(out) && v.seekRampLeft > 0; j += 2 {
+ 					remaining := float32(v.seekRampLeft)
+@@ -577,8 +692,12 @@ func (v *voice) playFrames(out []float32, mode, reach int, ratio, effSpeed, scal
+ 				if v.seekRampLeft > 0 {
+ 					return len(out) / 2, true
+ 				}
++				v.atEnd = v.atEnd || v.playing
++				v.playing = false
+ 				return j / 2, false
+ 			}
++			v.atEnd = v.atEnd || v.playing
++			v.playing = false
+ 			return i / 2, false
+ 		}
+ 		if v.rampLeft > 0 {
+@@ -656,37 +775,66 @@ func (v *voice) playFrames(out []float32, mode, reach int, ratio, effSpeed, scal
  func mix(out []float32) bool {
  	mu.Lock()
  	defer mu.Unlock()
@@ -503,25 +727,58 @@ index 72787a4..725dbd4 100644
 +	}
 +	music := out[silent*channels:]
  	n := 0
++	var ended []endListener
++	var retired []*voice
++	finishing := false
  	for _, v := range voices {
 -		if v.closed || !v.mix(out, volume, at, h, rate) {
 +		if v.closed || !v.mix(music, volume, at+int64(silent), h, rate) {
  			if v.atEnd {
  				v.atEnd = false
- 				for _, l := range v.onEnd {
+-				for _, l := range v.onEnd {
+-					go l.fn()
+-				}
++				ended = append(ended, v.onEnd...)
+ 			}
+ 			v.active = false
+ 			v.seekRampLeft = 0
++			retired = append(retired, v)
+ 			if v.orphan {
+ 				v.close()
+ 			}
+ 			continue
+ 		}
++		if v.finishing {
++			finishing = true
++		}
+ 		voices[n] = v
+ 		n++
+ 	}
+ 	clear(voices[n:])
+ 	voices = voices[:n]
++	hasFinishing.Store(finishing)
+ 	f := int64(len(out) / channels)
+ 	mixed += f
+ 	unheard = min(unheard+f, held)
++	for _, v := range voices {
++		v.syncPosLocked()
++	}
++	for _, v := range retired {
++		v.syncPosLocked()
++		addTrailingLocked(v)
++	}
++	syncTrailingLocked()
++	for _, l := range ended {
++		go l.fn()
++	}
+ 	for i, s := range out {
+ 		out[i] = min(max(s, -1), 1)
+ 	}
 diff --git a/audio/output.go b/audio/output.go
-index c69612b..300e438 100644
+index c69612b..b444f63 100644
 --- a/audio/output.go
 +++ b/audio/output.go
-@@ -4,7 +4,6 @@ import (
- 	"errors"
- 	"runtime"
- 	"sync"
--	"sync/atomic"
- 	"time"
- )
- 
-@@ -18,33 +17,94 @@ type device interface {
+@@ -18,33 +18,101 @@ type device interface {
  	close()
  }
  
@@ -531,12 +788,19 @@ index c69612b..300e438 100644
 +	drain() (reopen bool, err error)
 +}
 +
++// hasFinishing tracks whether any active voice is awaiting natural-EOF drain,
++// letting steady-state writes skip a second mu.Lock per buffer.
++var hasFinishing atomic.Bool
++
 +// naturalDrain reports a primary natural EOF, or all remaining voices at EOF.
 +// It excludes user pauses/stops and never holds mu during a backend operation.
 +func naturalDrain() bool {
++	if !desktopAudioFeatures || !hasFinishing.Load() {
++		return false
++	}
 +	mu.Lock()
 +	defer mu.Unlock()
-+	if !desktopAudioFeatures || len(voices) == 0 {
++	if len(voices) == 0 {
 +		return false
 +	}
 +	all := true
@@ -560,13 +824,13 @@ index c69612b..300e438 100644
 -// and reports the rate it plays at, which is the one asked for unless the
 -// device has a rate of its own.
 -type openDeviceFunc func(ahead time.Duration, rate int) (dev device, frames int, at int, err error)
--
--var (
--	openOutput openDeviceFunc = openDevice // tests replace it
 +// Device lifecycle, guarded by mu. deviceRate describes the opened stream;
 +// outputRate is the requested rate and may change while a backend is opening.
 +type deviceState uint8
  
+-var (
+-	openOutput openDeviceFunc = openDevice // tests replace it
+-
 -	wake     = make(chan struct{}, 1)
 -	runOnce  sync.Once
 -	testMode bool // tests mix by hand
@@ -633,7 +897,7 @@ index c69612b..300e438 100644
  
  // wakeOutput starts the output, or tells it a voice started. The caller
  // holds mu.
-@@ -62,102 +122,243 @@ func wakeOutput() {
+@@ -62,102 +130,254 @@ func wakeOutput() {
  func active() bool {
  	mu.Lock()
  	defer mu.Unlock()
@@ -672,11 +936,11 @@ index c69612b..300e438 100644
 -		return false, false
 +	if testMode || shuttingDown != nil || latency != lat || outputRate != want {
 +		return false, false, false
- 	}
--	return mixLocked(buf, at), true
++	}
 +	for _, v := range voices {
 +		primary = primary || v.primary && v.playing && !v.closed && !v.finishing
-+	}
+ 	}
+-	return mixLocked(buf, at), true
 +	return mixLocked(buf, deviceRate), true, primary
  }
  
@@ -767,7 +1031,11 @@ index c69612b..300e438 100644
 -			busy, ok := mixFor(buf, lat, at)
 -			if !ok {
 -				break
++			v.syncPosLocked()
 +		}
++		syncTrailingLocked()
++		clear(trailing)
++		trailing = trailing[:0]
 +	}
 +	mu.Unlock()
 +	buf := make([]float32, n*channels)
@@ -795,17 +1063,18 @@ index c69612b..300e438 100644
  			}
 -			// write blocks in C, keeping the P, which the runtime would
 -			// take back every 10 ms, waking more often after.
--			runtime.Gosched()
--			if err := dev.write(buf); err != nil {
--				// Lost, or a null device trying the real one again.
--				break
 +			break
 +		}
 +		if primary {
 +			naturalTailPlayed = false
 +		}
-+		// Release the P before the blocking cCaller write, as upstream does.
-+		runtime.Gosched()
++		if outputWriteNeedsGosched {
++			// Release the P before the blocking cCaller write, as upstream does.
+ 			runtime.Gosched()
+-			if err := dev.write(buf); err != nil {
+-				// Lost, or a null device trying the real one again.
+-				break
++		}
 +		if err := dev.write(buf); err != nil {
 +			// Lost, or a null device trying the real one again.
 +			sessionErr = err
@@ -850,6 +1119,7 @@ index c69612b..300e438 100644
 +				}
 +				mu.Lock()
 +				unheard = 0
++				syncAllPosLocked()
 +				// The natural tail was heard already; do not append a manual fade.
 +				naturalTailPlayed = true
 +				hasAudio = false
@@ -879,6 +1149,10 @@ index c69612b..300e438 100644
 +	mu.Lock()
 +	outputState, deviceRate = outputClosed, 0
 +	held, unheard = 0, 0
++	hasFinishing.Store(false)
++	syncAllPosLocked()
++	clear(trailing)
++	trailing = trailing[:0]
 +	completeShutdownLocked(sessionErr)
 +	mu.Unlock()
  }
@@ -1010,10 +1284,10 @@ index 14b9342..b8191e9 100644
 +}
 diff --git a/audio/output_helpers_test.go b/audio/output_helpers_test.go
 new file mode 100644
-index 0000000..30297e9
+index 0000000..a0dae6b
 --- /dev/null
 +++ b/audio/output_helpers_test.go
-@@ -0,0 +1,44 @@
+@@ -0,0 +1,50 @@
 +package audio
 +
 +import "testing"
@@ -1024,7 +1298,10 @@ index 0000000..30297e9
 +	mu.Lock()
 +	testMode = true
 +	voices = nil
++	trailing = nil
 +	shuttingDown = nil
++	shuttingDownAtomic.Store(false)
++	hasFinishing.Store(false)
 +	outputRate, warmupFrames = 48000, 0
 +	outputState, deviceRate = outputClosed, 0
 +	mixed, held, unheard = 0, 0, 0
@@ -1037,7 +1314,10 @@ index 0000000..30297e9
 +			v.close()
 +		}
 +		voices = nil
++		trailing = nil
 +		shuttingDown = nil
++		shuttingDownAtomic.Store(false)
++		hasFinishing.Store(false)
 +		testMode = true
 +		openOutput = original
 +		mu.Unlock()
@@ -1170,6 +1450,218 @@ index 11eba1e..cc1876a 100644
 +// remains rate, so mixer step, position and pre-roll calculations stay valid.
 +func configureALSA(pcm uintptr, ahead time.Duration, rate int) int32 {
 +	return sndPcmSetParams(pcm, sndPcmFormatFloatLE, sndPcmAccessRWInterleaved, channels, uint32(rate), 1, uint32(ahead.Microseconds()))
++}
+diff --git a/audio/output_lockfree_test.go b/audio/output_lockfree_test.go
+new file mode 100644
+index 0000000..e80c13d
+--- /dev/null
++++ b/audio/output_lockfree_test.go
+@@ -0,0 +1,206 @@
++//go:build (darwin && !ios) || (((linux && !android) || windows) && (amd64 || arm64))
++
++package audio
++
++import (
++	"context"
++	"sync"
++	"testing"
++	"time"
++)
++
++// Position and Playing read atomic snapshots without blocking on audio.mu, preventing UI-thread priority inversion.
++func TestPositionAndPlayingAreLockFree(t *testing.T) {
++	resetOutputTest(t)
++	p := testSong(48000).SetPreRoll(false)
++	p.Play()
++	mixTest(make([]float32, 480*channels))
++
++	mu.Lock()
++	done := make(chan struct{})
++	var pos time.Duration
++	var playing bool
++	go func() {
++		pos = p.Position()
++		playing = p.Playing()
++		close(done)
++	}()
++	select {
++	case <-done:
++	case <-time.After(time.Second):
++		mu.Unlock()
++		t.Fatal("Position() or Playing() blocked on audio.mu")
++	}
++	mu.Unlock()
++	if !playing || pos != 10*time.Millisecond {
++		t.Fatalf("playing=%v pos=%v, want true / 10ms", playing, pos)
++	}
++}
++
++// Pausing with Playback latency keeps advancing atomic Position() until queued audio has been heard (regression for H2).
++func TestPausedPositionAdvancesThroughQueuedLatency(t *testing.T) {
++	resetOutputTest(t)
++	const rate = 48000
++	p := NewSound(rate, channels, make([]float32, 2*rate*channels)).NewPlayer().SetPreRoll(false)
++	p.Play()
++	mu.Lock()
++	held = int64(LatencyPlayback.ahead()) * rate / int64(time.Second) // 12000 frames = 250 ms
++	mu.Unlock()
++
++	chunk := make([]float32, (rate/100)*channels) // 10 ms = 480 frames
++	// Mix 500 ms so 250 ms is heard and 250 ms is queued in the device.
++	for range 50 {
++		mixTest(chunk)
++	}
++	if got := p.Position(); got != 250*time.Millisecond {
++		t.Fatalf("before pause: pos = %v, want 250ms", got)
++	}
++	p.Pause()
++	// Mix 300 ms more so the 5 ms fade-out completes and all 250 ms of queued audio is heard.
++	for range 30 {
++		mixTest(chunk)
++	}
++	// Expected final audible position: 500ms already mixed + 5ms pause ramp = 505ms.
++	if got, want := p.Position(), 505*time.Millisecond; got != want {
++		t.Fatalf("after queued audio played out: pos = %v, want %v", got, want)
++	}
++	if len(trailing) != 0 {
++		t.Fatalf("trailing voices not pruned after draining: %d", len(trailing))
++	}
++}
++
++// Creating players concurrently while mix advances the output clock does not touch global mixed/unheard without mu (regression for H1).
++func TestConcurrentNewPlayerDuringMix(t *testing.T) {
++	resetOutputTest(t)
++	s := NewSound(48000, channels, make([]float32, 48000*channels))
++	active := s.NewPlayer().SetPreRoll(false)
++	active.Play()
++
++	var wg sync.WaitGroup
++	wg.Add(1)
++	go func() {
++		defer wg.Done()
++		for range 200 {
++			p := s.NewPlayer()
++			if p.Position() != 0 {
++				t.Errorf("new player initial position = %v, want 0", p.Position())
++			}
++		}
++	}()
++	buf := make([]float32, 480*channels)
++	for range 100 {
++		mixTest(buf)
++	}
++	wg.Wait()
++}
++
++// Natural EOF keeps Playing() true continuously until the queued tail is heard without exposing a transient false (regression for M2).
++func TestNaturalEOFPlayingNeverFlickersFalse(t *testing.T) {
++	resetOutputTest(t)
++	const rate = 48000
++	p := NewSound(rate, channels, make([]float32, 480*channels)).NewPlayer().SetPreRoll(false)
++	p.Play()
++	mu.Lock()
++	held = 4800 // 100 ms look-ahead
++	mu.Unlock()
++
++	buf := make([]float32, 960*channels) // 20 ms: reaches natural EOF inside playFrames() while tail is still queued
++	var sawFalseWhileFinishing bool
++	stop := make(chan struct{})
++	var wg sync.WaitGroup
++	wg.Add(1)
++	go func() {
++		defer wg.Done()
++		for {
++			select {
++			case <-stop:
++				return
++			default:
++				if !p.Playing() {
++					sawFalseWhileFinishing = true
++				}
++			}
++		}
++	}()
++	mixTest(buf)
++	close(stop)
++	wg.Wait()
++	if sawFalseWhileFinishing || !p.Playing() {
++		t.Fatalf("Playing() flickered false before queued EOF tail was heard (sawFalse=%v playing=%v)", sawFalseWhileFinishing, p.Playing())
++	}
++}
++
++// Seeking to EOF at 192 kHz with 512-frame buffers spans multiple buffers for the 5 ms seek ramp and must keep Playing() true throughout.
++func TestSeekToEOFMultiBufferRampKeepsPlayingTrue(t *testing.T) {
++	resetOutputTest(t)
++	const rate = 192000
++	samples := make([]float32, rate*channels)
++	for i := range samples {
++		samples[i] = 0.25
++	}
++	p := NewSound(rate, channels, samples).NewPlayer().SetPreRoll(false)
++	p.Play()
++	mu.Lock()
++	held = rate / 4 // 250 ms look-ahead (48000 frames)
++	mu.Unlock()
++
++	buf := make([]float32, 512*channels)
++	mixTest(buf)
++	// Seek directly to EOF: 5 ms ramp at 192 kHz is 960 frames (> 512).
++	p.Seek(time.Second)
++	for block := 1; block <= 3; block++ {
++		mixTest(buf)
++		if !p.Playing() {
++			t.Fatalf("block %d: Playing() returned false while seek ramp / EOF tail was still queued (finishing=%v rampLeft=%d)",
++				block, p.v.finishing, p.v.seekRampLeft)
++		}
++	}
++	if !p.v.finishing || p.v.seekRampLeft != 0 {
++		t.Fatalf("after 3 blocks: finishing=%v seekRampLeft=%d, want true / 0", p.v.finishing, p.v.seekRampLeft)
++	}
++}
++
++// Shutdown with zero fade drains queued playback and updates Position() to the final drained position.
++func TestShutdownWithoutFadeSyncsPosition(t *testing.T) {
++	resetOutputTest(t)
++	SetLatency(LatencyPlayback)
++	const rate = 48000
++	p := testSong(rate).SetPreRoll(false).SetPrimary(true)
++	p.Play()
++	runOnce.Do(func() {})
++	testMode = false
++
++	d := &rateTestDevice{}
++	writes := 0
++	var shutdownDone chan error
++	openOutput = func(_ time.Duration, r int) (device, int, int, error) {
++		return d, r / 100, r, nil
++	}
++	d.writeFn = func([]float32) error {
++		writes++
++		if writes == 50 {
++			// After mixing 500 ms (with 250 ms still queued in device), trigger zero-fade Shutdown.
++			shutdownDone = make(chan error, 1)
++			go func() {
++				shutdownDone <- Shutdown(context.Background(), 0)
++			}()
++			for {
++				mu.Lock()
++				started := shuttingDown != nil
++				mu.Unlock()
++				if started {
++					break
++				}
++				time.Sleep(time.Millisecond)
++			}
++		}
++		return nil
++	}
++	playOutput()
++	if err := <-shutdownDone; err != nil {
++		t.Fatalf("Shutdown(0) error = %v", err)
++	}
++	if got, want := p.Position(), 500*time.Millisecond; got != want {
++		t.Fatalf("after zero-fade Shutdown: Position() = %v, want %v", got, want)
++	}
 +}
 diff --git a/audio/output_rate_test.go b/audio/output_rate_test.go
 new file mode 100644
@@ -1993,13 +2485,174 @@ index 0000000..d7fcf64
 +	}
 +}
 diff --git a/audio/output_windows.go b/audio/output_windows.go
-index 349ae5f..800e160 100644
+index 349ae5f..9517dcc 100644
 --- a/audio/output_windows.go
 +++ b/audio/output_windows.go
-@@ -266,3 +266,21 @@ func (d *wasapiDevice) close() {
- 		d.event = 0
+@@ -6,6 +6,8 @@ import (
+ 	"errors"
+ 	"fmt"
+ 	"runtime"
++	"sync"
++	"sync/atomic"
+ 	"syscall"
+ 	"time"
+ 	"unsafe"
+@@ -25,6 +27,8 @@ type guid struct {
+ var (
+ 	clsidMMDeviceEnumerator   = guid{0xbcde0395, 0xe52f, 0x467c, [8]byte{0x8e, 0x3d, 0xc4, 0x57, 0x92, 0x91, 0x69, 0x2e}}
+ 	iidIMMDeviceEnumerator    = guid{0xa95664d2, 0x9614, 0x4f35, [8]byte{0xa7, 0x46, 0xde, 0x8d, 0xb6, 0x36, 0x17, 0xe6}}
++	iidIMMNotificationClient  = guid{0x7991eec9, 0x7e89, 0x4d85, [8]byte{0x83, 0x90, 0x6c, 0x70, 0x3c, 0xec, 0x60, 0xc0}}
++	iidIUnknown               = guid{0x00000000, 0x0000, 0x0000, [8]byte{0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}}
+ 	iidIAudioClient           = guid{0x1cb9ad4c, 0xdbfa, 0x4c32, [8]byte{0xb1, 0x78, 0xc2, 0xf5, 0x68, 0xa7, 0x03, 0xb2}}
+ 	iidIAudioRenderClient     = guid{0xf294acfc, 0x3146, 0x4483, [8]byte{0xa7, 0xbf, 0xad, 0xdc, 0xa7, 0xc2, 0x60, 0xe2}}
+ 	ksDataFormatSubtypeFloat  = guid{0x00000003, 0x0000, 0x0010, [8]byte{0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71}}
+@@ -107,12 +111,77 @@ func release(obj uintptr) {
  	}
  }
+ 
++type immNotificationClientVtbl struct {
++	queryInterface         uintptr
++	addRef                 uintptr
++	release                uintptr
++	onDeviceStateChanged   uintptr
++	onDeviceAdded          uintptr
++	onDeviceRemoved        uintptr
++	onDefaultDeviceChanged uintptr
++	onPropertyValueChanged uintptr
++}
++
++// A process-lifetime IMMNotificationClient singleton: COM RPC callbacks only
++// bump defaultOutputGen, avoiding per-session callback leaks and eliminating
++// synchronous COM RPC polling from the real-time WASAPI render thread.
++type immNotificationClient struct {
++	vtbl *immNotificationClientVtbl
++}
++
++var (
++	defaultOutputGen      atomic.Uint64
++	defaultOutputClientMu sync.Once
++	defaultOutputVtbl     immNotificationClientVtbl
++	defaultOutputNotif    immNotificationClient
++)
++
++func getDefaultOutputClient() *immNotificationClient {
++	defaultOutputClientMu.Do(func() {
++		defaultOutputVtbl = immNotificationClientVtbl{
++			queryInterface: syscall.NewCallback(func(this, riid, ppv uintptr) uintptr {
++				if riid == 0 || ppv == 0 {
++					return 0x80004003 // E_POINTER
++				}
++				g := *(*guid)(native(riid))
++				if g == iidIUnknown || g == iidIMMNotificationClient {
++					*(*uintptr)(native(ppv)) = this
++					// Process-lifetime singleton with constant refcount (IUnknown::AddRef).
++					comCall(this, 1)
++					return 0
++				}
++				*(*uintptr)(native(ppv)) = 0
++				return 0x80004002 // E_NOINTERFACE
++			}),
++			addRef:                 syscall.NewCallback(func(this uintptr) uintptr { return 1 }),
++			release:                syscall.NewCallback(func(this uintptr) uintptr { return 1 }),
++			onDeviceStateChanged:   syscall.NewCallback(func(this, id, state uintptr) uintptr { return 0 }),
++			onDeviceAdded:          syscall.NewCallback(func(this, id uintptr) uintptr { return 0 }),
++			onDeviceRemoved:        syscall.NewCallback(func(this, id uintptr) uintptr { return 0 }),
++			onDefaultDeviceChanged: syscall.NewCallback(onDefaultOutputChanged),
++			onPropertyValueChanged: syscall.NewCallback(func(this, id, key uintptr) uintptr { return 0 }),
++		}
++		defaultOutputNotif.vtbl = &defaultOutputVtbl
++	})
++	return &defaultOutputNotif
++}
++
++func onDefaultOutputChanged(this, flow, role, id uintptr) uintptr {
++	if uint32(flow) == eRender && uint32(role) == eConsole {
++		defaultOutputGen.Add(1)
++	}
++	return 0
++}
++
+ type wasapiDevice struct {
+ 	enumerator, client, render uintptr
+ 	event                      uintptr
+ 	frames                     uint32 // the client's buffer
+-	id                         string // the device's endpoint ID
++	id                         string // fallback endpoint ID when notification registration fails
+ 	checked                    time.Time
++	defaultGen                 uint64
++	notified                   bool
++	revertThread               func()
+ }
+ 
+ // defaultID returns the endpoint ID of the default output.
+@@ -157,10 +226,16 @@ func openDevice(ahead time.Duration, rate int) (device, int, int, error) {
+ }
+ 
+ func (d *wasapiDevice) open(ahead time.Duration, rate int) error {
++	d.revertThread = promoteOutputThread()
+ 	if hr, _, _ := procCoCreateInstance.Call(uintptr(unsafe.Pointer(&clsidMMDeviceEnumerator)), 0, clsctxAll,
+ 		uintptr(unsafe.Pointer(&iidIMMDeviceEnumerator)), uintptr(unsafe.Pointer(&d.enumerator))); failed(hr) {
+ 		return hresult("CoCreateInstance(MMDeviceEnumerator)", hr)
+ 	}
++	client := getDefaultOutputClient()
++	if hr := comCall(d.enumerator, 6, uintptr(unsafe.Pointer(client))); !failed(hr) {
++		d.notified = true
++		d.defaultGen = defaultOutputGen.Load()
++	}
+ 	var dev uintptr
+ 	if hr := comCall(d.enumerator, 4, eRender, eConsole, uintptr(unsafe.Pointer(&dev))); failed(hr) {
+ 		if uint32(hr) == 0x80070490 { // E_NOTFOUND
+@@ -169,11 +244,13 @@ func (d *wasapiDevice) open(ahead time.Duration, rate int) error {
+ 		return hresult("GetDefaultAudioEndpoint", hr)
+ 	}
+ 	defer release(dev)
+-	id, err := defaultID(d.enumerator)
+-	if err != nil {
+-		return err
++	if !d.notified {
++		id, err := defaultID(d.enumerator)
++		if err != nil {
++			return err
++		}
++		d.id = id
+ 	}
+-	d.id = id
+ 	if hr := comCall(dev, 3, uintptr(unsafe.Pointer(&iidIAudioClient)), clsctxAll, 0, uintptr(unsafe.Pointer(&d.client))); failed(hr) {
+ 		return hresult("IMMDevice.Activate", hr)
+ 	}
+@@ -244,7 +321,11 @@ func (d *wasapiDevice) write(samples []float32) error {
+ 	}
+ 	// The default output changing (headphones plugged in, a choice in
+ 	// Settings) moves a shared stream nowhere: open the new one.
+-	if time.Since(d.checked) > 500*time.Millisecond {
++	if d.notified {
++		if defaultOutputGen.Load() != d.defaultGen {
++			return errDefaultDeviceChanged
++		}
++	} else if time.Since(d.checked) > 500*time.Millisecond {
+ 		d.checked = time.Now()
+ 		if id, err := defaultID(d.enumerator); err != nil || id != d.id {
+ 			return errDefaultDeviceChanged
+@@ -257,6 +338,10 @@ func (d *wasapiDevice) close() {
+ 	if d.client != 0 {
+ 		comCall(d.client, 11)
+ 	}
++	if d.notified && d.enumerator != 0 {
++		comCall(d.enumerator, 7, uintptr(unsafe.Pointer(getDefaultOutputClient())))
++		d.notified = false
++	}
+ 	release(d.render)
+ 	release(d.client)
+ 	release(d.enumerator)
+@@ -265,4 +350,26 @@ func (d *wasapiDevice) close() {
+ 		procCloseHandle.Call(d.event)
+ 		d.event = 0
+ 	}
++	if d.revertThread != nil {
++		d.revertThread()
++		d.revertThread = nil
++	}
++}
 +
 +// drain preserves the final queued frames before a natural track transition.
 +func (d *wasapiDevice) drain() (bool, error) {
@@ -2017,7 +2670,7 @@ index 349ae5f..800e160 100644
 +		}
 +		syscall.WaitForSingleObject(syscall.Handle(d.event), 100)
 +	}
-+}
+ }
 diff --git a/audio/policy_desktop.go b/audio/policy_desktop.go
 new file mode 100644
 index 0000000..af20cf1
@@ -2233,6 +2886,239 @@ index 0000000..3733297
 +	}
 +	playOutput()
 +}
+diff --git a/audio/priority_other.go b/audio/priority_other.go
+new file mode 100644
+index 0000000..a8a7e59
+--- /dev/null
++++ b/audio/priority_other.go
+@@ -0,0 +1,10 @@
++//go:build !(windows && (amd64 || arm64))
++
++package audio
++
++// Non-Windows backends call C via cCaller without entersyscall, so yielding
++// before a blocking write keeps the runtime from retaking the P every 10 ms.
++const outputWriteNeedsGosched = true
++
++func promoteOutputThread() func() { return func() {} }
++func promoteDecodeBurst() func()  { return func() {} }
+diff --git a/audio/priority_windows.go b/audio/priority_windows.go
+new file mode 100644
+index 0000000..5815eac
+--- /dev/null
++++ b/audio/priority_windows.go
+@@ -0,0 +1,118 @@
++//go:build windows && (amd64 || arm64)
++
++package audio
++
++import (
++	"runtime"
++	"syscall"
++	"unsafe"
++)
++
++// Windows WASAPI uses syscall.SyscallN and WaitForSingleObject, which already
++// park via runtime.entersyscall. Calling runtime.Gosched before write would
++// move the locked MMCSS audio thread onto the global run queue and stall it
++// behind normal-priority goroutines under heavy CPU load.
++const outputWriteNeedsGosched = false
++
++const (
++	threadPriorityAboveNormal  = 1
++	threadPriorityTimeCritical = 15
++	threadPriorityErrorReturn  = 0x7fffffff
++	avrtPriorityHigh           = 1
++)
++
++var (
++	avrtDLL                          = syscall.NewLazyDLL("avrt.dll")
++	procAvSetMmThreadCharacteristics = avrtDLL.NewProc("AvSetMmThreadCharacteristicsW")
++	procAvSetMmThreadPriority        = avrtDLL.NewProc("AvSetMmThreadPriority")
++	procAvRevertMmThread             = avrtDLL.NewProc("AvRevertMmThreadCharacteristics")
++	procGetCurrentThread             = kernel32.NewProc("GetCurrentThread")
++	procGetThreadPriority            = kernel32.NewProc("GetThreadPriority")
++	procSetThreadPriority            = kernel32.NewProc("SetThreadPriority")
++
++	mmcssProAudio = mustUTF16("Pro Audio")
++	mmcssAudio    = mustUTF16("Audio")
++)
++
++func mustUTF16(s string) *uint16 {
++	p, err := syscall.UTF16PtrFromString(s)
++	if err != nil {
++		panic(err)
++	}
++	return p
++}
++
++func setMMCSSThread(task *uint16) uintptr {
++	if procAvSetMmThreadCharacteristics.Find() != nil {
++		return 0
++	}
++	var taskIdx uint32
++	h, _, _ := procAvSetMmThreadCharacteristics.Call(uintptr(unsafe.Pointer(task)), uintptr(unsafe.Pointer(&taskIdx)))
++	if h != 0 && procAvSetMmThreadPriority.Find() == nil {
++		procAvSetMmThreadPriority.Call(h, avrtPriorityHigh)
++	}
++	return h
++}
++
++func revertMMCSSThread(h uintptr) {
++	if h != 0 && procAvRevertMmThread.Find() == nil {
++		procAvRevertMmThread.Call(h)
++	}
++}
++
++func getCurrentThreadPriority() (int32, bool) {
++	th, _, _ := procGetCurrentThread.Call()
++	p, _, _ := procGetThreadPriority.Call(th)
++	if uint32(p) == threadPriorityErrorReturn {
++		return 0, false
++	}
++	return int32(uint32(p)), true
++}
++
++func setCurrentThreadPriority(prio int32) bool {
++	th, _, _ := procGetCurrentThread.Call()
++	r, _, _ := procSetThreadPriority.Call(th, uintptr(uint32(prio)))
++	return r != 0
++}
++
++// promoteOutputThread elevates the locked WASAPI output thread using Windows
++// MMCSS ("Pro Audio", falling back to "Audio", then THREAD_PRIORITY_TIME_CRITICAL)
++// to protect OS thread scheduling under heavy normal-priority CPU workloads.
++func promoteOutputThread() func() {
++	return promoteOutputThreadWith(setMMCSSThread, revertMMCSSThread, getCurrentThreadPriority, setCurrentThreadPriority)
++}
++
++func promoteOutputThreadWith(
++	setMMCSS func(*uint16) uintptr,
++	revertMMCSS func(uintptr),
++	getPrio func() (int32, bool),
++	setPrio func(int32) bool,
++) func() {
++	for _, task := range []*uint16{mmcssProAudio, mmcssAudio} {
++		if h := setMMCSS(task); h != 0 {
++			return func() { revertMMCSS(h) }
++		}
++	}
++	prev, ok := getPrio()
++	if !ok || !setPrio(threadPriorityTimeCritical) {
++		return func() {}
++	}
++	return func() {
++		setPrio(prev)
++	}
++}
++
++// promoteDecodeBurst pins the calling goroutine to an OS thread at above-normal
++// priority for an active decoding burst, then restores the saved priority and
++// unlocks the thread before waiting so idle/paused streams hold no OS threads.
++func promoteDecodeBurst() func() {
++	runtime.LockOSThread()
++	prev, ok := getCurrentThreadPriority()
++	changed := ok && setCurrentThreadPriority(threadPriorityAboveNormal)
++	return func() {
++		if changed {
++			setCurrentThreadPriority(prev)
++		}
++		runtime.UnlockOSThread()
++	}
++}
+diff --git a/audio/priority_windows_test.go b/audio/priority_windows_test.go
+new file mode 100644
+index 0000000..4b0153b
+--- /dev/null
++++ b/audio/priority_windows_test.go
+@@ -0,0 +1,87 @@
++//go:build windows && (amd64 || arm64)
++
++package audio
++
++import (
++	"testing"
++	"unsafe"
++)
++
++// promoteOutputThreadWith tries Pro Audio, falls back to Audio, then TIME_CRITICAL, and skips boost when priority cannot be read.
++func TestPromoteOutputThreadFallbackAndRevert(t *testing.T) {
++	// Case 1: Pro Audio fails, Audio succeeds and reverts its handle.
++	var tried []*uint16
++	var reverted uintptr
++	revert := promoteOutputThreadWith(
++		func(task *uint16) uintptr {
++			tried = append(tried, task)
++			if task == mmcssAudio {
++				return 0x42
++			}
++			return 0
++		},
++		func(h uintptr) { reverted = h },
++		func() (int32, bool) { return 0, true },
++		func(int32) bool { return true },
++	)
++	if len(tried) != 2 || tried[0] != mmcssProAudio || tried[1] != mmcssAudio {
++		t.Fatalf("unexpected MMCSS task order: %v", tried)
++	}
++	revert()
++	if reverted != 0x42 {
++		t.Fatalf("reverted handle = %#x, want 0x42", reverted)
++	}
++
++	// Case 2: Both MMCSS tasks fail; falls back to TIME_CRITICAL and restores previous priority.
++	var prios []int32
++	revert = promoteOutputThreadWith(
++		func(*uint16) uintptr { return 0 },
++		func(uintptr) {},
++		func() (int32, bool) { return 0, true },
++		func(p int32) bool {
++			prios = append(prios, p)
++			return true
++		},
++	)
++	revert()
++	if len(prios) != 2 || prios[0] != threadPriorityTimeCritical || prios[1] != 0 {
++		t.Fatalf("fallback priorities = %v, want [%d 0]", prios, threadPriorityTimeCritical)
++	}
++
++	// Case 3: If previous priority cannot be read, do not boost an unrecoverable thread.
++	prios = nil
++	revert = promoteOutputThreadWith(
++		func(*uint16) uintptr { return 0 },
++		func(uintptr) {},
++		func() (int32, bool) { return 0, false },
++		func(p int32) bool {
++			prios = append(prios, p)
++			return true
++		},
++	)
++	revert()
++	if len(prios) != 0 {
++		t.Fatalf("boosted thread despite unknown previous priority: %v", prios)
++	}
++}
++
++// IMMNotificationClient only bumps defaultOutputGen for console render endpoint changes and answers QueryInterface.
++func TestDefaultOutputNotificationClient(t *testing.T) {
++	client := getDefaultOutputClient()
++	before := defaultOutputGen.Load()
++	// Capture flow (1) or non-console role (1) must not trigger reopen.
++	onDefaultOutputChanged(0, 1, eConsole, 0)
++	onDefaultOutputChanged(0, eRender, 1, 0)
++	if defaultOutputGen.Load() != before {
++		t.Fatal("non-console or capture endpoint change bumped defaultOutputGen")
++	}
++	// Verify upper-32-bit garbage in register arguments is ignored for 32-bit COM enums.
++	onDefaultOutputChanged(0, uintptr(1)<<32|eRender, uintptr(1)<<32|eConsole, 0)
++	if defaultOutputGen.Load() != before+1 {
++		t.Fatal("console render endpoint change did not bump defaultOutputGen")
++	}
++	var out uintptr
++	if hr := comCall(uintptr(unsafe.Pointer(client)), 0, uintptr(unsafe.Pointer(&iidIMMNotificationClient)), uintptr(unsafe.Pointer(&out))); failed(hr) || out != uintptr(unsafe.Pointer(client)) {
++		t.Fatalf("QueryInterface(IMMNotificationClient) failed: hr=%#x out=%#x", uint32(hr), out)
++	}
++}
 diff --git a/audio/review_test.go b/audio/review_test.go
 new file mode 100644
 index 0000000..004082a
@@ -2441,15 +3327,16 @@ index 0000000..004082a
 +}
 diff --git a/audio/shutdown.go b/audio/shutdown.go
 new file mode 100644
-index 0000000..d8af86c
+index 0000000..039ca20
 --- /dev/null
 +++ b/audio/shutdown.go
-@@ -0,0 +1,126 @@
+@@ -0,0 +1,133 @@
 +package audio
 +
 +import (
 +	"context"
 +	"math"
++	"sync/atomic"
 +	"time"
 +)
 +
@@ -2461,7 +3348,10 @@ index 0000000..d8af86c
 +}
 +
 +// Guarded by mu. Shutdown is terminal for the process's audio output.
-+var shuttingDown *outputShutdown
++var (
++	shuttingDown       *outputShutdown
++	shuttingDownAtomic atomic.Bool
++)
 +
 +// Shutdown stops all players and closes the desktop output on its owning
 +// thread, fading continuous music for fade when playing, then draining. It never opens
@@ -2491,6 +3381,7 @@ index 0000000..d8af86c
 +	defer mu.Unlock()
 +	if shuttingDown == nil {
 +		shuttingDown = &outputShutdown{done: make(chan struct{}), voices: voices, fade: fade}
++		shuttingDownAtomic.Store(true)
 +		// Keep voices active until their fade is rendered, so Player cleanup
 +		// cannot close an orphaned decoder in the middle of the fade.
 +		voices = nil
@@ -2508,6 +3399,7 @@ index 0000000..d8af86c
 +		case <-s.done:
 +		default:
 +			for _, v := range s.voices {
++				v.syncPosLocked()
 +				v.active = false
 +				v.close()
 +			}
@@ -2549,6 +3441,7 @@ index 0000000..d8af86c
 +		for _, v := range fading {
 +			if !v.closed && v.playing && !v.finishing {
 +				v.play(out, volume, rate)
++				v.storePos(v.at())
 +			}
 +		}
 +		mu.Unlock()
@@ -2889,7 +3782,7 @@ index 0000000..6bd2abf
 +	}
 +}
 diff --git a/audio/source.go b/audio/source.go
-index defc2fb..f779ee4 100644
+index defc2fb..3fc2205 100644
 --- a/audio/source.go
 +++ b/audio/source.go
 @@ -8,12 +8,15 @@ import (
@@ -2916,16 +3809,22 @@ index defc2fb..f779ee4 100644
  	channels int // of d
  	keep     int // channels kept: 1 or 2
  
-@@ -83,15 +87,17 @@ type stream struct {
+@@ -83,34 +87,64 @@ type stream struct {
  
  func newStream(d Decoder) *stream {
  	ch := max(d.Channels(), 1)
 -	s := &stream{d: d, channels: ch, keep: min(ch, 2), seekTo: -1}
 +	s := &stream{d: d, rate: d.SampleRate(), channels: ch, keep: min(ch, 2), seekTo: -1}
  	s.cond.L = &s.mu
- 	// About a second ahead, and a quarter holds what the decoder decodes.
+-	// About a second ahead, and a quarter holds what the decoder decodes.
 -	frames := max(d.SampleRate(), 4*decodeFrames)
++	// About a second ahead, or two on desktop (capped at 2s of maxRate so
++	// extreme synthetic headers stay bounded) to weather CPU/IO spikes; a
++	// quarter holds what the decoder decodes.
 +	frames := max(s.rate, 4*decodeFrames)
++	if desktopAudioFeatures {
++		frames = max(min(2*s.rate, max(s.rate, 2*maxRate)), 4*decodeFrames)
++	}
  	s.ring = make([]float32, frames*s.keep)
  	go s.decode()
  	return s
@@ -2936,3 +3835,45 @@ index defc2fb..f779ee4 100644
  func (s *stream) decode() {
  	buf := make([]float32, decodeFrames*s.channels)
  	var kept []float32
+ 	if s.keep != s.channels {
+ 		kept = make([]float32, decodeFrames*s.keep)
+ 	}
++	var revertBurst func()
++	releaseBurst := func() {
++		if revertBurst != nil {
++			revertBurst()
++			revertBurst = nil
++		}
++	}
++	defer releaseBurst()
+ 	s.mu.Lock()
+ 	for {
+ 		for !s.closed && s.seekTo < 0 && !s.wrap && (s.atEOF && !s.loop || s.full) {
++			if revertBurst != nil {
++				// Release OS thread priority outside s.mu so mixer reads never wait on syscalls.
++				s.mu.Unlock()
++				releaseBurst()
++				s.mu.Lock()
++				continue
++			}
+ 			s.cond.Wait()
+ 		}
+ 		if s.closed {
+ 			// Close can call back into the player, as Read and SetPosition can.
+ 			s.mu.Unlock()
++			releaseBurst()
+ 			if c, ok := s.d.(io.Closer); ok {
+ 				c.Close()
+ 			}
+ 			return
+ 		}
++		if revertBurst == nil {
++			// Elevate thread priority outside s.mu, then recheck state under s.mu.
++			s.mu.Unlock()
++			revertBurst = promoteDecodeBurst()
++			s.mu.Lock()
++			continue
++		}
+ 		if s.seekTo >= 0 || s.wrap || s.atEOF {
+ 			// A seek, or a loop back to its start.
+ 			clearErr := s.seekTo >= 0 && s.clearErr
