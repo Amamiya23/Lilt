@@ -246,7 +246,7 @@ func (a *app) mobileSettings() {
 						})
 					})
 				})
-				choice("进度条特效", cfg.progressEffect(), progressEffects, cfg.setProgressEffect)
+				choice("进度条样式", cfg.progressEffect(), progressEffects, cfg.setProgressEffect)
 			})
 			group("播放与音质", func() {
 				levels, selected := qualityOptions(cfg.Quality)

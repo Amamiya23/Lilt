@@ -285,9 +285,9 @@ func TestProgressEffectSettings(t *testing.T) {
 	tt.Frame()
 	for _, choice := range []struct{ label, effect string }{
 		{"波浪", progressSquiggly},
-		{"液态玻璃", progressGlass},
+		{"标准", progressGlass},
 	} {
-		if err := tt.Click("选择进度条特效"); err != nil {
+		if err := tt.Click("选择进度条样式"); err != nil {
 			t.Fatal(err)
 		}
 		if err := tt.Click(choice.label); err != nil {

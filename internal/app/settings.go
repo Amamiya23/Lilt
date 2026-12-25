@@ -156,7 +156,7 @@ const (
 )
 
 var progressEffects = []struct{ id, label string }{
-	{progressGlass, "液态玻璃"},
+	{progressGlass, "标准"},
 	{progressSquiggly, "波浪"},
 }
 

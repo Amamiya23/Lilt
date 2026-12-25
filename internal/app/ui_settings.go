@@ -219,7 +219,7 @@ func (a *app) settingsContent(dark bool) {
 				a.redraw()
 			})
 		})
-		row("进度条特效", "", func() {
+		row("进度条样式", "", func() {
 			chosen := progressEffects[0].label
 			labels := make([]string, len(progressEffects))
 			for k, effect := range progressEffects {
@@ -228,7 +228,7 @@ func (a *app) settingsContent(dark bool) {
 					chosen = effect.label
 				}
 			}
-			settingSelect(&chosen, labels).Key("progress-effect").Label("选择进度条特效").OnChange(func() {
+			settingSelect(&chosen, labels).Key("progress-effect").Label("选择进度条样式").OnChange(func() {
 				for _, effect := range progressEffects {
 					if effect.label == chosen {
 						s.setProgressEffect(effect.id)

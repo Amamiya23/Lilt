@@ -1717,7 +1717,7 @@ func TestMobileProgressEffectSettings(t *testing.T) {
 	if a.settings.progressEffect() != progressGlass {
 		t.Fatalf("mobile default = %q", a.settings.progressEffect())
 	}
-	if err := tt.Click("选择进度条特效"); err != nil {
+	if err := tt.Click("选择进度条样式"); err != nil {
 		t.Fatal(err)
 	}
 	if err := tt.Click("波浪"); err != nil {

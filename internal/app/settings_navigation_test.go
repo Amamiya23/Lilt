@@ -324,7 +324,7 @@ func TestSettingsSelectFrames(t *testing.T) {
 	}
 	for _, theme := range []string{"light", "dark"} {
 		for _, menu := range []struct{ name, label string }{
-			{"progress", "选择进度条特效"}, {"font", "选择歌词字体"},
+			{"progress", "选择进度条样式"}, {"font", "选择歌词字体"},
 		} {
 			a := newTestApp()
 			a.settings = defaultSettings()
