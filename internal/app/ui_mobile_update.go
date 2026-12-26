@@ -95,7 +95,7 @@ func (a *app) mobileUpdateSheetBody(open *ui.Signal[bool]) {
 		}
 		meta := strings.Join(metaParts, " · ")
 
-		ui.Column().Key("mobile-update-sheet").Style(s.Width(s.Fill), s.Gap(14), s.Padding(4, 0, 8, 0)).Children(func() {
+		ui.Column().Key("mobile-update-sheet").Style(s.Width(s.Fill), s.Gap(14), s.Padding(4, 20, 8, 20)).Children(func() {
 			// Header: icon badge + title + version transition pill
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(13), s.MinWidth(0)).Children(func() {
 				ui.Box().Style(

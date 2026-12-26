@@ -534,7 +534,7 @@ func (a *app) mobileClearConfirmContent(open *ui.Signal[bool], target mobileClea
 		return
 	}
 	p := a.pal
-	ui.Column().Style(s.Width(s.Fill), s.Padding(8, 0, 8, 0), s.Gap(8)).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Padding(8, 20, 8, 20), s.Gap(8)).Children(func() {
 		ui.Text(title).Style(s.FontSize(20), s.FontWeight(700), s.TextColor(p.text))
 		ui.Text(subtitle).Style(s.FontSize(14), s.TextColor(p.muted), s.LineHeight(1.5))
 		ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Margin(18, 0, 0, 0)).Children(func() {
@@ -564,7 +564,7 @@ func (a *app) mobileBottomSheet(open *ui.Signal[bool], content func()) {
 		back.Style(s.Background(radixInk.Alpha(.45)), s.Justify(s.End), s.Enter(s.Opacity(0)), s.Exit(s.Opacity(0)), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 160 * time.Millisecond}, Opacity: true}))
 		panel.Style(s.Width(s.Fill), s.Background(p.bg), s.Radius(24, 24, 0, 0), ui.LivePose(ui.AnimatedPose{Y: offset}),
 			s.Enter(s.Y(90)), s.Exit(s.Y(90)), ui.Animate(&ui.Transition{Animation: playerSpring, ExitDuration: 160 * time.Millisecond, Pose: true}), s.Dynamic(func() s.Attr {
-				return s.Of(s.MaxHeight(c.Size().Get().Height*.8), s.Padding(0, 20, 8+c.SafeArea().Get().Bottom, 20))
+				return s.Of(s.MaxHeight(c.Size().Get().Height*.8), s.Padding(0, 0, 8+c.SafeArea().Get().Bottom, 0))
 			}))
 		panel.OverlayShortcut(0, ui.KeyBack, func() { open.Set(false) })
 		handle := ui.Box().Label("下滑关闭").Style(s.Width(120), s.Height(28), s.AlignSelf(s.Center), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorGrab))
@@ -627,7 +627,7 @@ func mobileSheetDrag(handle ui.Element, offset *ui.Animated, close func()) {
 
 func (a *app) mobileSheetHeader(url, title, subtitle string, trailing ...func()) {
 	p := a.pal
-	ui.Row().Style(s.Height(92), s.Gap(14), s.Align(s.Center), s.BorderColor(p.hairline), s.BorderWidth(0, 0, 1, 0)).Children(func() {
+	ui.Row().Style(s.Height(92), s.Gap(14), s.Align(s.Center), s.Margin(0, 20), s.BorderColor(p.hairline), s.BorderWidth(0, 0, 1, 0)).Children(func() {
 		cover := ui.Box().Style(s.Width(52), s.Height(52), s.NoShrink(true), s.Radius(10), s.Overflow(s.Clip), s.Background(p.hover))
 		if url == "" {
 			cover.Style(s.Align(s.Center), s.Justify(s.Center))
@@ -654,13 +654,20 @@ func (a *app) mobileSheetHeader(url, title, subtitle string, trailing ...func())
 func (a *app) mobileSheetAction(icon *ui.SVG, label string, danger bool, fn func()) ui.Element {
 	p := a.pal
 	color, iconColor := p.text, p.muted
+	pressBg := radixInk.Alpha(0.045)
+	if p.dark {
+		pressBg = white.Alpha(0.06)
+	}
 	if danger {
 		color = radixRed(p.dark, 11)
 		iconColor = color
+		pressBg = radixRed(p.dark, 3)
 	}
 	b := ui.ButtonBase().Label(label).Style(
-		s.Height(56), s.NoShrink(true), s.Gap(18), s.Align(s.Center),
-		s.Radius(12), s.Padding(0, 10), s.Margin(0, -10, 0, -10), s.Pressed(s.Background(p.press)),
+		s.Width(s.Fill), s.Height(56), s.NoShrink(true), s.Padding(0, 20),
+		s.Gap(18), s.Align(s.Center), s.Background(s.Transparent),
+		s.Pressed(s.Background(pressBg)), s.Disabled(s.Opacity(0.38)),
+		ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 110 * time.Millisecond}, Colors: true}),
 	)
 	if fn != nil {
 		b.OnClick(a.action(fn))
@@ -691,7 +698,7 @@ func (a *app) mobilePlaylistSheet() {
 			count = len(pl.Tracks)
 		}
 		a.mobileSheetHeader(pl.Cover(), pl.Name, fmt.Sprintf("%d 首", count))
-		ui.Column().Style(s.Overflow(s.Scroll), s.Shrink(1), s.MinHeight(0)).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Overflow(s.Scroll), s.Shrink(1), s.MinHeight(0)).Children(func() {
 			if target.mine {
 				a.mobileSheetAction(iconEdit, "重命名", false, func() {
 					open.Set(false)
@@ -733,7 +740,7 @@ func (a *app) mobileSongSheet() {
 		})
 		sub := ui.NewSignal("")
 		ui.DynamicOn(sub.Get, func(section string) {
-			ui.Column().Key(section).Style(s.Overflow(s.Scroll), s.Shrink(1), s.MinHeight(0), s.Enter(s.X(14), s.Opacity(0)), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 170 * time.Millisecond}, Pose: true, Opacity: true})).Children(func() {
+			ui.Column().Key(section).Style(s.Width(s.Fill), s.Overflow(s.Scroll), s.Shrink(1), s.MinHeight(0), s.Enter(s.X(14), s.Opacity(0)), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 170 * time.Millisecond}, Pose: true, Opacity: true})).Children(func() {
 				item := func(icon *ui.SVG, label string, fn func()) {
 					a.mobileSheetAction(icon, label, false, fn)
 				}

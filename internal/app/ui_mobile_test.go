@@ -1473,6 +1473,47 @@ func TestMobileSongSheet(t *testing.T) {
 	}
 }
 
+// Pressing a mobile bottom-sheet action row highlights full-bleed edge-to-edge
+// rather than clipping rounded corners into an inset rectangular box.
+func TestMobileSongSheetActionFullBleedPress(t *testing.T) {
+	a := catalogApp()
+	a.mobile = true
+	a.route = route{page: pageDaily}
+	a.daily = a.artists[7].profile.Songs
+	a.profile = &qqmusic.Profile{UserID: 1}
+	tt := ui.NewTester(a.view, 390, 800)
+	defer tt.Close()
+	tt.SetInsets(32, 0, 24, 0)
+	a.mobileSongMenu(&a.daily[0])
+	tt.Advance(time.Second)
+
+	row, ok := tt.Find("复制")
+	if !ok {
+		t.Fatal("song sheet missing 复制 action")
+	}
+	if row.X != 0 || row.W != 390 {
+		t.Fatalf("sheet action bounds = (%v, %v), want full-bleed (0, 390)", row.X, row.W)
+	}
+	y := int(row.Y + row.H/2)
+	idle := tt.Image()
+	leftIdle := idle.RGBAAt(4, y)
+	rightIdle := idle.RGBAAt(385, y)
+
+	tt.FingerDown(row.Center())
+	tt.Advance(150 * time.Millisecond)
+	pressed := tt.Image()
+	if os.Getenv("NM_FRAMES") != "" {
+		saveSettingsFrame(t, "mobile-actions-pressed.png", tt)
+	}
+	leftPressed := pressed.RGBAAt(4, y)
+	rightPressed := pressed.RGBAAt(385, y)
+	tt.FingerUp(row.Center())
+
+	if leftPressed == leftIdle || rightPressed == rightIdle {
+		t.Fatalf("expected full-bleed edge press highlight: left %v->%v right %v->%v", leftIdle, leftPressed, rightIdle, rightPressed)
+	}
+}
+
 // Dragging the sheet handle down dismisses the sheet, while a short pull springs back.
 func TestMobileSongSheetDragHandle(t *testing.T) {
 	a := catalogApp()
