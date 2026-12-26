@@ -611,8 +611,17 @@ func TestUserMembership(t *testing.T) {
 		{"green", map[string]any{"HugeVip": 0, "iVipFlag": 1, "iSuperVip": 1}, MembershipGreen},
 		{"super", map[string]any{"HugeVip": 1, "iVipFlag": 1}, MembershipSuper},
 		{"music pack", map[string]any{"HugeVip": 0, "iVipFlag": 0, "ieight": 1}, MembershipMusicPack},
-		{"no music pack", map[string]any{"HugeVip": 0, "iVipFlag": 0, "ieight": 0}, MembershipFree},
+		{"deluxe music pack", map[string]any{"HugeVip": 0, "iVipFlag": 0, "ieight": 0, "itwelve": 1}, MembershipMusicPack},
+		{"both music packs", map[string]any{"HugeVip": 0, "iVipFlag": 0, "ieight": 1, "itwelve": 1}, MembershipMusicPack},
+		{"no music pack", map[string]any{"HugeVip": 0, "iVipFlag": 0, "ieight": 0, "itwelve": 0}, MembershipFree},
 		{"unknown eight", map[string]any{"HugeVip": 0, "iVipFlag": 0, "ieight": 2}, MembershipUnknown},
+		{"unknown twelve", map[string]any{"HugeVip": 0, "iVipFlag": 0, "itwelve": 2}, MembershipUnknown},
+		{"active ad vip", map[string]any{"HugeVip": 0, "iVipFlag": 0, "ieight": 0, "itwelve": 0, "AdActiveFlag": 1}, MembershipUnknown},
+		{"inactive ad vip", map[string]any{"HugeVip": 0, "iVipFlag": 0, "AdActiveFlag": 0}, MembershipFree},
+		{"couple vip", map[string]any{"HugeVip": 0, "iVipFlag": 0, "CPLoverFlag": 3}, MembershipUnknown},
+		{"expired couple flag", map[string]any{"HugeVip": 0, "iVipFlag": 0, "CPLoverFlag": 2}, MembershipFree},
+		{"group vip", map[string]any{"HugeVip": 0, "iVipFlag": 0, "GroupVipFlag": 1}, MembershipUnknown},
+		{"audiobook vip stays free", map[string]any{"HugeVip": 0, "iVipFlag": 0, "LMFlag": 1}, MembershipFree},
 		{"missing huge", map[string]any{"iVipFlag": 1}, MembershipUnknown},
 		{"missing vip", map[string]any{"HugeVip": 0}, MembershipUnknown},
 		{"unknown huge", map[string]any{"HugeVip": 2, "iVipFlag": 0}, MembershipUnknown},
@@ -658,14 +667,15 @@ func TestUserMembershipRequiresSession(t *testing.T) {
 	}
 }
 
-// The date query returns green and super membership dates separately.
+// The date query returns music pack, green, and super membership dates separately.
 func TestUserMembershipDates(t *testing.T) {
 	fakeLibraryModuleRPC(t, func(module, method string, param map[string]json.RawMessage) any {
-		return map[string]any{"identity": map[string]any{"overdate": "2030-02-03", "HugeVipEnd": "2032-04-05"}}
+		return map[string]any{"identity": map[string]any{"eightEnd": "2029-05-06", "twelveEnd": "2030-01-02", "overdate": "2030-02-03", "HugeVipEnd": "2032-04-05"}}
 	})
-	green, super, err := UserMembershipDates()
-	if err != nil || green != "2030-02-03" || super != "2032-04-05" {
-		t.Fatalf("dates = %q, %q, %v", green, super, err)
+	dates, err := UserMembershipDates()
+	want := MembershipDates{MusicPack: "2030-01-02", Green: "2030-02-03", Super: "2032-04-05"}
+	if err != nil || dates != want {
+		t.Fatalf("dates = %+v, %v; want %+v", dates, err, want)
 	}
 }
 
@@ -683,6 +693,10 @@ func TestUserMembershipExpiry(t *testing.T) {
 		{"green does not use unverified userinfo date", MembershipGreen, nil, map[string]any{"expire": 1893456000}, ""},
 		{"super uses HugeVipEnd", MembershipSuper, map[string]any{"overdate": "2030-02-03", "HugeVipEnd": "2032-04-05 12:00:00"}, nil, "2032-04-05"},
 		{"super does not use green date", MembershipSuper, map[string]any{"overdate": "2030-02-03", "HugeVipEnd": "0000-00-00"}, map[string]any{"expire": 1893456000}, ""},
+		{"music pack uses eightEnd", MembershipMusicPack, map[string]any{"eightEnd": "2030-06-07", "twelveEnd": "", "overdate": "2031-01-01"}, nil, "2030-06-07"},
+		{"music pack uses twelveEnd", MembershipMusicPack, map[string]any{"eightEnd": "", "twelveEnd": "2030-09-10 23:59:59"}, nil, "2030-09-10"},
+		{"music pack picks later date", MembershipMusicPack, map[string]any{"eightEnd": "2030-06-07", "twelveEnd": "2030-09-10"}, nil, "2030-09-10"},
+		{"music pack does not use green date", MembershipMusicPack, map[string]any{"eightEnd": "", "twelveEnd": "", "overdate": "2030-02-03"}, nil, ""},
 		{"invalid and missing dates", MembershipGreen, map[string]any{"overdate": "2030-02-30", "LMEnd": "not a date"}, map[string]any{"expire": -1}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -712,8 +726,10 @@ func TestUserMembershipExpiryRequiresPaidSession(t *testing.T) {
 			t.Fatalf("expiry for %q = %q, %v", level, got, err)
 		}
 	}
-	if got, err := UserMembershipExpiry(MembershipGreen); got != "" || err == nil {
-		t.Fatalf("signed-out expiry = %q, %v", got, err)
+	for _, level := range []Membership{MembershipMusicPack, MembershipGreen, MembershipSuper} {
+		if got, err := UserMembershipExpiry(level); got != "" || err == nil {
+			t.Fatalf("signed-out expiry for %q = %q, %v", level, got, err)
+		}
 	}
 }
 

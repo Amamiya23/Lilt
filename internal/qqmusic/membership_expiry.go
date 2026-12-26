@@ -6,35 +6,60 @@ import (
 	"time"
 )
 
+// MembershipDates holds each explicitly identified paid tier's expiry date in
+// YYYY-MM-DD format.
+type MembershipDates struct {
+	MusicPack string
+	Green     string
+	Super     string
+}
+
 // UserMembershipExpiry returns a paid membership's expiry date, or an empty
 // string when the service does not provide a reliable date for that tier.
 func UserMembershipExpiry(level Membership) (string, error) {
-	if level != MembershipGreen && level != MembershipSuper {
+	if !level.Paid() {
 		return "", nil
 	}
-	green, super, err := UserMembershipDates()
+	dates, err := UserMembershipDates()
 	if err != nil {
 		return "", err
 	}
-	if level == MembershipSuper {
-		return super, nil
+	switch level {
+	case MembershipSuper:
+		return dates.Super, nil
+	case MembershipGreen:
+		return dates.Green, nil
+	case MembershipMusicPack:
+		return dates.MusicPack, nil
+	default:
+		return "", nil
 	}
-	return green, nil
 }
 
 // UserMembershipDates reads each explicitly identified membership expiry independently.
-func UserMembershipDates() (green, super string, err error) {
+func UserMembershipDates() (MembershipDates, error) {
 	s := sessionSnapshot()
 	if s.MusicID == "" || s.MusicKey == "" {
-		return "", "", errors.New("请先登录 QQ 音乐")
+		return MembershipDates{}, errors.New("请先登录 QQ 音乐")
 	}
 	var data struct {
 		Identity map[string]json.RawMessage `json:"identity"`
 	}
 	if err := rpc("VipLogin.VipLoginInter", "vip_login_base", map[string]any{}, &data); err != nil {
-		return "", "", err
+		return MembershipDates{}, err
 	}
-	return membershipDate(data.Identity["overdate"]), membershipDate(data.Identity["HugeVipEnd"]), nil
+	return MembershipDates{
+		MusicPack: laterMembershipDate(membershipDate(data.Identity["eightEnd"]), membershipDate(data.Identity["twelveEnd"])),
+		Green:     membershipDate(data.Identity["overdate"]),
+		Super:     membershipDate(data.Identity["HugeVipEnd"]),
+	}, nil
+}
+
+func laterMembershipDate(a, b string) string {
+	if a == "" || b > a {
+		return b
+	}
+	return a
 }
 
 func membershipDate(raw json.RawMessage) string {

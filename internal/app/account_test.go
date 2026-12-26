@@ -26,7 +26,9 @@ func fakeMembership(t *testing.T) {
 	})
 	userMembership = func() (qqmusic.Membership, error) { return qqmusic.MembershipGreen, nil }
 	userMembershipExpiry = func(qqmusic.Membership) (string, error) { return "2027-06-30", nil }
-	userMembershipDates = func() (string, string, error) { return "2027-06-30", "", nil }
+	userMembershipDates = func() (qqmusic.MembershipDates, error) {
+		return qqmusic.MembershipDates{Green: "2027-06-30"}, nil
+	}
 }
 
 // The account popover opens and closes with mouse and keyboard without rebuilding the page underneath it.
@@ -242,9 +244,9 @@ func TestMembershipExpiryRetryAndAccountChange(t *testing.T) {
 func TestMembershipStatusFailureStillRequestsDates(t *testing.T) {
 	fakeMembership(t)
 	asked := make(chan struct{}, 1)
-	userMembershipDates = func() (string, string, error) {
+	userMembershipDates = func() (qqmusic.MembershipDates, error) {
 		asked <- struct{}{}
-		return "2027-06-30", "2028-01-01", nil
+		return qqmusic.MembershipDates{MusicPack: "2027-05-01", Green: "2027-06-30", Super: "2028-01-01"}, nil
 	}
 	a := newTestApp()
 	a.profile = &qqmusic.Profile{UserID: 9, Nickname: "听歌的人"}
@@ -253,6 +255,33 @@ func TestMembershipStatusFailureStillRequestsDates(t *testing.T) {
 	wait(t, asked, "independent membership dates")
 	if !a.membership.err || !a.membership.expiryLoading {
 		t.Fatal("status failure did not start the independent date request")
+	}
+	a.acceptMembershipDates(9, 1, qqmusic.MembershipDates{MusicPack: "2027-05-01", Green: "2027-06-30", Super: "2028-01-01"}, nil)
+	if info := membershipStatusOf(a.membership); len(info.extra) != 3 {
+		t.Fatalf("fallback extra dates = %v, want 3 entries", info.extra)
+	}
+}
+
+// Paid music pack accounts also request and display their membership expiry date.
+func TestMusicPackMembershipRequestsExpiry(t *testing.T) {
+	fakeMembership(t)
+	asked := make(chan qqmusic.Membership, 1)
+	userMembershipExpiry = func(level qqmusic.Membership) (string, error) {
+		asked <- level
+		return "2027-08-15", nil
+	}
+	a := newTestApp()
+	a.profile = &qqmusic.Profile{UserID: 9, Nickname: "听歌的人"}
+	a.membership = membershipState{userID: 9, gen: 1}
+	if !a.acceptMembership(9, 1, qqmusic.MembershipMusicPack, nil) {
+		t.Fatal("music pack membership result was rejected")
+	}
+	if got := wait(t, asked, "music pack expiry"); got != qqmusic.MembershipMusicPack {
+		t.Fatalf("expiry requested for %q, want %q", got, qqmusic.MembershipMusicPack)
+	}
+	a.acceptMembershipExpiry(9, 1, qqmusic.MembershipMusicPack, "2027-08-15", nil)
+	if info := membershipStatusOf(a.membership); !info.paid || info.expiry != "2027-08-15" {
+		t.Fatalf("unexpected music pack status: %+v", info)
 	}
 }
 

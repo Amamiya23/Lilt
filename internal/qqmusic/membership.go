@@ -13,9 +13,17 @@ const (
 	MembershipMusicPack Membership = "music_pack"
 )
 
+// Paid reports whether this tier carries a paid music-streaming membership with
+// an expiry date.
+func (m Membership) Paid() bool {
+	return m == MembershipMusicPack || m == MembershipGreen || m == MembershipSuper
+}
+
 // UserMembership reads the signed-in account's membership flags. iSuperVip is
 // also set for green diamond accounts, so only HugeVip identifies super VIP.
-// A paid music package reports only the eight-platform flag.
+// Paid music packages report ieight (8 RMB) and/or itwelve (12 RMB). Other
+// active non-free streaming entitlements fall back to MembershipUnknown rather
+// than MembershipFree so playback is not wrongly blocked.
 func UserMembership() (Membership, error) {
 	s := sessionSnapshot()
 	if s.MusicID == "" || s.MusicKey == "" {
@@ -23,9 +31,13 @@ func UserMembership() (Membership, error) {
 	}
 	var data struct {
 		Info map[string]struct {
-			VIP   *int `json:"iVipFlag"`
-			Huge  *int `json:"HugeVip"`
-			Eight *int `json:"ieight"`
+			VIP      *int `json:"iVipFlag"`
+			Huge     *int `json:"HugeVip"`
+			Eight    *int `json:"ieight"`
+			Twelve   *int `json:"itwelve"`
+			AdActive *int `json:"AdActiveFlag"`
+			CPLover  *int `json:"CPLoverFlag"`
+			GroupVip *int `json:"GroupVipFlag"`
 		} `json:"infoMap"`
 	}
 	if err := rpc("userInfo.VipQueryServer", "SRFVipQuery_V2", map[string]any{"uin_list": []string{s.MusicID}}, &data); err != nil {
@@ -46,10 +58,19 @@ func UserMembership() (Membership, error) {
 	}
 	switch *info.VIP {
 	case 0:
-		if info.Eight != nil && *info.Eight == 1 {
+		if invalidBinaryFlag(info.Eight) || invalidBinaryFlag(info.Twelve) {
+			return MembershipUnknown, nil
+		}
+		if (info.Eight != nil && *info.Eight == 1) || (info.Twelve != nil && *info.Twelve == 1) {
 			return MembershipMusicPack, nil
 		}
-		if info.Eight != nil && *info.Eight != 0 {
+		if info.AdActive != nil && *info.AdActive != 0 {
+			return MembershipUnknown, nil
+		}
+		if info.CPLover != nil && (*info.CPLover < 0 || *info.CPLover&1 != 0) {
+			return MembershipUnknown, nil
+		}
+		if info.GroupVip != nil && (*info.GroupVip < 0 || *info.GroupVip&1 != 0) {
 			return MembershipUnknown, nil
 		}
 		return MembershipFree, nil
@@ -58,4 +79,8 @@ func UserMembership() (Membership, error) {
 	default:
 		return MembershipUnknown, nil
 	}
+}
+
+func invalidBinaryFlag(v *int) bool {
+	return v != nil && *v != 0 && *v != 1
 }

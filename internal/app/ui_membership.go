@@ -26,8 +26,7 @@ type membershipState struct {
 	expiry        string
 	expiryLoading bool
 	expiryErr     bool
-	greenExpiry   string
-	superExpiry   string
+	dates         qqmusic.MembershipDates
 }
 
 func (a *app) resetMembership(uid int64) {
@@ -64,7 +63,7 @@ func (a *app) ensureMembership() {
 		a.loadMembership()
 		return
 	}
-	if (a.membership.level == qqmusic.MembershipGreen || a.membership.level == qqmusic.MembershipSuper) && a.membership.expiry == "" && !a.membership.expiryLoading {
+	if a.membership.level.Paid() && a.membership.expiry == "" && !a.membership.expiryLoading {
 		a.loadMembershipExpiry(uid, a.membership.gen, a.membership.level)
 	}
 }
@@ -114,7 +113,7 @@ func (a *app) acceptMembership(uid int64, gen int, level qqmusic.Membership, err
 		}
 	}
 	m.expiryErr = false
-	if level == qqmusic.MembershipGreen || level == qqmusic.MembershipSuper {
+	if level.Paid() {
 		a.loadMembershipExpiry(uid, gen, level)
 	}
 	return true
@@ -128,25 +127,25 @@ func (a *app) loadMembershipDates(uid int64, gen int) {
 	m.expiryLoading, m.expiryErr = true, false
 	fetch := userMembershipDates
 	go func() {
-		green, super, err := fetch()
+		dates, err := fetch()
 		a.postMembership(func() bool {
-			return a.acceptMembershipDates(uid, gen, green, super, err)
+			return a.acceptMembershipDates(uid, gen, dates, err)
 		})
 	}()
 }
 
-func (a *app) acceptMembershipDates(uid int64, gen int, green, super string, err error) bool {
+func (a *app) acceptMembershipDates(uid int64, gen int, dates qqmusic.MembershipDates, err error) bool {
 	if a.profile == nil || a.profile.UserID != uid || a.membership.userID != uid || a.membership.gen != gen {
 		return false
 	}
 	m := &a.membership
 	m.expiryLoading, m.expiryErr = false, err != nil
-	if !m.err && (m.level == qqmusic.MembershipGreen || m.level == qqmusic.MembershipSuper) {
+	if !m.err && m.level.Paid() {
 		a.loadMembershipExpiry(uid, gen, m.level)
 		return true
 	}
 	if err == nil {
-		m.greenExpiry, m.superExpiry = green, super
+		m.dates = dates
 	}
 	return true
 }
@@ -177,7 +176,7 @@ func (a *app) acceptMembershipExpiry(uid int64, gen int, level qqmusic.Membershi
 		return true
 	}
 	if m.level != level {
-		if m.level == qqmusic.MembershipGreen || m.level == qqmusic.MembershipSuper {
+		if m.level.Paid() {
 			a.loadMembershipExpiry(uid, gen, m.level)
 		}
 		return true
@@ -205,11 +204,14 @@ func membershipStatusOf(m membershipState) membershipStatusInfo {
 	if m.err {
 		info := membershipStatusInfo{label: "会员状态暂不可用", retry: true}
 		if !m.expiryErr {
-			if m.greenExpiry != "" {
-				info.extra = append(info.extra, "绿钻有效期至 "+m.greenExpiry)
+			if m.dates.MusicPack != "" {
+				info.extra = append(info.extra, "付费音乐包有效期至 "+m.dates.MusicPack)
 			}
-			if m.superExpiry != "" {
-				info.extra = append(info.extra, "超级会员有效期至 "+m.superExpiry)
+			if m.dates.Green != "" {
+				info.extra = append(info.extra, "绿钻有效期至 "+m.dates.Green)
+			}
+			if m.dates.Super != "" {
+				info.extra = append(info.extra, "超级会员有效期至 "+m.dates.Super)
 			}
 		}
 		return info
