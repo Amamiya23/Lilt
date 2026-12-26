@@ -68,7 +68,7 @@ func TestPaidPlayAccess(t *testing.T) {
 		t.Fatal("guest access")
 	}
 	a.profile = &qqmusic.Profile{UserID: 9}
-	for _, level := range []qqmusic.Membership{qqmusic.MembershipUnknown, qqmusic.MembershipGreen, qqmusic.MembershipSuper, qqmusic.MembershipFree} {
+	for _, level := range []qqmusic.Membership{qqmusic.MembershipUnknown, qqmusic.MembershipGreen, qqmusic.MembershipSuper, qqmusic.MembershipMusicPack, qqmusic.MembershipFree} {
 		a.membership = membershipState{userID: 9, level: level, loaded: true}
 		if a.canPlay(&tr) != (level != qqmusic.MembershipFree) {
 			t.Errorf("level %s", level)
