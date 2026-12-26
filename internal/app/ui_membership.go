@@ -223,6 +223,8 @@ func membershipStatusOf(m membershipState) membershipStatusInfo {
 		info.label, info.paid = "超级会员", true
 	case qqmusic.MembershipGreen:
 		info.label, info.paid = "绿钻会员", true
+	case qqmusic.MembershipMusicPack:
+		info.label, info.paid = "付费音乐包", true
 	case qqmusic.MembershipFree:
 		info.label = "免费账号"
 	default:
