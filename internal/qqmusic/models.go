@@ -37,6 +37,9 @@ type Track struct {
 	Volume    *Loudness  `json:"volume,omitempty"`
 	// PaidPlay describes the catalog restriction independently of the listener.
 	PaidPlay bool `json:"paidPlay,omitempty"`
+	// Unavailable marks catalog tracks QQ Music reports without online play,
+	// preview, or purchase rights (e.g. removed or no-copyright items).
+	Unavailable bool `json:"unavailable,omitempty"`
 	// NeedsDetails keeps a sparse search result from supplying an incomplete
 	// playback filename, including after restoring a saved queue.
 	NeedsDetails bool `json:"needsDetails,omitempty"`
@@ -69,7 +72,7 @@ func (t *Track) ArtistNames() string {
 	return strings.Join(names, ", ")
 }
 func (t *Track) Playable() bool {
-	return t.Privilege == nil || t.Privilege.St >= 0 && t.Privilege.Pl > 0
+	return !t.Unavailable && (t.Privilege == nil || t.Privilege.St >= 0 && t.Privilege.Pl > 0)
 }
 func (t *Track) Length() time.Duration { return time.Duration(t.Duration) * time.Millisecond }
 func (t *Track) URL() string {

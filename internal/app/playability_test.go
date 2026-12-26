@@ -87,4 +87,14 @@ func TestPaidPlayAccess(t *testing.T) {
 	if !a.canPlay(&tr) {
 		t.Fatal("owned album blocked")
 	}
+
+	unavailable := qqmusic.Track{ID: 3, Unavailable: true}
+	localUnavailable := localPlayableTrack(unavailable)
+	a.membership = membershipState{userID: 9, level: qqmusic.MembershipSuper, loaded: true}
+	if a.canPlay(&unavailable) {
+		t.Fatal("unavailable catalog track was playable for paid account")
+	}
+	if !a.canPlay(&localUnavailable) {
+		t.Fatal("local copy of unavailable track was blocked")
+	}
 }

@@ -628,7 +628,19 @@ func parseTrack(o object) Track {
 	}
 	t := Track{ID: number(o, "id", "songid", "songId"), MID: text(o, "mid", "songmid", "songMid"), Name: text(o, "title", "name", "songname", "songName"), Duration: number(o, "interval") * 1000}
 	pay := obj(o["pay"])
-	t.PaidPlay = number(pay, "pay_play", "payplay") == 1 && number(pay, "time_free", "timefree") != 1
+	payPlay := number(pay, "pay_play", "payplay") == 1
+	payDown := number(pay, "pay_down", "paydownload") == 1
+	timeFree := number(pay, "time_free", "timefree") == 1
+	action := obj(o["action"])
+	sw, hasSwitch := parseNumber(action["switch"])
+	const (
+		actionSwitchPlayMask = 1<<1 | 1<<2 | 1<<3 | 1<<17 // play_lq, play_hq, play_sq, play_5_1
+		actionSwitchTryMask  = 1 << 14                    // try
+	)
+	actionPlay := hasSwitch && sw > 0 && sw&actionSwitchPlayMask != 0
+	actionTry := hasSwitch && sw > 0 && sw&actionSwitchTryMask != 0
+	t.PaidPlay = payPlay && !timeFree && !actionPlay
+	t.Unavailable = hasSwitch && sw > 0 && pay != nil && !actionPlay && !actionTry && !payPlay && !payDown
 	if raw := o["volume"]; hasRaw(raw) {
 		var volume *Loudness
 		if json.Unmarshal(raw, &volume) == nil && volume != nil && volume.Peak >= 0 {
