@@ -5,10 +5,48 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/audio"
 	"github.com/egoist/mygo/ui"
 
 	"lilt/internal/qqmusic"
 )
+
+// Same-ID feed updates must replace stale play counts and disabled daily rows, even alongside playback changes.
+func TestHomeRefreshUpdatesPlaybackAndMetadata(t *testing.T) {
+	a := songShelfApp()
+	a.daily[0].Unavailable = true
+	a.recPlaylists[0].PlayCount = 12345
+	a.pl.Cue([]qqmusic.Track{{ID: 7, Name: "另一首歌", Duration: 180000}})
+	tt := ui.NewTester(a.view, 1550, 950)
+	defer tt.Close()
+	tt.Advance(time.Second)
+	if !tt.HasExactText(plays(12345)) {
+		t.Fatal("missing initial play count")
+	}
+
+	a.daily = []qqmusic.Track{{ID: a.daily[0].ID, Name: a.daily[0].Name, Duration: 180000}}
+	a.recPlaylists[0].PlayCount = 987654
+	a.refreshView()
+	a.pl.Seek(10 * time.Second)
+	tt.Frame()
+	if !tt.HasExactText(plays(987654)) || tt.HasExactText(plays(12345)) {
+		t.Fatal("same-ID playlist retained its old play count")
+	}
+	out := audio.NewPlayer(&silence{})
+	defer out.Close()
+	out.SetVolume(0)
+	a.pl.Cue(a.daily)
+	a.pl.Attach(out)
+	a.pl.Seek(5 * time.Second)
+	tt.Frame()
+	if err := tt.Click(a.daily[0].Name); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.pl.Playing() || !tt.HasExactText("继续播放") {
+		t.Fatal("updated daily row did not pause the current track and refresh its play button")
+	}
+}
 
 // Each completed section is visible immediately and late replies from an older load are ignored.
 func TestHomePublishesSectionsIndependently(t *testing.T) {

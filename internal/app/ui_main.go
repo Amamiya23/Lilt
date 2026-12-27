@@ -773,6 +773,10 @@ func (a *app) content() {
 			(size == shown.size && reduceMotion == shown.reduceMotion || settled.Get()) {
 			return shown
 		}
+		if a.route.page == pageHome {
+			// The daily card and song rows track playback independently.
+			rev = a.homeRevision
+		}
 		shown = contentKey{rev: rev, size: size, reduceMotion: reduceMotion}
 		haveShown = true
 		return shown

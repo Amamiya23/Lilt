@@ -83,6 +83,7 @@ type app struct {
 	mobileBatchPlSheet  *ui.Signal[bool]
 	mobileBatchPlTracks []qqmusic.Track
 	viewChanges         *ui.Signal[uint64]
+	homeRevision        uint64
 	artChanges          *ui.Signal[uint64]
 	commentsChanges     *ui.Signal[uint64]
 	membershipChanges   *ui.Signal[uint64]
@@ -296,6 +297,13 @@ func (a *app) viewRevision() uint64 {
 }
 
 func (a *app) refreshView() {
+	a.homeRevision++
+	a.refreshBindings()
+}
+
+// Playback notifications update bindings and other pages, but leave the
+// desktop home catalog mounted. Ordinary refreshes also advance homeRevision.
+func (a *app) refreshBindings() {
 	if a.npView != nil {
 		a.npView.open.Set(a.nowPlaying)
 	}
@@ -496,19 +504,28 @@ func (a *app) viewToggle(value *bool) *ui.Signal[bool] {
 // post runs fn on the main thread and redraws all windows. Without a
 // window, as in tests, it drops fn.
 func (a *app) post(fn func()) {
+	a.postWith(fn, a.refreshView)
+}
+
+func (a *app) postPlayback(fn func()) {
+	a.postWith(fn, a.refreshBindings)
+}
+
+func (a *app) postWith(fn, refresh func()) {
+	apply := func() {
+		fn()
+		refresh()
+	}
 	if a.postFn != nil {
-		a.postFn(func() {
-			fn()
-			a.refreshView()
-		})
+		a.postFn(apply)
 		return
 	}
 	if a.win == nil {
 		return
 	}
 	a.win.Update(func() {
-		fn()
-		a.redraw()
+		apply()
+		a.invalidateWindows()
 	})
 }
 
@@ -614,6 +631,10 @@ func (a *app) postMembership(fn func() bool) {
 
 func (a *app) redraw() {
 	a.refreshView()
+	a.invalidateWindows()
+}
+
+func (a *app) invalidateWindows() {
 	if a.win != nil {
 		invalidateWindow(a.win)
 	}
@@ -738,7 +759,8 @@ func (a *app) playerChanged() {
 	if a.media != nil {
 		a.media.refresh()
 	}
-	a.redraw()
+	a.refreshBindings()
+	a.invalidateWindows()
 }
 
 // shotHook, when set, drives the app to check its design.
@@ -786,7 +808,7 @@ func newApp(mobile bool) *app {
 // as it is made and asks the player what plays.
 func (a *app) initPlayer() {
 	a.art = newArtCache(a.postArt)
-	a.pl = player.New(a.post)
+	a.pl = player.New(a.postPlayback)
 	a.pl.CanPlay = a.canPlay
 	a.pl.Quality = func() string { return a.settings.Quality }
 	a.pl.Normalize = func() string { return a.settings.volumeBalance() }

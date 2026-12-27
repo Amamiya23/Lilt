@@ -494,7 +494,12 @@ func (a *app) transport(color, dim, on style.Color, size float32, surface ...but
 	}
 	ui.Row().Style(style.Gap(size*0.5), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
 		mode := func(label string, icon func() *ui.SVG, active func() bool, click func()) {
-			b := bind(roundButton(size*0.62, dim, label, surface...), click)
+			// Both mode changes already notify the player bindings.
+			b := bind(roundButton(size*0.62, dim, label, surface...), func() {
+				if !a.cacheMoving {
+					click()
+				}
+			})
 			b.Children(func() {
 				ui.Icon(icon).Style(style.Width(modeSize), style.Height(modeSize), style.Dynamic(func() style.Attr {
 					if active() {
@@ -510,7 +515,7 @@ func (a *app) transport(color, dim, on style.Color, size float32, surface ...but
 		mode("随机播放", func() *ui.SVG { a.viewRevision(); return shuffle }, func() bool {
 			a.viewRevision()
 			return pl.Shuffle()
-		}, a.action(pl.ToggleShuffle))
+		}, pl.ToggleShuffle)
 		bind(iconButton(iconPrev, size*0.85, color, "上一首", surface...), pl.Prev)
 		play := bind(roundButton(size*1.25, color, "播放/暂停", surface...), pl.TogglePlay)
 		play.Children(func() {
@@ -523,7 +528,7 @@ func (a *app) transport(color, dim, on style.Color, size float32, surface ...but
 				return repeatOne
 			}
 			return repeat
-		}, func() bool { a.viewRevision(); return pl.Repeat() != player.RepeatOff }, a.action(pl.CycleRepeat))
+		}, func() bool { a.viewRevision(); return pl.Repeat() != player.RepeatOff }, pl.CycleRepeat)
 	})
 }
 

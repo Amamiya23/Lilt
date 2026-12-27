@@ -299,13 +299,28 @@ func (a *app) playShelfSong(shelf *qqmusic.SongShelf, i int) {
 	a.pl.PlayQueue(shelf.Tracks, i)
 }
 
+// Keep each home row mounted when the current song changes.
+func (a *app) homeTrackCurrent(tr *qqmusic.Track) *ui.Memo[bool] {
+	return ui.NewMemo(func() bool {
+		a.viewRevision()
+		cur := a.pl.Current()
+		return cur != nil && cur.ID == tr.ID
+	})
+}
+
 func (a *app) songShelfRow(shelf *qqmusic.SongShelf, i int, allowHover func() bool) {
 	p := a.pal
 	tr := &shelf.Tracks[i]
-	cur := a.pl.Current()
-	current := cur != nil && cur.ID == tr.ID
+	current := a.homeTrackCurrent(tr)
+	playing := func() bool {
+		if !current.Get() {
+			return false
+		}
+		a.viewRevision()
+		return a.pl.Playing()
+	}
 	row := ui.Row().Style(style.Height(76), style.Padding(6), style.Gap(3), style.Radius(8), style.Align(style.Center)).ContextMenu(a.songItems(tr, 0))
-	hovered := (*hoverGlideTarget)(nil).background(row, p, func() bool { return current }, allowHover)
+	hovered := (*hoverGlideTarget)(nil).background(row, p, current.Get, allowHover)
 	row.Children(func() {
 		b := ui.ButtonBase().Key("song").Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(10), style.Align(style.Center)).Label(tr.Name).
 			Disabled(!a.canPlay(tr)).OnClick(func() { a.playShelfSong(shelf, i) })
@@ -315,22 +330,27 @@ func (a *app) songShelfRow(shelf *qqmusic.SongShelf, i int, allowHover func() bo
 		}
 		b.Children(func() {
 			coverSlot := ui.Box().Style(style.Width(48), style.Height(48)).Style(style.Radius(6))
-			overlayAlpha := ui.AnimateTo(func() float32 { return b2f(current || (revealed() && a.canPlay(tr))) },
-				ui.Animation{Duration: rowHoverFadeDuration})
+			overlayAlpha := ui.AnimateTo(func() float32 {
+				return b2f(current.Get() || (revealed() && a.canPlay(tr)))
+			}, ui.Animation{Duration: rowHoverFadeDuration})
 			coverSlot.Children(func() {
 				a.coverFill(tr.Album.PicURL, 120, 6)
 				ui.Box().Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill), style.Radius(6), style.Align(style.Center), style.Justify(style.Center), style.Background(radixBlack(5)), ui.LiveOpacity(overlayAlpha)).PassThrough(true).Children(func() {
-					if current && a.pl.Playing() {
-						a.nowPlayingBars(radixPaper)
-					} else {
-						ui.Icon(iconPlay).Style(style.Width(15), style.Height(15)).Style(style.TextColor(radixPaper))
-					}
+					ui.DynamicOn(playing, func(on bool) {
+						if on {
+							a.nowPlayingBars(radixPaper)
+						} else {
+							ui.Icon(iconPlay).Style(style.Width(15), style.Height(15)).Style(style.TextColor(radixPaper))
+						}
+					})
 				})
 			})
 			ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(3)).Children(func() {
-				name := p.text
-				if current {
-					name = radixGreen(p.dark, 11)
+				name := func() style.Color {
+					if current.Get() {
+						return radixGreen(p.dark, 11)
+					}
+					return p.text
 				}
 				mediumMusicText(tr.Name).Style(style.FontSize(13.5), style.TextColor(name), style.SingleLine(true))
 				musicText(tr.ArtistNames()).Style(style.FontSize(12), style.TextColor(p.muted), style.SingleLine(true))

@@ -283,6 +283,50 @@ func framesAt(a *app, tt *ui.Tester, pos time.Duration) int {
 	return tt.Stats().Frames - before
 }
 
+// Seeks and player callbacks used to remount the home catalog and discard keyboard focus.
+func TestHomePlaybackKeepsCatalog(t *testing.T) {
+	a := songShelfApp()
+	a.pl.Cue(a.daily)
+	a.sessionDue = true
+	a.pl.Changed = a.playerChanged
+	a.postFn = func(fn func()) { fn() }
+	tt := ui.NewTester(a.view, 1200, 800)
+	defer tt.Close()
+	tt.Advance(time.Second)
+	shelf := &a.songShelves.shelves[0]
+	next := "下一组歌曲：" + shelf.Title
+	if err := tt.Focus(next); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
+	before := tt.Stats()
+	a.pl.Seek(42 * time.Second)
+	tt.Frame()
+	a.postPlayback(func() { a.pl.Seek(43 * time.Second) })
+	tt.Frame()
+	if !tt.HasExactText(clock(43*time.Second)) || !tt.Focused(next) {
+		t.Fatal("playback update failed to advance the clock while keeping shelf focus")
+	}
+	if made := tt.Stats().Made - before.Made; made > 10 {
+		t.Fatalf("two seeks created %d nodes on the home page", made)
+	}
+}
+
+// Measure one seek and the following home frame with populated recommendation shelves.
+func BenchmarkHomePlaybackSeek(b *testing.B) {
+	a := songShelfApp()
+	a.pl.Cue(a.daily)
+	tt := ui.NewTester(a.view, 1200, 800)
+	defer tt.Close()
+	tt.Advance(time.Second)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := range b.N {
+		a.pl.Seek(time.Duration(i%180) * time.Second)
+		tt.Frame()
+	}
+}
+
 // Now Playing asks for frames only as fast as what it shows changes. The
 // Tester runs timers as it settles a frame, so this counts only what does
 // not change for a while: a frame log of the app (MYGO_FRAME_STATS) measures
@@ -1306,7 +1350,7 @@ func newTestApp() *app {
 	a.art = newArtCache(func(func()) {})
 	a.pl = player.New(func(func()) {})
 	a.pl.CanPlay = a.canPlay
-	a.pl.Changed = a.refreshView
+	a.pl.Changed = a.refreshBindings
 	a.pl.SetVolume(0.5)
 	return a
 }
