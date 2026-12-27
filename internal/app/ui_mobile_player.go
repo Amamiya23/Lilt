@@ -16,7 +16,9 @@ var playerSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 380 * time.Mi
 const mobileBackdropFade = 600 * time.Millisecond
 
 const (
-	mobileLyricsTopPad = 56
+	mobileLyricsTopPad       = 56
+	mobileLyricLetterSpacing = -0.4
+	mobileInactiveLyricScale = 0.93
 )
 
 type lyricRowMetrics struct {
@@ -66,6 +68,7 @@ func mobileLyricLineOpacity(i, cur int) float32 {
 
 func (a *app) mobileLyricsAppearance(hasTranslation bool, lang, font string) linesStyle {
 	st := mobileLyricsStyle(hasTranslation)
+	st.translationWeight = 600
 	st.font = a.originalLyricsFont(lang, font)
 	st.translationFont = font
 	st.lang = lang

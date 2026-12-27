@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/glass"
@@ -971,7 +972,8 @@ func (a *app) lyricsPaneIn(tr *qqmusic.Track, w, h float32, coverTop func() floa
 					size := float32(a.settings.lyricsFontSize())
 					return linesStyle{
 						font: a.originalLyricsFont(lang, font), translationFont: font, lang: lang,
-						size: size, translationSize: 17 * size / lyricsFontSizeDefault, weight: 800, lineHeight: 1.25,
+						size: size, translationSize: 17 * size / lyricsFontSizeDefault,
+						weight: 700, translationWeight: 400, lineHeight: 1.25,
 					}
 				}, nil, nil, browseActive)
 			})
@@ -1010,7 +1012,7 @@ func (a *app) lyricScrollerIn(tr *qqmusic.Track, key string, topPad func() float
 const lyricsReadingAnchor = 0.44
 
 func lyricRowPadding(size float32) float32 {
-	return max(6, size*0.25)
+	return max(6, size/3)
 }
 
 func lyricColumnGap(mobile bool) float32 {
@@ -1023,8 +1025,23 @@ func lyricColumnGap(mobile bool) float32 {
 type linesStyle struct {
 	font, translationFont, lang string
 	size, translationSize       float32
-	weight                      int
+	weight, translationWeight   int
 	lineHeight                  float32
+}
+
+func (a *app) lyricLetterSpacing(text, lang string) float32 {
+	if a.mobile {
+		return mobileLyricLetterSpacing
+	}
+	for _, r := range text {
+		if unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana) {
+			if lang == "ja" {
+				return 0.2
+			}
+			return 0.3
+		}
+	}
+	return 0
 }
 
 // lyricLineOpacity differentiates sung context (dimmer) from upcoming lyrics
@@ -1154,6 +1171,11 @@ func (a *app) timedLinesWithBrowse(scroll ui.Element, lines []lyrics.Line, appea
 	originalLang := layout.Peek().lang
 	hasTranslation := slices.ContainsFunc(lines, func(l lyrics.Line) bool { return l.Translation != "" })
 	columnGap := lyricColumnGap(a.mobile)
+	// Keep the active line at its measured size so highlighting never changes wrapping.
+	inactiveScale := float32(1 / 1.05)
+	if a.mobile {
+		inactiveScale = mobileInactiveLyricScale
+	}
 	scroll.Children(func() {
 		ui.Column().Style(mygostyle.Gap(columnGap)).Children(func() {
 			for i, l := range lines {
@@ -1185,14 +1207,15 @@ func (a *app) timedLinesWithBrowse(scroll ui.Element, lines []lyrics.Line, appea
 						return lyricLineOpacity(i, current.Get())
 					}
 				}, ui.Animation{Duration: 380 * time.Millisecond, NonMotion: true})
-				scale := ui.Spring(func() float32 { return 0.93 + 0.07*b2f(on()) },
+				scale := ui.Spring(func() float32 { return lerp(inactiveScale, 1, b2f(on())) },
 					ui.SpringOptions{Duration: 520 * time.Millisecond, Bounce: 0.08})
 				line.Style(mygostyle.Origin(0, 0.5), mygostyle.Scale(scale.Get), ui.LiveOpacity(fade))
 				line.Children(func() {
+					spacing := a.lyricLetterSpacing(l.Text, originalLang)
 					format := mygostyle.Dynamic(func() mygostyle.Attr {
 						st := layout.Get()
 						return mygostyle.Of(mygostyle.Font(st.font), mygostyle.FontSize(st.size), mygostyle.FontWeight(mygostyle.Weight(st.weight)),
-							mygostyle.LineHeight(st.lineHeight), mygostyle.LetterSpacing(-0.4))
+							mygostyle.LineHeight(st.lineHeight), mygostyle.LetterSpacing(spacing))
 					})
 					if l.Timed && len(l.Words) > 0 {
 						var textBuf strings.Builder
@@ -1220,8 +1243,9 @@ func (a *app) timedLinesWithBrowse(scroll ui.Element, lines []lyrics.Line, appea
 					if l.Translation != "" {
 						ui.Text(l.Translation).Style(mygostyle.Dynamic(func() mygostyle.Attr {
 							st := layout.Get()
-							return mygostyle.Of(mygostyle.Font(st.translationFont), mygostyle.FontSize(st.translationSize))
-						}), mygostyle.FontWeight(600), mygostyle.TextColor(white.Alpha(0.7)))
+							return mygostyle.Of(mygostyle.Font(st.translationFont), mygostyle.FontSize(st.translationSize),
+								mygostyle.FontWeight(mygostyle.Weight(st.translationWeight)))
+						}), mygostyle.TextColor(white.Alpha(0.7)))
 					}
 				})
 				line.OnClick(func() {
