@@ -123,6 +123,7 @@ var (
 	iconPlaylistAdd = strokeIcon(`<path d="M4 6.5h15M4 11.8h10.5M4 17.1h7M17.2 14.3v5M14.7 16.8h5"/>`)
 	iconCopy        = strokeIcon(`<rect x="8.2" y="8.2" width="11.6" height="11.6" rx="2.8"/><path d="M15.6 8.2V6.6A2.6 2.6 0 0 0 13 4H6.6A2.6 2.6 0 0 0 4 6.6V13a2.6 2.6 0 0 0 2.6 2.6h1.6"/>`)
 	iconEdit        = strokeIcon(`<path d="M4 20h3.8l10.4-10.4a2.1 2.1 0 0 0-3-3L4.8 17Z"/><path d="m13.6 8.2 2.2 2.2"/>`)
+	iconCamera      = strokeIcon(`<path d="M4 8.5A2.5 2.5 0 0 1 6.5 6H8l1.2-1.8A1.5 1.5 0 0 1 10.45 3.5h3.1a1.5 1.5 0 0 1 1.25.7L16 6h1.5A2.5 2.5 0 0 1 20 8.5v8.5a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 17Z"/><circle cx="12" cy="12.5" r="3.2"/>`)
 	iconUser        = strokeIcon(`<circle cx="12" cy="8.2" r="3.8"/><path d="M5.2 20c.5-3.4 3.2-5.4 6.8-5.4s6.3 2 6.8 5.4"/>`)
 	iconLocate      = strokeIcon(`<path d="M4 5.5h16" stroke-opacity=".4"/><ellipse cx="6" cy="12.6" rx="2" ry="1.65" fill="currentColor" stroke="none"/><path d="M8 12.4V8.6M11.5 12h8.5"/><path d="M4 18.5h16" stroke-opacity=".4"/>`)
 	iconTrash       = strokeIcon(`<path d="M4.2 6.5h15.6"/><path d="M9.2 6.5V5a1.6 1.6 0 0 1 1.6-1.6h2.4A1.6 1.6 0 0 1 14.8 5v1.5"/><path d="M6.2 6.5h11.6l-.8 11.8a2.3 2.3 0 0 1-2.3 2.1H9.3a2.3 2.3 0 0 1-2.3-2.1Z"/><path d="M10.2 11v5M13.8 11v5" stroke-opacity="0.72"/>`)

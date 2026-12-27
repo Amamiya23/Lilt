@@ -691,67 +691,11 @@ func CreatePlaylist(name string) (*Playlist, error) {
 }
 
 func RenamePlaylist(id int64, name string) error {
-	if err := playlistName(name); err != nil {
-		return err
-	}
-	entry, err := ordinaryPlaylist(id)
-	if err != nil {
-		return err
-	}
-	dir := number(entry, "dirId")
-	read := func() (object, error) {
-		var data object
-		err := rpc("music.srfDissInfo.aiDissInfo", "uniform_get_Dissinfo", map[string]any{"dirid": dir, "optype": 3, "tag": 1, "userinfo": 0, "pic_dpi": 300}, &data)
-		if err != nil {
-			return nil, err
-		}
-		info := obj(data["dirinfo"])
-		if info == nil || number(info, "dirid") != dir {
-			return nil, errors.New("QQ 音乐未返回歌单设置")
-		}
-		for _, field := range []string{"title", "desc", "picurl", "picurl2"} {
-			var value string
-			if json.Unmarshal(info[field], &value) != nil {
-				return nil, errors.New("QQ 音乐歌单设置不完整，无法保留后更名")
-			}
-		}
-		var tags []json.RawMessage
-		if json.Unmarshal(info["tag"], &tags) != nil || len(tags) > 3 {
-			return nil, errors.New("QQ 音乐歌单标签设置不完整")
-		}
-		return info, nil
-	}
-	before, err := read()
-	if err != nil {
-		return err
-	}
-	show := number(before, "dir_show")
-	if show != 1 && show != 2 || text(before, "picurl2") != "" {
-		return errors.New("当前歌单设置暂不支持保留后重命名")
-	}
-	var tags []string
-	for _, tag := range objects(before, "tag") {
-		tagID := number(tag, "id")
-		if tagID <= 0 {
-			return errors.New("QQ 音乐歌单标签无效")
-		}
-		tags = append(tags, strconv.FormatInt(tagID, 10))
-	}
-	result, err := writeResult("music.musicasset.PlaylistBaseWrite", "EditPlaylist", map[string]any{"dirId": dir, "mask": 95, "dirNewName": name, "dirNewDesc": text(before, "desc"), "dirNewPicUrl": text(before, "picurl"), "dirNewPicUrl2": "", "dirNewtaglist": strings.Join(tags, ","), "dirShow": show})
-	if err != nil {
-		return err
-	}
-	if number(result, "tid") != id || number(result, "dirId") != dir {
-		return errors.New("QQ 音乐未确认歌单更名")
-	}
-	after, err := read()
-	if err != nil {
-		return err
-	}
-	if text(after, "title") != name || text(after, "desc") != text(before, "desc") || text(after, "picurl") != text(before, "picurl") || number(after, "dir_show") != show {
-		return errors.New("QQ 音乐未确认歌单设置，请刷新后检查")
-	}
-	return nil
+	_, err := EditPlaylist(id, PlaylistEditRequest{
+		Mask: PlaylistEditName,
+		Name: name,
+	})
+	return err
 }
 
 func AddToPlaylist(id int64, songs ...int64) error      { return editPlaylistSongs(id, true, songs) }

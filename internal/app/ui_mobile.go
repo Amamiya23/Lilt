@@ -444,6 +444,7 @@ func (a *app) mobileView() {
 		a.loginDialog()
 		a.signOutDialog()
 		a.playlistNameDialog()
+		a.playlistEditorDialog()
 		a.deletePlaylistDialog()
 	})
 	ui.Watch(a.viewRevision, func(_, _ uint64) {

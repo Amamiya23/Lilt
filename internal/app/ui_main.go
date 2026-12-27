@@ -119,6 +119,7 @@ func (a *app) mainView() {
 		a.loginDialog()
 		a.signOutDialog()
 		a.playlistNameDialog()
+		a.playlistEditorDialog()
 		a.deletePlaylistDialog()
 		a.batchConfirmDialog()
 	})

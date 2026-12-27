@@ -700,6 +700,10 @@ func (a *app) mobilePlaylistSheet() {
 		a.mobileSheetHeader(pl.Cover(), pl.Name, fmt.Sprintf("%d 首", count))
 		ui.Column().Style(s.Width(s.Fill), s.Overflow(s.Scroll), s.Shrink(1), s.MinHeight(0)).Children(func() {
 			if target.mine {
+				a.mobileSheetAction(iconEdit, "编辑歌单", false, func() {
+					open.Set(false)
+					a.startEditPlaylist(pl)
+				})
 				a.mobileSheetAction(iconEdit, "重命名", false, func() {
 					open.Set(false)
 					a.startRename(pl)
