@@ -99,8 +99,10 @@ type Player struct {
 	loading     bool
 	playing     bool // what the listener wants: false while paused
 	err         string
-	gen         int    // counts loads, to drop the results of stale ones
-	playRequest uint64 // pending queue selection, independent of the current stream
+	gen           int    // counts loads, to drop the results of stale ones
+	playEpoch     uint64 // counts distinct play occurrences (loads, repeat-one loops, restarts)
+	keepPlayEpoch bool
+	playRequest   uint64 // pending queue selection, independent of the current stream
 	trackCtx    context.Context
 	cancelTrack context.CancelFunc
 
@@ -212,6 +214,7 @@ func (p *Player) SuspendForCacheMove() (wait func(context.Context), resume func(
 		}
 		p.shuffle, p.repeat = sess.Shuffle, sess.Repeat%3
 		p.radio = sess.Radio
+		p.keepPlayEpoch = true
 		p.loadSkipping(sess.At, 0, wasPlaying, time.Duration(sess.Position)*time.Millisecond)
 	}
 }
@@ -259,6 +262,7 @@ func (p *Player) ended() {
 		return
 	}
 	if p.repeat == RepeatOne {
+		p.playEpoch++
 		p.out.Seek(0)
 		p.out.Play()
 		p.sync()
@@ -616,6 +620,10 @@ func (p *Player) Queue() []qqmusic.Track { return p.queue }
 // QueueVersion increments whenever the queue contents or play order change.
 func (p *Player) QueueVersion() uint64 { return p.queueVersion }
 
+// PlayEpoch increments whenever a distinct playback occurrence begins,
+// including new loads, repeat-one loops, and restarts from the end of a track.
+func (p *Player) PlayEpoch() uint64 { return p.playEpoch }
+
 func (p *Player) markQueueChanged() {
 	p.queueVersion++
 	p.sessionSnapQueue = nil
@@ -761,6 +769,7 @@ func (p *Player) TogglePlay() {
 			p.playing = true
 			if !p.seeking && !out.Playing() {
 				if out.Position() >= out.Duration()-time.Second {
+					p.playEpoch++
 					out.Seek(0)
 				}
 				out.Play()
@@ -785,6 +794,7 @@ func (p *Player) TogglePlay() {
 	p.playing = true
 	if !p.seeking && !out.Playing() {
 		if out.Position() >= out.Duration()-time.Second {
+			p.playEpoch++
 			out.Seek(0)
 		}
 		out.Play()
@@ -999,6 +1009,10 @@ func (p *Player) loadSkipping(at, skipped int, play bool, from time.Duration) {
 	trackCtx, cancelTrack := context.WithCancel(context.Background())
 	p.trackCtx, p.cancelTrack = trackCtx, cancelTrack
 	p.gen++
+	if !p.keepPlayEpoch {
+		p.playEpoch++
+	}
+	p.keepPlayEpoch = false
 	gen := p.gen
 	p.at = at
 	t := p.queue[p.order[at]]

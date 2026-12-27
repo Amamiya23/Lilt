@@ -536,6 +536,12 @@ func (a *app) signedIn(prof *qqmusic.Profile) {
 	a.profile = prof
 	a.profileVerified = prof != nil
 	a.homeAccount = prof
+	if !samePreview {
+		a.resetPlayHistory()
+	}
+	if prof != nil {
+		a.notePlayHistory()
+	}
 	// Playback picks up where it was left, once the session that lets
 	// the listener play their songs is back.
 	a.restoreSession()

@@ -80,6 +80,9 @@ type settings struct {
 	Volume float64 `json:"volume"`
 	// PlaybackFade smooths pause, resume and application shutdown.
 	PlaybackFade bool `json:"playbackFade"`
+	// ReportPlayHistory reports listening activity to QQ Music for cloud
+	// Recent Plays and Annual Listening Report. Nil defaults to enabled.
+	ReportPlayHistory *bool `json:"reportPlayHistory,omitempty"`
 	// Normalize is the old volume-balance switch, kept so installs saved
 	// before the mode selector can still be read.
 	Normalize bool `json:"volumeBalance"`
@@ -118,6 +121,10 @@ func defaultSettings() settings {
 
 func (s settings) autoCheckUpdates() bool {
 	return s.AutoCheckUpdates == nil || *s.AutoCheckUpdates
+}
+
+func (s settings) reportPlayHistory() bool {
+	return s.ReportPlayHistory == nil || *s.ReportPlayHistory
 }
 
 const (

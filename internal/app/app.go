@@ -282,6 +282,7 @@ type app struct {
 	recentLoading bool
 	playedKey     string // the last track recorded in the recent history
 	recentWrites  recentWriter
+	playHistory   playHistoryState
 }
 
 // viewRevision makes a binding follow changes to main-thread app data.
@@ -718,6 +719,7 @@ func (a *app) resumeMainWindow() {
 func (a *app) playerChanged() {
 	a.rememberCurrentTrack()
 	a.notePlayback()
+	a.notePlayHistory()
 	a.syncKeepRunning()
 	a.syncThumbnailBar()
 	if a.notch != nil {
@@ -859,6 +861,7 @@ func Run() error {
 		a.settings.save()
 		a.saveSession()
 		a.saveRecent()
+		a.stopPlayHistory()
 		if a.downloads != nil {
 			a.downloads.Close()
 		}

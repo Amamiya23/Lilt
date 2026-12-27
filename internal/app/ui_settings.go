@@ -287,6 +287,20 @@ func (a *app) settingsContent(dark bool) {
 				a.redraw()
 			})
 		})
+		row("同步播放记录到 QQ 音乐", "上报听歌记录用于官方「最近播放」与年度听歌报告", func() {
+			report := s.reportPlayHistory()
+			settingSwitch(&report).Key("report-play-history").Label("切换同步播放记录到 QQ 音乐").OnChange(func() {
+				v := report
+				s.ReportPlayHistory = &v
+				if v {
+					a.notePlayHistory()
+				} else {
+					a.resetPlayHistory()
+				}
+				s.save()
+				a.redraw()
+			})
+		})
 	})
 
 	group("歌词", func() {
