@@ -465,14 +465,19 @@ func (a *app) wallBar() {
 	pl := a.pl
 	position := a.playbackPosition()
 	a.npRise(ui.Column().Key("wall-bar"), 3).Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0), s.Padding(0, 48, 24, 48), s.Gap(10)).Children(func() {
-		a.scrubber(&a.npScrub, white.Alpha(0.18), white.Alpha(0.9), 14)
+		_, shown, previewing := a.scrubberWithClock(&a.npScrub, white.Alpha(0.18), white.Alpha(0.9), 14, position)
 		ui.Row().Style(s.Gap(14), s.Align(s.Center)).Children(func() {
 			ui.Row().Style(s.Grow(1), s.Basis(0), s.MinWidth(0)).Children(func() {
-				ui.Text(func() string { return clock(position.Get()) }).Style(s.FontSize(11.5), s.FontFeatures("tnum"), s.TextColor(white.Alpha(0.5)))
+				ui.Text(func() string { return clock(shown()) }).Style(s.FontSize(11.5), s.FontFeatures("tnum"), s.TextColor(func() s.Color {
+					if previewing() {
+						return white.Alpha(0.9)
+					}
+					return white.Alpha(0.5)
+				}))
 			})
 			a.transport(white, white.Alpha(0.42), white, 22, mediaSurface)
 			ui.Row().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Justify(s.End)).Children(func() {
-				ui.Text(func() string { a.viewRevision(); return "-" + clock(pl.Duration()-position.Get()) }).
+				ui.Text(func() string { a.viewRevision(); return clock(pl.Duration()) }).
 					Style(s.FontSize(11.5), s.FontFeatures("tnum"), s.TextColor(white.Alpha(0.5)))
 			})
 		})

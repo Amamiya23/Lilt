@@ -923,8 +923,8 @@ func TestNowPlayingTimesWithoutInput(t *testing.T) {
 				if !tt.HasText(elapsed) {
 					t.Fatalf("elapsed time did not update at %ds", sec)
 				}
-				if pane != paneStage && !tt.HasText("-"+clock(time.Duration(200-sec)*time.Second)) {
-					t.Fatalf("remaining time did not update at %ds", sec)
+				if pane != paneStage && !tt.HasText(clock(200*time.Second)) {
+					t.Fatalf("total time missing at %ds", sec)
 				}
 			}
 		})

@@ -810,7 +810,7 @@ func (a *app) mobileTransport(m *mobileTrackMotion, mode *ui.Signal[int], spacin
 		bar.Style(s.HitSlopY(9)).Draggable(nil, ui.DraggableOptions{Bounds: &ui.Rect{}, Rigid: true})
 		ui.Row().Style(s.Justify(s.SpaceBetween), s.TextColor(white.Alpha(.8)), s.FontSize(12), s.FontFeatures("tnum")).Children(func() {
 			ui.Text(func() string { return clock(position()) })
-			ui.Text(func() string { a.viewRevision(); return "−" + clock(max(0, pl.Duration()-position())) })
+			ui.Text(func() string { a.viewRevision(); return clock(pl.Duration()) })
 		})
 		ui.Row().Style(s.Height(func() float32 { return lerp(min(120, max(72, c.Size().Get().Height*.14)), 72, spacing()) }), s.Align(s.Center), s.Justify(s.Center), s.Gap(32)).Children(func() {
 			iconButton(iconPrev, 30, white, "上一首", mediaSurface).Style(s.Width(56), s.Height(56)).OnClick(m.prev)

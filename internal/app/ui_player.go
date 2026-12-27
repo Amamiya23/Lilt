@@ -39,7 +39,7 @@ func (a *app) wavyProgress() bool {
 // value before committing it. Each mounted slider has its own motion.
 type sliderFeedback struct {
 	effect             *ui.Memo[string]
-	dragging           *ui.Signal[bool]
+	dragging, hover    *ui.Signal[bool]
 	hot, press, travel *ui.Animated
 	surface            sliderSurface
 	waveform           seekWave
@@ -84,7 +84,7 @@ func (a *app) sliderFeedback(s ui.Element, surface sliderSurface) *sliderFeedbac
 		travel.Get()
 		s.Repaint()
 	})
-	return &sliderFeedback{effect: effect, dragging: dragging, hot: hot, press: press, travel: travel,
+	return &sliderFeedback{effect: effect, dragging: dragging, hover: hover, hot: hot, press: press, travel: travel,
 		surface: surface, waveform: seekWave{origin: ui.Current().Now()}}
 }
 
@@ -108,10 +108,11 @@ func (a *app) scrubber(st *scrubState, track, fill style.Color, height float32) 
 }
 
 func (a *app) scrubberWithPosition(st *scrubState, track, fill style.Color, height float32) (ui.Element, func() time.Duration) {
-	return a.scrubberWithClock(st, track, fill, height, nil)
+	s, pos, _ := a.scrubberWithClock(st, track, fill, height, nil)
+	return s, pos
 }
 
-func (a *app) scrubberWithClock(st *scrubState, track, fill style.Color, height float32, position *ui.Signal[time.Duration]) (ui.Element, func() time.Duration) {
+func (a *app) scrubberWithClock(st *scrubState, track, fill style.Color, height float32, position *ui.Signal[time.Duration]) (ui.Element, func() time.Duration, func() bool) {
 	c := ui.Current()
 	pl := a.pl
 	value := ui.NewSignal(pl.Position().Seconds())
@@ -121,20 +122,50 @@ func (a *app) scrubberWithClock(st *scrubState, track, fill style.Color, height 
 	}).Style(style.Height(height), style.Radius(5), style.Cursor(style.CursorPointer)).
 		FocusRingOffset(0).FocusRingColor(fill).Label("播放进度")
 	feedback := a.sliderFeedback(s, st.surface)
+	hoverFrac := ui.NewSignal[float32](-1)
+	updateHover := func(x, y float32) {
+		r := s.LayoutBounds()
+		if y < 0 || y > r.H || x < 0 || x > r.W {
+			hoverFrac.Set(-1)
+			return
+		}
+		hoverFrac.Set(clamp01(x / max(r.W, 1)))
+	}
+	s.OnPointerMove(func(x, y float32) {
+		if pl.Duration() > 0 {
+			updateHover(x, y)
+		}
+	})
+	ui.Watch(feedback.hover.Get, func(in, _ bool) {
+		if !in {
+			hoverFrac.Set(-1)
+		}
+	})
 	seek := func() { pl.Seek(secs(min(value.Peek(), max(0, pl.Duration().Seconds()-1)))) }
 	s.OnPointer(func(ev ui.PointerEvent) {
 		switch ev.Kind {
 		case ui.PointerPress:
 			if ev.Button == 0 {
 				st.active, st.held = true, true
+				if ev.Pointer != ui.PointerTouch && pl.Duration() > 0 {
+					updateHover(ev.X, ev.Y)
+				}
+			}
+		case ui.PointerMove:
+			if st.held && ev.Pointer != ui.PointerTouch && pl.Duration() > 0 {
+				updateHover(ev.X, ev.Y)
 			}
 		case ui.PointerRelease:
 			if st.held {
 				st.active, st.held = false, false
+				if !feedback.hover.Peek() {
+					hoverFrac.Set(-1)
+				}
 				seek()
 			}
 		case ui.PointerCancel:
 			st.active, st.held = false, false
+			hoverFrac.Set(-1)
 			value.Set(pl.Position().Seconds())
 		}
 	})
@@ -190,12 +221,31 @@ func (a *app) scrubberWithClock(st *scrubState, track, fill style.Color, height 
 			p.RepaintAfter(max(16*time.Millisecond, secs(perPixel)))
 		}
 	})
-	return s, func() time.Duration {
+	shown := func() time.Duration {
 		if feedback.dragging.Get() {
 			return secs(value.Get())
 		}
+		if feedback.hover.Get() {
+			if frac := hoverFrac.Get(); frac >= 0 {
+				a.viewRevision()
+				if dur := pl.Duration().Seconds(); dur > 0 {
+					return secs(float64(frac) * dur)
+				}
+			}
+		}
 		return position.Get()
 	}
+	previewing := func() bool {
+		if feedback.dragging.Get() {
+			return true
+		}
+		if feedback.hover.Get() && hoverFrac.Get() >= 0 {
+			a.viewRevision()
+			return pl.Duration() > 0
+		}
+		return false
+	}
+	return s, shown, previewing
 }
 
 // tickTimes redraws the view as the next second of the track begins, for
@@ -574,9 +624,18 @@ func (a *app) playerBar() {
 			a.transport(p.text, p.muted, p.accent, 18, playerSurface)
 			ui.Row().Style(style.Gap(10), style.Align(style.Center), style.Margin(-4, 0, 0, 0),
 				style.When(a.wavyProgress, style.Margin(2, 0, 4, 0))).Children(func() {
-				ui.Text(func() string { return clock(position.Get()) }).Style(style.FontSize(10.5), style.FontFeatures("tnum"), style.TextColor(p.faint), style.Width(34), style.TextAlign(style.End))
-				bar, _ := a.scrubberWithClock(&a.barScrub, p.press, p.text.Alpha(0.75), 14, position)
+				shown := ui.NewSignal(position.Peek())
+				previewing := ui.NewSignal(false)
+				ui.Text(func() string { return clock(shown.Get()) }).Style(style.FontSize(10.5), style.FontFeatures("tnum"), style.TextColor(func() style.Color {
+					if previewing.Get() {
+						return p.text.Alpha(0.75)
+					}
+					return p.faint
+				}), style.Width(34), style.TextAlign(style.End))
+				bar, preview, isPreview := a.scrubberWithClock(&a.barScrub, p.press, p.text.Alpha(0.75), 14, position)
 				bar.Style(style.Grow(1))
+				ui.Watch(preview, func(now, _ time.Duration) { shown.Set(now) })
+				ui.Watch(isPreview, func(on, _ bool) { previewing.Set(on) })
 				ui.Text(func() string { a.viewRevision(); return clock(pl.Duration()) }).Style(style.FontSize(10.5), style.FontFeatures("tnum"), style.TextColor(p.faint), style.Width(34))
 			})
 		})
