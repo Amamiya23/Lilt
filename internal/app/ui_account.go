@@ -550,6 +550,7 @@ func (a *app) signedIn(prof *qqmusic.Profile) {
 	}
 	a.mine, a.saved, a.liked = nil, nil, nil
 	a.likeGen = nil
+	a.resetCommentsForAccountChange()
 	a.playlistFavs = nil
 	a.likedAlbums = nil
 	a.likedScroll = likedScrollState{}
