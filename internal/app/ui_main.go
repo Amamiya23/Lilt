@@ -766,16 +766,12 @@ func (a *app) content() {
 		return np.progress.Get() >= 1 && np.shift.Get() == 0 && !np.held.Get()
 	})
 	ui.DynamicOn(func() contentKey {
-		rev := a.viewRevision()
+		rev := a.pageRevision()
 		size := c.Size().Get()
 		reduceMotion := c.Preferences().ReduceMotion
 		if a.npOpenTarget() && !pulled.Get() && haveShown &&
 			(size == shown.size && reduceMotion == shown.reduceMotion || settled.Get()) {
 			return shown
-		}
-		if a.route.page == pageHome {
-			// The daily card and song rows track playback independently.
-			rev = a.homeRevision
 		}
 		shown = contentKey{rev: rev, size: size, reduceMotion: reduceMotion}
 		haveShown = true

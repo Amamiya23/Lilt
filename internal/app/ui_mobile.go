@@ -383,8 +383,9 @@ func (a *app) mobileView() {
 							})
 							return
 						}
+						page := ui.NewMemo(a.pageRevision)
 						ui.Dynamic(func() {
-							a.viewRevision()
+							page.Get()
 							c.Size().Get()
 							a.setPageScroll(nil)
 							switch a.route.page {
@@ -1019,11 +1020,14 @@ func (a *app) mobileMini(mode *ui.Signal[int], morph *ui.Animated, liquid bool) 
 				}
 				return s.Transform{X: offset.Get(), Scale: scale}
 			}), ui.LiveOpacity(func() float32 { return 1 - .35*clamp01(abs32(offset.Get())/100) })).Children(func() {
-				ui.Dynamic(func() {
+				type miniInfo struct {
+					cover, title, subtitle string
+				}
+				ui.DynamicOn(func() miniInfo {
 					a.viewRevision()
 					tr := a.pl.Current()
 					if tr == nil {
-						return
+						return miniInfo{}
 					}
 					subtitle := tr.ArtistNames()
 					if a.pl.Loading() {
@@ -1031,10 +1035,15 @@ func (a *app) mobileMini(mode *ui.Signal[int], morph *ui.Animated, liquid bool) 
 					} else if err := a.pl.Err(); err != "" {
 						subtitle = err
 					}
-					a.cover(tr.Album.PicURL, 128, 38, 19)
+					return miniInfo{tr.Album.PicURL, tr.Name, subtitle}
+				}, func(info miniInfo) {
+					if a.pl.Current() == nil {
+						return
+					}
+					a.cover(info.cover, 128, 38, 19)
 					ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(2)).Children(func() {
-						musicText(tr.Name).Style(s.FontSize(13), s.FontWeight(600), s.TextColor(p.text), s.SingleLine(true), s.Ellipsis("…"))
-						musicText(subtitle).Style(s.FontSize(10.5), s.TextColor(p.muted), s.SingleLine(true), s.Ellipsis("…"))
+						musicText(info.title).Style(s.FontSize(13), s.FontWeight(600), s.TextColor(p.text), s.SingleLine(true), s.Ellipsis("…"))
+						musicText(info.subtitle).Style(s.FontSize(10.5), s.TextColor(p.muted), s.SingleLine(true), s.Ellipsis("…"))
 					})
 				})
 			})

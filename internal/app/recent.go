@@ -103,6 +103,10 @@ func (a *app) recordRecent(tr qqmusic.Track) {
 		next = append(next, entry)
 	}
 	a.recent = next
+	// playerChanged publishes the binding update after recording the play.
+	if a.route.page == pageRecent || a.route.page == pageLibrary {
+		a.pageChanges++
+	}
 	a.saveRecent()
 }
 

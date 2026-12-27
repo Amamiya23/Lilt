@@ -1354,3 +1354,87 @@ func newTestApp() *app {
 	a.pl.SetVolume(0.5)
 	return a
 }
+
+// Playback used to discard the entire list, including its focus and locate button.
+func TestPlaybackKeepsTrackList(t *testing.T) {
+	for _, name := range []string{"playlist", "search", "mobile"} {
+		t.Run(name, func(t *testing.T) {
+			a, tt := playbackListFixture(name)
+			defer tt.Close()
+			tracks := a.songShelves.shelves[0].Tracks
+			state := &a.pageState().tracks
+			mount := state.mount
+			if mount == 0 {
+				t.Fatal("missing list")
+			}
+			before := tt.Stats().Made
+			a.pl.Seek(10 * time.Second)
+			tt.Frame()
+			if n := tt.Stats().Made - before; n > 15 {
+				t.Fatalf("seek created %d nodes", n)
+			}
+			for _, i := range []int{29, 1} {
+				a.pl.Cue(tracks[i:])
+				a.refreshBindings()
+				tt.Frame()
+				tt.Advance(time.Second)
+				if _, ok := tt.Find("定位当前歌曲"); ok != (i == 29) {
+					t.Fatalf("locate button visible=%v for index %d", ok, i)
+				}
+			}
+			if state.mount != mount {
+				t.Fatal("playback replaced the list")
+			}
+			tracks[0].Name = "更新后的歌曲"
+			a.refreshView()
+			tt.Frame()
+			if !tt.HasText(tracks[0].Name) {
+				t.Fatal("metadata refresh left a stale row")
+			}
+		})
+	}
+}
+
+func playbackListFixture(name string) (*app, *ui.Tester) {
+	a := songShelfApp()
+	tracks := a.songShelves.shelves[0].Tracks
+	a.pl.Cue(tracks)
+	w, h := float32(1200), float32(800)
+	if name == "mobile" || name == "mobileHome" {
+		a.mobile = true
+		w, h = 390, 844
+	}
+	switch name {
+	case "search":
+		a.route = route{page: pageSearch, query: "歌曲", kind: qqmusic.SearchSongs}
+		a.searches[a.route] = &searchData{res: qqmusic.SearchResult{Songs: tracks}, page: paged{loaded: true}}
+	case "daily":
+		a.daily = tracks
+		a.route = route{page: pageDaily}
+	case "playlist", "mobile":
+		a.playlists[42] = &qqmusic.Playlist{ID: 42, Name: "测试歌单", Tracks: tracks, TrackCount: len(tracks)}
+		a.route = route{page: pagePlaylist, id: 42}
+	}
+	tt := ui.NewTester(a.view, w, h)
+	tt.Advance(time.Second)
+	return a, tt
+}
+
+// Measure seeking with populated desktop and mobile pages.
+func BenchmarkCatalogPlaybackSeek(b *testing.B) {
+	for _, name := range []string{"playlist", "search", "daily", "mobile", "mobileHome"} {
+		b.Run(name, func(b *testing.B) {
+			a, tt := playbackListFixture(name)
+			defer tt.Close()
+			before := tt.Stats().Made
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := range b.N {
+				a.pl.Seek(time.Duration(i%180) * time.Second)
+				tt.Frame()
+			}
+			b.StopTimer()
+			b.ReportMetric(float64(tt.Stats().Made-before)/float64(b.N), "nodes/op")
+		})
+	}
+}

@@ -317,9 +317,15 @@ func (a *app) overview(q string) {
 	local := a.searches[route{page: pageSearch, query: q, kind: searchMine}]
 	a.scrollPageRows(func(allow func() bool, glide *hoverGlideTarget) {
 		rows := func(tracks []qqmusic.Track, mine bool) {
-			cur := a.pl.Current()
-			for i, t := range tracks {
-				a.trackRowWithSource(tracks, i, 0, cur != nil && cur.ID == t.ID, true, ui.Current().Size().Peek().Width-sidebarWidth > 820, glide, allow, mine)
+			wide := ui.Current().Size().Peek().Width-sidebarWidth > 820
+			for i := range tracks {
+				ui.DynamicOn(func() bool {
+					a.viewRevision()
+					cur := a.pl.Current()
+					return cur != nil && cur.ID == tracks[i].ID
+				}, func(active bool) {
+					a.trackRowWithSource(tracks, i, 0, active, true, wide, glide, allow, mine)
+				})
 			}
 		}
 		hasMore := false

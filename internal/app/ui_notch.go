@@ -600,7 +600,8 @@ func (a *app) syncWindows() {
 	sig := playerSig{id, pl.Playing(), pl.Loading(), pl.Shuffle(), pl.Repeat(), a.volume, a.nowPlaying, pl.Err()}
 	if sig != a.sig {
 		a.sig = sig
-		a.redraw()
+		// The view change has already been published by the caller.
+		a.invalidateWindows()
 		if sig.playing && !sig.loading && a.notch != nil {
 			a.notch.greet()
 		}

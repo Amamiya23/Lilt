@@ -83,7 +83,7 @@ type app struct {
 	mobileBatchPlSheet  *ui.Signal[bool]
 	mobileBatchPlTracks []qqmusic.Track
 	viewChanges         *ui.Signal[uint64]
-	homeRevision        uint64
+	pageChanges         uint64
 	artChanges          *ui.Signal[uint64]
 	commentsChanges     *ui.Signal[uint64]
 	membershipChanges   *ui.Signal[uint64]
@@ -297,12 +297,19 @@ func (a *app) viewRevision() uint64 {
 }
 
 func (a *app) refreshView() {
-	a.homeRevision++
+	a.pageChanges++
 	a.refreshBindings()
 }
 
-// Playback notifications update bindings and other pages, but leave the
-// desktop home catalog mounted. Ordinary refreshes also advance homeRevision.
+// Catalog pages bind playback locally. FM presents the live player itself.
+func (a *app) pageRevision() uint64 {
+	rev := a.viewRevision()
+	if a.route.page == pageFM {
+		return rev
+	}
+	return a.pageChanges
+}
+
 func (a *app) refreshBindings() {
 	if a.npView != nil {
 		a.npView.open.Set(a.nowPlaying)

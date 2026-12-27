@@ -385,16 +385,21 @@ func (a *app) trackRowsWithKey(key any, state *listScrollState, tracks []qqmusic
 	c := ui.Current()
 	p := a.pal
 	a.syncSelectionTracks(tracks)
-	cur := a.pl.Current()
-	current := -1
-	if cur != nil {
-		for i, track := range tracks {
-			if track.ID == cur.ID {
-				current = i
-				break
+	// Only rescan the list when the track changes, never on a seek.
+	track := ui.NewMemo(func() *qqmusic.Track {
+		a.viewRevision()
+		return a.pl.Current()
+	})
+	current := ui.NewMemo(func() int {
+		if cur := track.Get(); cur != nil {
+			for i := range tracks {
+				if tracks[i].ID == cur.ID {
+					return i
+				}
 			}
 		}
-	}
+		return -1
+	})
 	var pid int64
 	if a.route.page == pagePlaylist {
 		pid = a.route.id
@@ -438,15 +443,21 @@ func (a *app) trackRowsWithKey(key any, state *listScrollState, tracks []qqmusic
 		case i > len(tracks):
 			footer[i-len(tracks)-1]()
 		default:
-			row := a.trackRow(tracks, i-1, pid, current == i-1, covers, wide, glide, allowHover)
-			if i-1 == current {
-				ui.Watch(row.Size().Get, func(size, _ ui.Size) {
-					if size.Height > 0 {
-						currentRow.Set(row)
-					}
-				})
-				ui.OnCleanup(func() { currentRow.Set(ui.Element{}) })
-			}
+			ui.DynamicOn(func() bool { return current.Get() == i-1 }, func(active bool) {
+				row := a.trackRow(tracks, i-1, pid, active, covers, wide, glide, allowHover)
+				if active {
+					ui.Watch(row.Size().Get, func(size, _ ui.Size) {
+						if size.Height > 0 {
+							currentRow.Set(row)
+						}
+					})
+					ui.OnCleanup(func() {
+						if currentRow.Peek() == row {
+							currentRow.Set(ui.Element{})
+						}
+					})
+				}
+			})
 		}
 	}).EstimatedRowHeight(rowHeight).Style(style.Grow(1), style.Padding(top, a.listInset(), bottom, a.listInset()))
 	view := list.Element.Key(key).TrackScroll(scroll).ScrollbarInsets(style.Pad(top, 0, bottom, 0))
@@ -465,13 +476,16 @@ func (a *app) trackRowsWithKey(key any, state *listScrollState, tracks []qqmusic
 	if locateRow >= 0 {
 		list.ScrollTo(locateRow+1, style.Center, ui.Smooth)
 	}
-	if current >= 0 {
+	ui.DynamicOn(current.Get, func(current int) {
+		if current < 0 {
+			return
+		}
 		if a.mobile {
 			a.mobileLocateTrackButton(state, current, headerHeight, currentRow, list.ScrollTo)
 		} else {
 			a.locateTrackButton(state, current, headerHeight, currentRow, list.ScrollTo)
 		}
-	}
+	})
 }
 
 // nowPlayingBars dance in the row of the track playing.
@@ -572,15 +586,19 @@ func (a *app) trackRowWithSource(tracks []qqmusic.Track, i int, pid int64, playi
 				a.cover(tr.Album.PicURL, 96, 38, 6)
 				ui.Show(func() bool { return !(selectable && a.selectionActive()) && (playing || revealed() && a.canPlay(tr)) }, func() {
 					ui.Box().Style(style.Position(style.Absolute), style.Width(38), style.Height(38), style.Radius(6), style.Background(radixInk.Alpha(.5)), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-						ui.Dynamic(func() {
+						ui.DynamicOn(func() *ui.SVG {
 							a.viewRevision()
-							icon := iconPlay
-							if playing && a.pl.Playing() {
-								if !revealed() {
-									a.nowPlayingBars(radixPaper)
-									return
-								}
-								icon = iconPause
+							if !playing || !a.pl.Playing() {
+								return iconPlay
+							}
+							if revealed() {
+								return iconPause
+							}
+							return nil
+						}, func(icon *ui.SVG) {
+							if icon == nil {
+								a.nowPlayingBars(radixPaper)
+								return
 							}
 							ui.Icon(icon).Style(style.Width(15), style.Height(15), style.TextColor(radixPaper))
 						})

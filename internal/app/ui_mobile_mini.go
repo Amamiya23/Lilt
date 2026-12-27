@@ -52,10 +52,13 @@ func (a *app) mobileMiniPlayButton() {
 		} else {
 			press.Animate(0, mobileMiniPlayRelease)
 		}
-	}).OnClick(a.action(func() {
+	}).OnClick(func() {
+		if a.cacheMoving {
+			return
+		}
 		mobileTabHaptic()
 		a.pl.TogglePlay()
-	}))
+	})
 	play.Children(func() {
 		ui.Box().Style(ui.LivePose(func() s.Transform {
 			if c.Preferences().ReduceMotion {
