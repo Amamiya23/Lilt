@@ -510,3 +510,60 @@ func TestBackdropCanvasesReleaseOnUnmountAndSuspend(t *testing.T) {
 		t.Fatal("suspendMainWindow did not release cached backdrop canvases")
 	}
 }
+
+// High-resolution flow windows separate the low-frequency field pass from physical-pixel
+// dither and grain, preserving fine grain and dark tones without magnified noise blocks.
+func TestBackdropFlowHighResPhysicalGrain(t *testing.T) {
+	art := backdropTestArt(color.Gray{Y: 32})
+	tint := radixGray(true, 2)
+	a := newTestApp()
+	a.settings.setBackdropStyle(backdropFlow)
+	// 480x270 at 2x scale yields 960x540 physical pixels (> backdropFlowMaxDim).
+	tt := ui.NewTester(func() { a.backdrop(art, tint) }, 480, 270)
+	tt.SetScale(2)
+	im := tt.Image()
+
+	if a.backdropCache.flow == nil {
+		t.Fatal("high-resolution flow did not use the separated low-resolution field pass")
+	}
+	if fw, fh := a.backdropCache.flow.Size(); fw != backdropFlowMaxDim || fh != 360 {
+		t.Fatalf("flow field size = %dx%d, want %dx360", fw, fh, backdropFlowMaxDim)
+	}
+	if cw, ch := a.backdropCache.canvas.Size(); cw != 960 || ch != 540 {
+		t.Fatalf("flow composite canvas size = %dx%d, want 960x540", cw, ch)
+	}
+
+	y, x := im.Bounds().Dy()/2, im.Bounds().Dx()/2
+	var levels [256]bool
+	for i := x - 30; i < x+30; i++ {
+		levels[im.RGBAAt(i, y).R] = true
+	}
+	count := 0
+	for _, present := range levels {
+		if present {
+			count++
+		}
+	}
+	if count < 4 {
+		t.Fatalf("high-res flat cover produced only %d red levels along a row", count)
+	}
+
+	// Magnified low-resolution grain produces long runs of identical adjacent pixels.
+	sameAdj, totalAdj := 0, 0
+	for yy := y - 40; yy < y+40; yy++ {
+		for xx := x - 100; xx < x+100; xx++ {
+			if im.RGBAAt(xx, yy).R == im.RGBAAt(xx+1, yy).R {
+				sameAdj++
+			}
+			totalAdj++
+		}
+	}
+	if ratio := float64(sameAdj) / float64(totalAdj); ratio > 0.35 {
+		t.Fatalf("adjacent identical red ratio = %.3f, want <= 0.35 (magnified grain detected)", ratio)
+	}
+
+	a.backdropCache.release()
+	if a.backdropCache.flow != nil || a.backdropCache.canvas != nil {
+		t.Fatal("release did not drop cached flow and composite canvases")
+	}
+}
