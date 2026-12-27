@@ -97,6 +97,16 @@ func wireEditorPosts(a *app) chan func() {
 	return posted
 }
 
+func openPlaylistEditorFromMenu(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if err := tt.Click("更多"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.ChooseMenuItem("编辑歌单…"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func settlePlaylistEditor(t *testing.T, tt *ui.Tester, posted chan func(), cond func() bool) {
 	t.Helper()
 	deadline := time.After(3 * time.Second)
@@ -111,6 +121,69 @@ func settlePlaylistEditor(t *testing.T, tt *ui.Tester, posted chan func(), cond 
 	}
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
+}
+
+// Retrying optional details after creation must reuse the new playlist and uploaded cover.
+func TestCreatePlaylistDetailsRetry(t *testing.T) {
+	stubPlaylistEditorHooks(t)
+	original := createPlaylist
+	t.Cleanup(func() { createPlaylist = original })
+	var created, uploads, edits int
+	createPlaylist = func(name string) (*qqmusic.Playlist, error) {
+		created++
+		return &qqmusic.Playlist{ID: 12, Name: name}, nil
+	}
+	readPlaylistTags = func() ([]qqmusic.PlaylistTagGroup, error) { return sampleTagGroups(), nil }
+	coverPath := makeTempCoverPNG(t, 400, 300, color.RGBA{A: 255})
+	pickPlaylistCover = func(mygo.OpenDialogOptions) ([]string, error) { return []string{coverPath}, nil }
+	uploadPlaylistCover = func(string, string, []byte) (string, error) {
+		uploads++
+		return "https://music-file.y.qq.com/songlist/user/cover.jpg", nil
+	}
+	editPlaylist = func(id int64, req qqmusic.PlaylistEditRequest) (*qqmusic.PlaylistEditResult, error) {
+		edits++
+		if id != 12 || req.Mask != qqmusic.PlaylistEditCover|qqmusic.PlaylistEditDesc|qqmusic.PlaylistEditTags || req.Description != "晚风" || req.CoverURL == "" || len(req.TagIDs) != 1 || req.TagIDs[0] != 6 {
+			t.Errorf("unexpected edit %d: %+v", id, req)
+		}
+		if edits == 1 {
+			return nil, errors.New("retry")
+		}
+		return nil, nil
+	}
+	a := editTestApp()
+	posted := wireEditorPosts(a)
+	tt := ui.NewTester(a.view, 1200, 800)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	tt.Frame()
+	click := func(label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+	}
+	click("新建歌单")
+	tt.Type("夜色")
+	tt.Frame()
+	click("歌单简介")
+	tt.Type("晚风")
+	tt.Frame()
+	click("添加封面")
+	d := &a.playlistEditor
+	settlePlaylistEditor(t, tt, posted, func() bool { return d.newCover != nil })
+	click("展开标签列表")
+	settlePlaylistEditor(t, tt, posted, func() bool { return !d.loadingTags })
+	click("流行")
+	click("创建")
+	settlePlaylistEditor(t, tt, posted, func() bool { return d.errorMsg != "" })
+	if !d.open || d.playlistID != 12 || a.editable(12) == nil {
+		t.Fatal("created playlist missing after failed edit")
+	}
+	click("保存")
+	settlePlaylistEditor(t, tt, posted, func() bool { return !d.open })
+	if created != 1 || uploads != 1 || edits != 2 || a.editable(12).Description != "晚风" {
+		t.Fatalf("created=%d uploads=%d edits=%d", created, uploads, edits)
+	}
 }
 
 // Opening the desktop editor hydrates detail/tags, picks a cover, edits title/desc/tags, uploads cover, and sends only dirty mask bits.
@@ -164,10 +237,7 @@ func TestDesktopPlaylistEditorFullFlow(t *testing.T) {
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 
-	// Open editor from playlist header edit button.
-	if err := tt.Click("编辑歌单"); err != nil {
-		t.Fatal(err)
-	}
+	openPlaylistEditorFromMenu(t, tt)
 	settlePlaylistEditor(t, tt, posted, func() bool {
 		return a.playlistEditor.open && !a.playlistEditor.loadingDetail && !a.playlistEditor.loadingTags
 	})
@@ -260,9 +330,7 @@ func TestDesktopPlaylistEditorPartialMaskAndDiscardGuard(t *testing.T) {
 	posted := wireEditorPosts(a)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
-	if err := tt.Click("编辑歌单"); err != nil {
-		t.Fatal(err)
-	}
+	openPlaylistEditorFromMenu(t, tt)
 	settlePlaylistEditor(t, tt, posted, func() bool { return !a.playlistEditor.loadingDetail && !a.playlistEditor.loadingTags })
 
 	// Select one tag only.
@@ -314,9 +382,7 @@ func TestDesktopPlaylistEditorErrorAndReduceMotionIdle(t *testing.T) {
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tt.Frame()
 
-	if err := tt.Click("编辑歌单"); err != nil {
-		t.Fatal(err)
-	}
+	openPlaylistEditorFromMenu(t, tt)
 	settlePlaylistEditor(t, tt, posted, func() bool { return !a.playlistEditor.loadingDetail && !a.playlistEditor.loadingTags })
 
 	if err := tt.Click("歌单名称"); err != nil {
@@ -360,9 +426,7 @@ func TestDesktopPlaylistEditorClosesOnAccountSwitch(t *testing.T) {
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tt.Frame()
 
-	if err := tt.Click("编辑歌单"); err != nil {
-		t.Fatal(err)
-	}
+	openPlaylistEditorFromMenu(t, tt)
 	tt.Frame()
 	if !a.playlistEditor.open || !a.playlistEditor.loadingDetail {
 		t.Fatalf("expected editor open and loading detail, got open=%v loading=%v", a.playlistEditor.open, a.playlistEditor.loadingDetail)

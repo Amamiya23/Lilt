@@ -314,8 +314,8 @@ func TestMobileLibraryPlaylists(t *testing.T) {
 		}
 		tt.Advance(300 * time.Millisecond)
 		tt.Frame()
-		if !a.naming.open || a.naming.rename != 0 {
-			t.Fatalf("new playlist dialog = %+v", a.naming)
+		if !a.playlistEditor.open || a.playlistEditor.playlistID != 0 {
+			t.Fatalf("new playlist dialog = %+v", a.playlistEditor)
 		}
 	})
 

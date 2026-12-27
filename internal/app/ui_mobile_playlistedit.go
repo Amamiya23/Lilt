@@ -87,23 +87,17 @@ func (a *app) mobilePlaylistEditorDialog() {
 				Children(func() {
 					ui.Text("取消").Style(s.FontSize(15), s.FontWeight(500))
 				})
-			ui.Text("编辑歌单").Style(
+			ui.Text(a.playlistEditorTitle).Style(
 				s.Grow(1), s.FontSize(16.5), s.FontWeight(700), s.TextColor(p.text), s.TextAlign(s.Center),
 			)
-			ui.ButtonBase().Key("mobile-playlist-edit-save").Label("保存").
+			ui.ButtonBase().Key("mobile-playlist-edit-save").Label(a.playlistEditorAction).
 				Disabled(func() bool { a.viewRevision(); return !a.playlistEditorCanSave() }).
 				OnClick(a.action(a.submitPlaylistEditor)).
 				Style(
 					s.MinWidth(60), s.Height(36), s.Padding(0, 14), s.Radius(999), s.Align(s.Center), s.Justify(s.Center),
 					s.Background(p.accent), s.TextColor(p.onAccent), s.Disabled(s.Opacity(0.4)),
 				).Children(func() {
-				ui.Text(func() string {
-					a.viewRevision()
-					if d.saving {
-						return "保存中…"
-					}
-					return "保存"
-				}).Style(s.FontSize(14), s.FontWeight(600), s.SingleLine(true))
+				ui.Text(a.playlistEditorButtonText).Style(s.FontSize(14), s.FontWeight(600), s.SingleLine(true))
 			})
 		})
 

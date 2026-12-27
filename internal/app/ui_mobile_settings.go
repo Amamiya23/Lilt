@@ -275,7 +275,7 @@ func (a *app) mobileSettings() {
 						})
 					})
 				})
-				mobileSettingRowDesc(p, "同步播放记录到 QQ 音乐", "用于官方「最近播放」与年度听歌报告", func() {
+				mobileSettingRow(p, "同步播放记录到 QQ 音乐", func() {
 					report := ui.NewSignal(cfg.reportPlayHistory())
 					ui.SwitchBase(report).Label("切换同步播放记录到 QQ 音乐").Style(s.Width(48), s.Height(48), s.Align(s.Center), s.Justify(s.Center)).OnChange(func() {
 						v := report.Peek()

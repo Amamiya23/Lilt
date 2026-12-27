@@ -151,8 +151,8 @@ func TestCreatePlaylistForSong(t *testing.T) {
 		t.Fatalf("%v; the menu shows %q", err, tt.Menu())
 	}
 	tt.Frame()
-	if !a.naming.open || a.naming.add == nil || a.naming.add.ID != 2 {
-		t.Fatalf("the dialog is %+v, want it open to add song 2", a.naming)
+	if !a.playlistEditor.open || len(a.playlistEditor.addTracks) != 1 || a.playlistEditor.addTracks[0].ID != 2 {
+		t.Fatalf("the dialog is %+v, want it open to add song 2", a.playlistEditor)
 	}
 }
 
@@ -411,6 +411,8 @@ func TestPlaylistEditFrames(t *testing.T) {
 	a := editTestApp()
 	tt := ui.NewTester(a.view, 1200, 800)
 	save := func(name string) {
+		a.refreshView()
+		tt.Frame()
 		tt.Advance(400 * time.Millisecond)
 		tt.Frame()
 		f, _ := os.Create(filepath.Join(dir, name+".png"))
@@ -426,7 +428,7 @@ func TestPlaylistEditFrames(t *testing.T) {
 		save("playlist" + suffix)
 		a.newPlaylist(nil)
 		save("create" + suffix)
-		a.naming.open = false
+		a.closePlaylistEditor()
 		a.startRename(a.editable(11))
 		save("rename" + suffix)
 		a.naming.open = false

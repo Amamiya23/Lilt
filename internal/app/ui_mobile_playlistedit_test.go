@@ -44,7 +44,9 @@ func TestMobilePlaylistEditorFlowAndBackGuard(t *testing.T) {
 
 	a.startEditPlaylist(a.editable(10))
 	a.refreshView()
-	settlePlaylistEditor(t, tt, posted, func() bool { return a.playlistEditor.open && !a.playlistEditor.loadingDetail && !a.playlistEditor.loadingTags })
+	settlePlaylistEditor(t, tt, posted, func() bool {
+		return a.playlistEditor.open && !a.playlistEditor.loadingDetail && !a.playlistEditor.loadingTags
+	})
 
 	// Toggle a tag to make the draft dirty.
 	if err := tt.Click("流行"); err != nil {
@@ -136,4 +138,22 @@ func TestMobilePlaylistEditorFrames(t *testing.T) {
 		_ = png.Encode(f, tt.Image())
 		_ = f.Close()
 	}
+	a.closePlaylistEditor()
+	tt.Frame()
+	tt.Advance(400 * time.Millisecond)
+	tt.SetDark(false)
+	a.newPlaylist(nil)
+	a.refreshView()
+	tt.Frame()
+	tt.Advance(400 * time.Millisecond)
+	tt.Frame()
+	f, err := os.Create(filepath.Join(dir, "playlist-create-mobile.png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := png.Encode(f, tt.Image()); err != nil {
+		t.Fatal(err)
+	}
+
 }

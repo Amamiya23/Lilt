@@ -27,7 +27,8 @@ var (
 type playlistEditorState struct {
 	open       bool
 	gen        int
-	playlistID int64
+	playlistID int64 // zero until the new playlist is created
+	addTracks  []qqmusic.Track
 	uid        int64
 
 	loadingDetail bool
@@ -59,6 +60,34 @@ type playlistEditorState struct {
 	savePhase      string
 	errorMsg       string
 	confirmDiscard bool
+}
+
+func (a *app) playlistEditorTitle() string {
+	a.viewRevision()
+	if a.playlistEditor.playlistID == 0 {
+		return "新建歌单"
+	}
+	return "编辑歌单"
+}
+
+func (a *app) playlistEditorAction() string {
+	a.viewRevision()
+	if a.playlistEditor.playlistID == 0 {
+		return "创建"
+	}
+	return "保存"
+}
+
+func (a *app) playlistEditorButtonText() string {
+	a.viewRevision()
+	d := &a.playlistEditor
+	if !d.saving {
+		return a.playlistEditorAction()
+	}
+	if d.savePhase == "正在上传封面…" {
+		return "上传中…"
+	}
+	return a.playlistEditorAction() + "中…"
 }
 
 // startEditPlaylist opens the full playlist metadata and cover editor for an owned playlist.
@@ -407,6 +436,7 @@ func (a *app) closePlaylistEditor() {
 	d := &a.playlistEditor
 	d.gen++
 	d.open = false
+	d.addTracks = nil
 	d.loadingDetail = false
 	d.loadingTags = false
 	d.saving = false
@@ -430,6 +460,10 @@ func (a *app) submitPlaylistEditor() {
 	uid := d.uid
 	pid := d.playlistID
 	name := strings.TrimSpace(d.name)
+	if pid == 0 {
+		a.createFromPlaylistEditor(name)
+		return
+	}
 	desc := d.desc
 	tagIDs := playlistTagIDs(d.selectedTags)
 	cover := d.newCover
@@ -632,7 +666,7 @@ func (a *app) playlistEditorDialog() {
 			s.Padding(18, 20, 14, 24), s.Align(s.Center), s.Justify(s.SpaceBetween),
 			s.BorderWidth(0, 0, 1, 0), s.BorderColor(p.hairline), s.NoShrink(true),
 		).Children(func() {
-			ui.Text("编辑歌单").Style(s.FontSize(17), s.FontWeight(700), s.LetterSpacing(-0.2), s.TextColor(p.text))
+			ui.Text(a.playlistEditorTitle).Style(s.FontSize(17), s.FontWeight(700), s.LetterSpacing(-0.2), s.TextColor(p.text))
 			iconButton(iconX, 16, p.muted, "关闭").Style(s.Width(30), s.Height(30)).OnClick(func() {
 				a.requestClosePlaylistEditor()
 			})
@@ -651,7 +685,7 @@ func (a *app) playlistEditorDialog() {
 				})
 
 				// Top row: Cover picker + Title
-				ui.Row().Style(s.Gap(20), s.Align(s.Start)).Children(func() {
+				ui.Row().Style(s.Gap(20), s.Align(s.Center)).Children(func() {
 					a.playlistEditorCoverField(p, 128, 14)
 					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(8)).Children(func() {
 						ui.Row().Style(s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
@@ -683,19 +717,12 @@ func (a *app) playlistEditorDialog() {
 							}).
 							Style(s.FontSize(14), s.Width(s.Fill))
 
-						ui.Text(func() string {
+						ui.Show(func() bool {
 							a.viewRevision()
-							if errText := playlistEditorNameError(nameSig.Get()); errText != "" && (d.nameTouched || utf8.RuneCountInString(strings.TrimSpace(nameSig.Get())) > qqmusic.MaxPlaylistNameRunes) {
-								return errText
-							}
-							return "支持 JPG、PNG、WebP 封面，将自动居中裁剪为正方形"
-						}).Style(s.FontSize(11.5), s.LineHeight(1.45), s.TextColor(func() s.Color {
-							a.viewRevision()
-							if errText := playlistEditorNameError(nameSig.Get()); errText != "" && (d.nameTouched || utf8.RuneCountInString(strings.TrimSpace(nameSig.Get())) > qqmusic.MaxPlaylistNameRunes) {
-								return radixRed(p.dark, 11)
-							}
-							return p.faint
-						}))
+							return d.nameTouched && playlistEditorNameError(nameSig.Get()) != ""
+						}, func() {
+							ui.Text(func() string { return playlistEditorNameError(nameSig.Get()) }).Style(s.FontSize(11.5), s.TextColor(radixRed(p.dark, 11)))
+						})
 					})
 				})
 
@@ -745,10 +772,16 @@ func (a *app) playlistEditorDialog() {
 
 func (a *app) playlistEditorCoverField(p palette, size, radius float32) {
 	d := &a.playlistEditor
+	hasCover := func() bool { a.viewRevision(); return d.newCover != nil || d.baseCoverURL != "" }
 	hover := ui.NewSignal(false)
 
 	ui.Column().Style(s.Width(size), s.NoShrink(true), s.Align(s.Center), s.Gap(8)).Children(func() {
-		btn := ui.ButtonBase().Key("playlist-edit-cover").Label("更换封面").FocusRing(true).
+		btn := ui.ButtonBase().Key("playlist-edit-cover").Tooltip("支持 JPG、PNG、WebP，自动居中裁剪为正方形").Label(func() string {
+			if hasCover() {
+				return "更换封面"
+			}
+			return "添加封面"
+		}).FocusRing(true).
 			Disabled(func() bool { a.viewRevision(); return d.saving || d.pickingCover }).
 			OnHover(hover.Set).
 			OnClick(a.action(a.pickPlaylistEditorCover)).
@@ -778,13 +811,14 @@ func (a *app) playlistEditorCoverField(p palette, size, radius float32) {
 				case src.url != "":
 					a.coverFill(src.url, 300, radius)
 				default:
-					ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-						ui.Icon(iconNote).Style(s.Width(36), s.Height(36), s.TextColor(p.faint))
+					ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(7)).Children(func() {
+						ui.Icon(iconCamera).Style(s.Width(24), s.Height(24), s.TextColor(p.muted))
+						ui.Text("添加封面").Style(s.FontSize(12), s.FontWeight(500), s.TextColor(p.muted))
 					})
 				}
 			})
 
-			// Bottom camera badge (always visible) + fuller scrim on hover.
+			// Only show the camera badge over an existing image.
 			ui.Box().IgnoreInput(true).Style(
 				s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Bottom(0),
 				s.Radius(radius), s.Align(s.Center), s.Justify(s.Center),
@@ -794,13 +828,19 @@ func (a *app) playlistEditorCoverField(p palette, size, radius float32) {
 						return radixInk.Alpha(0.48)
 					}
 					if hover.Get() {
+						if !hasCover() {
+							return p.hover
+						}
 						return radixInk.Alpha(0.42)
 					}
 					return s.Transparent
 				}),
 				ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 140 * time.Millisecond}, Colors: true}),
 			).Children(func() {
-				ui.Show(func() bool { a.viewRevision(); return hover.Get() || d.pickingCover }, func() {
+				ui.Show(func() bool {
+					a.viewRevision()
+					return (hover.Get() && hasCover()) || d.pickingCover
+				}, func() {
 					ui.Column().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
 						ui.Icon(iconCamera).Style(s.Width(20), s.Height(20), s.TextColor(radixPaper))
 						ui.Text(func() string {
@@ -814,7 +854,10 @@ func (a *app) playlistEditorCoverField(p palette, size, radius float32) {
 				})
 			})
 
-			ui.Show(func() bool { a.viewRevision(); return !hover.Get() && !d.pickingCover }, func() {
+			ui.Show(func() bool {
+				a.viewRevision()
+				return hasCover() && !hover.Get() && !d.pickingCover
+			}, func() {
 				ui.Row().IgnoreInput(true).Style(
 					s.Position(s.Absolute), s.Bottom(8), s.Right(8),
 					s.Padding(4, 8), s.Radius(999), s.Gap(4), s.Align(s.Center),
@@ -888,6 +931,9 @@ func (a *app) playlistEditorTagsSection(p palette, touchFriendly bool) {
 				return "展开标签列表"
 			}).OnClick(a.action(func() {
 				d.tagsExpanded = !d.tagsExpanded
+				if d.tagsExpanded && !d.loadingTags && len(a.playlistTags) == 0 {
+					a.loadPlaylistEditorTags(d.gen, d.uid)
+				}
 			})).Style(
 				s.Padding(3, 8), s.Radius(6), s.TextColor(p.muted),
 				s.Hover(s.Background(p.hover), s.TextColor(p.text)),
@@ -913,7 +959,7 @@ func (a *app) playlistEditorTagsSection(p palette, touchFriendly bool) {
 			ui.Row().Style(s.Wrap(true), s.Gap(6)).Children(func() {
 				for _, tag := range d.selectedTags {
 					t := tag
-					pill := ui.ButtonBase().Key(fmt.Sprintf("selected-tag-%d", t.ID)).Label("移除标签 " + t.Name).
+					pill := ui.ButtonBase().Key(fmt.Sprintf("selected-tag-%d", t.ID)).Label("移除标签 "+t.Name).
 						Disabled(func() bool { a.viewRevision(); return d.saving }).
 						OnClick(a.action(func() { a.togglePlaylistEditorTag(t) })).
 						Style(
@@ -1097,7 +1143,7 @@ func (a *app) playlistEditorFooter(p palette) {
 				Disabled(func() bool { a.viewRevision(); return d.saving }).
 				OnClick(func() { a.requestClosePlaylistEditor() })
 
-			ui.ButtonBase().Key("playlist-edit-save").Label("保存").FocusRing(false).
+			ui.ButtonBase().Key("playlist-edit-save").Label(a.playlistEditorAction).FocusRing(false).
 				Disabled(func() bool { a.viewRevision(); return !a.playlistEditorCanSave() }).
 				OnClick(a.action(a.submitPlaylistEditor)).
 				Style(
@@ -1106,16 +1152,7 @@ func (a *app) playlistEditorFooter(p palette) {
 					s.Hover(s.Opacity(0.92)), s.Pressed(s.Scale(0.97)), s.Disabled(s.Opacity(0.45)),
 					ui.Animate(&ui.Transition{Animation: ui.Snappy, Opacity: true, Pose: true}),
 				).Children(func() {
-				ui.Text(func() string {
-					a.viewRevision()
-					if d.saving {
-						if d.savePhase == "正在上传封面…" {
-							return "上传中…"
-						}
-						return "保存中…"
-					}
-					return "保存"
-				}).Style(s.FontSize(13.5), s.FontWeight(600), s.SingleLine(true))
+				ui.Text(a.playlistEditorButtonText).Style(s.FontSize(13.5), s.FontWeight(600), s.SingleLine(true))
 			})
 		})
 	})

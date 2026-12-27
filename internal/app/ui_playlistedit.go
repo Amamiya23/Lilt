@@ -38,14 +38,11 @@ type playlistFavorite struct {
 	pending  bool
 }
 
-// nameDialog asks for a playlist's name: a new one's, or one's new name.
+// nameDialog is the compact rename shortcut.
 type nameDialog struct {
-	open      bool
-	name      string
-	rename    int64           // the playlist renamed, or 0 to make one
-	add       *qqmusic.Track  // the song to add to the playlist made, if any
-	addTracks []qqmusic.Track // the songs to add to the playlist made, if any
-	busy      bool            // NetEase is making the playlist
+	open   bool
+	name   string
+	rename int64
 }
 
 // deleteDialog asks whether to delete an owned playlist or unfavorite a saved one.
@@ -296,23 +293,15 @@ func (a *app) playlistChanged(id int64) {
 	}
 }
 
-// newPlaylist asks for the name of a playlist to make, then adds tr to it
-// if set. Signed out, it asks the listener to sign in.
+// newPlaylist optionally carries a song into the new playlist.
 func (a *app) newPlaylist(tr *qqmusic.Track) {
-	if a.profile == nil {
-		a.showMain()
-		a.openLogin()
+	if tr == nil {
+		a.newPlaylistWithTracks(nil)
 		return
 	}
-	var addTracks []qqmusic.Track
-	if tr != nil {
-		addTracks = []qqmusic.Track{*tr}
-	}
-	a.naming = nameDialog{open: true, add: tr, addTracks: addTracks}
+	a.newPlaylistWithTracks([]qqmusic.Track{*tr})
 }
 
-// newPlaylistWithTracks asks for the name of a playlist to make, then adds
-// all online tracks in tracks to it. Signed out, it asks the listener to sign in.
 func (a *app) newPlaylistWithTracks(tracks []qqmusic.Track) {
 	if a.profile == nil {
 		a.showMain()
@@ -325,12 +314,9 @@ func (a *app) newPlaylistWithTracks(tracks []qqmusic.Track) {
 			online = append(online, tr)
 		}
 	}
-	var first *qqmusic.Track
-	if len(online) == 1 {
-		t := online[0]
-		first = &t
+	a.playlistEditor = playlistEditorState{
+		open: true, gen: a.playlistEditor.gen + 1, uid: a.profile.UserID, addTracks: online,
 	}
-	a.naming = nameDialog{open: true, add: first, addTracks: online}
 }
 
 // startRename asks for a new name for the listener's playlist pl.
@@ -338,49 +324,56 @@ func (a *app) startRename(pl *qqmusic.Playlist) {
 	a.naming = nameDialog{open: true, name: pl.Name, rename: pl.ID}
 }
 
-// submitName makes the playlist named, or renames one: at once in the app,
-// as NetEase may refuse, when renaming.
+// submitName applies a rename optimistically and rolls it back on failure.
 func (a *app) submitName() {
 	d := &a.naming
 	name := strings.TrimSpace(d.name)
-	if name == "" || d.busy {
+	if name == "" {
 		return
 	}
-	if d.rename != 0 {
-		id := d.rename
-		d.open = false
-		pl := a.editable(id)
-		if pl == nil || pl.Name == name {
-			return
-		}
-		old := pl.Name
-		a.setPlaylistName(id, name)
-		go func() {
-			err := renamePlaylist(id, name)
-			a.post(func() {
-				if err != nil {
-					a.setPlaylistName(id, old)
-					a.toast = "重命名失败，请稍后再试"
-					return
-				}
-				a.saveUserPlaylistsCache()
-			})
-		}()
+	id := d.rename
+	d.open = false
+	pl := a.editable(id)
+	if pl == nil || pl.Name == name {
 		return
 	}
-	d.busy = true
-	add := d.add
-	addTracks := append([]qqmusic.Track(nil), d.addTracks...)
+	old := pl.Name
+	a.setPlaylistName(id, name)
+	go func() {
+		err := renamePlaylist(id, name)
+		a.post(func() {
+			if err != nil {
+				a.setPlaylistName(id, old)
+				a.toast = "重命名失败，请稍后再试"
+				return
+			}
+			a.saveUserPlaylistsCache()
+		})
+	}()
+}
+
+// Create first so a failed metadata save can be retried against the same ID.
+func (a *app) createFromPlaylistEditor(name string) {
+	d := &a.playlistEditor
+	gen, uid := d.gen, d.uid
+	d.saving = true
+	d.savePhase = "正在创建…"
+	d.errorMsg = ""
+	d.confirmDiscard = false
 	go func() {
 		pl, err := createPlaylist(name)
 		a.post(func() {
-			a.naming.busy = false
-			if err != nil {
-				a.toast = "创建歌单失败，请稍后再试"
+			if !d.open || d.gen != gen || a.profile == nil || a.profile.UserID != uid {
 				return
 			}
-			a.naming.open = false
-			// Under the liked songs, as NetEase lists the newest.
+			d.saving = false
+			d.savePhase = ""
+			if err != nil {
+				d.errorMsg = err.Error()
+				return
+			}
+			d.playlistID = pl.ID
+			d.baseName = name
 			at := 0
 			if len(a.mine) > 0 && a.mine[0].SpecialType == 5 {
 				at = 1
@@ -392,14 +385,18 @@ func (a *app) submitName() {
 			a.savePlaylistCache(pl)
 			a.saveUserPlaylistsCache()
 			a.open(route{page: pagePlaylist, id: pl.ID})
-			switch {
-			case len(addTracks) > 1:
-				a.addTracksToPlaylist(pl.ID, addTracks)
-			case len(addTracks) == 1:
-				a.addTo(pl.ID, &addTracks[0])
-			case add != nil:
-				a.addTo(pl.ID, add)
+			tracks := d.addTracks
+			d.addTracks = nil
+			if len(tracks) == 1 {
+				a.addTo(pl.ID, &tracks[0])
+			} else if len(tracks) > 1 {
+				a.addTracksToPlaylist(pl.ID, tracks)
 			}
+			if a.playlistEditorMask() == 0 {
+				a.closePlaylistEditor()
+				return
+			}
+			a.submitPlaylistEditor()
 		})
 	}()
 }
@@ -748,8 +745,6 @@ func (a *app) playlistItems(m *ui.Menu, tr *qqmusic.Track, pid int64) {
 	}
 }
 
-// playlistNameDialog asks for the name of a playlist to make, or a new
-// name for one.
 func (a *app) playlistNameDialog() {
 	d := &a.naming
 	open := a.viewToggle(&d.open)
@@ -757,24 +752,14 @@ func (a *app) playlistNameDialog() {
 		p := a.pal
 		backdrop.Style(s.Background(radixInk.Alpha(0.35)))
 		styleDialogPanel(panel.Key("playlist-name"), p, 16)
-		title, action := "新建歌单", "创建"
-		if d.rename != 0 {
-			title, action = "重命名歌单", "保存"
-		}
-		ui.Text(title).Style(s.FontSize(17), s.FontWeight(700))
+		ui.Text("重命名歌单").Style(s.FontSize(17), s.FontWeight(700))
 		draft := ui.NewSignal(d.name)
 		ui.TextInput(draft).Placeholder("歌单名称").OnChange(func() { d.name = draft.Peek() }).
 			OnSubmit(a.action(a.submitName)).Key("name").Label("歌单名称").Style(s.FontSize(14)).AutoFocus()
 		ui.Row().Style(s.Gap(10), s.Justify(s.End)).Children(func() {
 			pillButton(nil, "取消", p.hover.Over(p.bg), p.text).OnClick(func() { open.Set(false) })
-			ui.DynamicOn(func() bool { a.viewRevision(); return d.busy }, func(busy bool) {
-				label := action
-				if busy {
-					label = "正在创建…"
-				}
-				pillButton(nil, label, p.accent, p.onAccent).Style(s.Disabled(s.Opacity(0.5))).
-					Disabled(func() bool { return busy || strings.TrimSpace(draft.Get()) == "" }).OnClick(a.action(a.submitName))
-			})
+			pillButton(nil, "保存", p.accent, p.onAccent).Style(s.Disabled(s.Opacity(0.5))).
+				Disabled(func() bool { return strings.TrimSpace(draft.Get()) == "" }).OnClick(a.action(a.submitName))
 		})
 	})
 }

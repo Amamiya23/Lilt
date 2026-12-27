@@ -353,7 +353,7 @@ type commentLikeSnapshot struct {
 	count int
 }
 
-// commentLike renders a reactive thumb-and-count pill for a comment over Now
+// commentLike renders a reactive thumb and count for a comment over Now
 // Playing's dark glass backdrop, staying in sync across hot and latest lists.
 func (a *app) commentLike(key string, initialLiked bool, initialCount int, canLike bool) {
 	c := ui.Current()
@@ -382,16 +382,6 @@ func (a *app) commentLike(key string, initialLiked bool, initialCount int, canLi
 	b.OnHover(hover.Set).OnPress(pressed.Set)
 
 	bg := func() style.Color {
-		if liked() {
-			switch {
-			case pressed.Get():
-				return radixRed(true, 9).Alpha(0.28)
-			case hover.Get() || b.FocusVisible():
-				return radixRed(true, 9).Alpha(0.22)
-			default:
-				return radixRed(true, 9).Alpha(0.14)
-			}
-		}
 		switch {
 		case pressed.Get():
 			return white.Alpha(0.14)
@@ -401,26 +391,11 @@ func (a *app) commentLike(key string, initialLiked bool, initialCount int, canLi
 			return style.Transparent
 		}
 	}
-	iconFG := func() style.Color {
-		if liked() {
-			if hover.Get() || pressed.Get() || b.FocusVisible() {
-				return radixRed(true, 11)
-			}
-			return radixRed(true, 10)
+	fg := func() style.Color {
+		if liked() || pressed.Get() || hover.Get() || b.FocusVisible() {
+			return white
 		}
-		if pressed.Get() || hover.Get() || b.FocusVisible() {
-			return white.Alpha(0.88)
-		}
-		return white.Alpha(0.50)
-	}
-	countFG := func() style.Color {
-		if liked() {
-			return radixRed(true, 11)
-		}
-		if pressed.Get() || hover.Get() || b.FocusVisible() {
-			return white.Alpha(0.88)
-		}
-		return white.Alpha(0.56)
+		return white.Alpha(0.65)
 	}
 
 	b.Style(
@@ -446,7 +421,7 @@ func (a *app) commentLike(key string, initialLiked bool, initialCount int, canLi
 		}).Style(
 			style.Width(14),
 			style.Height(14),
-			style.TextColor(iconFG),
+			style.TextColor(fg),
 			style.Scale(scale.Get),
 			ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 140 * time.Millisecond}, Colors: true}),
 		)
@@ -457,7 +432,7 @@ func (a *app) commentLike(key string, initialLiked bool, initialCount int, canLi
 				style.When(liked, style.FontWeight(600)),
 				style.FontFeatures("tnum"),
 				style.SingleLine(true),
-				style.TextColor(countFG),
+				style.TextColor(fg),
 				ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 140 * time.Millisecond}, Colors: true}),
 			)
 		})
