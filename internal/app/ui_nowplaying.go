@@ -1175,17 +1175,26 @@ func (a *app) timedLinesWithBrowse(scroll ui.Element, lines []lyrics.Line, appea
 	originalLang := layout.Peek().lang
 	hasTranslation := slices.ContainsFunc(lines, func(l lyrics.Line) bool { return l.Translation != "" })
 	columnGap := lyricColumnGap(a.mobile)
+	rowLayout := mygostyle.Dynamic(func() mygostyle.Attr {
+		if a.mobile {
+			return a.mobileLyricRowStyle(hasTranslation)
+		}
+		st := layout.Get()
+		return mygostyle.Of(mygostyle.Padding(lyricRowPadding(st.size), 0), mygostyle.Gap(max(3, st.size*0.14)))
+	})
+	format := mygostyle.Dynamic(func() mygostyle.Attr {
+		st := layout.Get()
+		return mygostyle.Of(mygostyle.Font(st.font), mygostyle.FontSize(st.size), mygostyle.FontWeight(mygostyle.Weight(st.weight)),
+			mygostyle.LineHeight(st.lineHeight), mygostyle.LetterSpacing(-0.4))
+	})
+	transFormat := mygostyle.Dynamic(func() mygostyle.Attr {
+		st := layout.Get()
+		return mygostyle.Of(mygostyle.Font(st.translationFont), mygostyle.FontSize(st.translationSize))
+	})
 	scroll.Children(func() {
 		ui.Column().Style(mygostyle.Gap(columnGap)).Children(func() {
 			for i, l := range lines {
-				line := ui.ButtonBase().Key(i).Style(mygostyle.Direction(mygostyle.Vertical), mygostyle.Align(mygostyle.Start),
-					mygostyle.Dynamic(func() mygostyle.Attr {
-						if a.mobile {
-							return a.mobileLyricRowStyle(hasTranslation)
-						}
-						st := layout.Get()
-						return mygostyle.Of(mygostyle.Padding(lyricRowPadding(st.size), 0), mygostyle.Gap(max(3, st.size*0.14)))
-					})).FocusRing(false).Label(l.Text)
+				line := ui.ButtonBase().Key(i).Style(mygostyle.Direction(mygostyle.Vertical), mygostyle.Align(mygostyle.Start), rowLayout).FocusRing(false).Label(l.Text)
 				rows[i] = line
 				active := ui.NewMemo(func() bool { return i == current.Get() })
 				on := active.Get
@@ -1208,13 +1217,25 @@ func (a *app) timedLinesWithBrowse(scroll ui.Element, lines []lyrics.Line, appea
 				}, ui.Animation{Duration: 380 * time.Millisecond, NonMotion: true})
 				scale := ui.Spring(func() float32 { return 0.93 + 0.07*b2f(on()) },
 					ui.SpringOptions{Duration: 520 * time.Millisecond, Bounce: 0.08})
-				line.Style(mygostyle.Origin(0, 0.5), mygostyle.Scale(scale.Get), ui.LiveOpacity(fade))
+				near := ui.NewMemo(func() bool {
+					if browse.Get() {
+						return true
+					}
+					cur := current.Get()
+					if cur < 0 {
+						return i < 16
+					}
+					d := i - cur
+					return d >= -8 && d <= 10
+				})
+				line.Style(ui.LiveOpacity(fade), mygostyle.Dynamic(func() mygostyle.Attr {
+					// Keep offscreen lyric rows unposed so ScrollView culls them on first paint.
+					if !near.Get() {
+						return mygostyle.Attr{}
+					}
+					return mygostyle.Of(mygostyle.Origin(0, 0.5), mygostyle.Scale(scale.Get()))
+				}))
 				line.Children(func() {
-					format := mygostyle.Dynamic(func() mygostyle.Attr {
-						st := layout.Get()
-						return mygostyle.Of(mygostyle.Font(st.font), mygostyle.FontSize(st.size), mygostyle.FontWeight(mygostyle.Weight(st.weight)),
-							mygostyle.LineHeight(st.lineHeight), mygostyle.LetterSpacing(-0.4))
-					})
 					if l.Timed && len(l.Words) > 0 {
 						var textBuf strings.Builder
 						for _, wd := range l.Words {
@@ -1239,10 +1260,7 @@ func (a *app) timedLinesWithBrowse(scroll ui.Element, lines []lyrics.Line, appea
 						ui.Text(l.Text).Lang(originalLang).Style(format, mygostyle.TextColor(white))
 					}
 					if l.Translation != "" {
-						ui.Text(l.Translation).Style(mygostyle.Dynamic(func() mygostyle.Attr {
-							st := layout.Get()
-							return mygostyle.Of(mygostyle.Font(st.translationFont), mygostyle.FontSize(st.translationSize))
-						}), mygostyle.FontWeight(600), mygostyle.TextColor(white.Alpha(0.7)))
+						ui.Text(l.Translation).Style(transFormat, mygostyle.FontWeight(600), mygostyle.TextColor(white.Alpha(0.7)))
 					}
 				})
 				line.OnClick(func() {
