@@ -7,7 +7,17 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func prewarmMainShaders() {
+	flowShader()
+	flowFieldShader()
+	flowGrainShader()
+	glareShader()
+	dailyAuraShader()
+	dailySheenShader()
+}
+
 func (a *app) prepareDesktop() {
+	go prewarmMainShaders()
 	a.startUpdateChecks()
 	a.systemAppearance = watchSystemAppearance(a.systemAppearanceChanged)
 }

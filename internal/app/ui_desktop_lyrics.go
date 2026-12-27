@@ -393,17 +393,22 @@ func (d *desktopLyrics) lyricPanel(c *ui.Context) {
 		ui.Show(unlocked, func() { d.widthGrips(showTools) })
 	})
 	type desktopLyricKey struct {
-		playback externalLyricPlayback
-		size     float32
-		color    style.Color
-		font     string
-		doubled  bool
+		playback        externalLyricPlayback
+		size            float32
+		color           style.Color
+		font            string
+		doubled, paused bool
 	}
+	paused := false
 	watchLyricPresentation(c, func() desktopLyricKey {
 		d.observeView()
+		paused = d.a.npTransitioning()
 		return desktopLyricKey{lyricPlaybackKey(d.a.pl, d.revision), d.fontSize(),
-			d.a.settings.desktopLyricsColor(), d.a.settings.LyricsFont, d.a.settings.DesktopLyricsDoubleLine}
+			d.a.settings.desktopLyricsColor(), d.a.settings.LyricsFont, d.a.settings.DesktopLyricsDoubleLine, paused}
 	}, func() time.Duration {
+		if paused {
+			return 0
+		}
 		var track int64
 		var mid string
 		content := desktopLyricContent{index: -1}

@@ -366,21 +366,29 @@ func (a *app) backdrop(art *artwork, tint mygostyle.Color) {
 }
 
 func (a *app) backdropWithOpacity(art *artwork, tint mygostyle.Color, opacity *ui.Memo[float32]) {
+	a.backdropDynamic(func() *artwork { return art }, func() mygostyle.Color { return tint }, opacity, nil)
+}
+
+func (a *app) backdropDynamic(artFn func() *artwork, tintFn func() mygostyle.Color, opacity *ui.Memo[float32], prewarm func() bool) {
 	c := ui.Current()
 	pl := a.pl
 	el := ui.Box().Style(fullPlaybackLayer()).PassThrough(true)
-	settings := ui.NewMemo(func() struct {
+	state := ui.NewMemo(func() struct {
+		art            *artwork
+		tint           mygostyle.Color
 		style          string
 		still, playing bool
 	} {
 		a.viewRevision()
 		return struct {
+			art            *artwork
+			tint           mygostyle.Color
 			style          string
 			still, playing bool
-		}{a.settings.backdropStyle(), c.Preferences().ReduceMotion, pl.Playing()}
+		}{artFn(), tintFn(), a.settings.backdropStyle(), c.Preferences().ReduceMotion, pl.Playing()}
 	})
 	ui.Effect(func() {
-		settings.Get()
+		state.Get()
 		if opacity != nil {
 			opacity.Get()
 		}
@@ -390,21 +398,22 @@ func (a *app) backdropWithOpacity(art *artwork, tint mygostyle.Color, opacity *u
 		alpha := float32(1)
 		if opacity != nil {
 			alpha = opacity.Peek()
-			if alpha <= 0 {
-				return
-			}
 		}
-		prefs := settings.Peek()
-		style, still := prefs.style, prefs.still
+		bd := &a.backdropCache
+		if alpha <= 0 && (prewarm == nil || !prewarm() || bd.canvas != nil) {
+			return
+		}
+		prefs := state.Peek()
+		art, tint, style, still := prefs.art, prefs.tint, prefs.style, prefs.still
 		gpu := p.Accelerated()
 		cw, ch := backdropCanvasSize(r, p.Scale())
-		bd := &a.backdropCache
 		if bd.style != style {
 			*bd = backdropCache{style: style}
 		}
 		if bd.canvas != nil {
 			if w, h := bd.canvas.Size(); w != cw || h != ch {
 				bd.canvas = nil
+				bd.flow = nil
 				bd.clearFade()
 			}
 		}
@@ -456,8 +465,10 @@ func (a *app) backdropWithOpacity(art *artwork, tint mygostyle.Color, opacity *u
 				})
 			}
 		}
-		layers := bd.layers(now)
-		paintBackdropLayers(p, layers[:len(bd.trails)+1], ui.Rect{}, r, alpha)
+		if alpha > 0 {
+			layers := bd.layers(now)
+			paintBackdropLayers(p, layers[:len(bd.trails)+1], ui.Rect{}, r, alpha)
+		}
 		if len(bd.trails) > 0 {
 			p.RepaintNext()
 		}

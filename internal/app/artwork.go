@@ -78,6 +78,8 @@ type artCache struct {
 	failed       map[string]*artwork
 	watches      map[string]*artWatch
 	diskWrites   chan struct{}
+	pinnedURL    string
+	pinnedArt    *artwork
 	post         func(func())
 	fetch        func(string) ([]byte, error)
 	disk         coverDiskCache
@@ -368,9 +370,13 @@ func (c *artCache) start(request *artRequest) {
 				a = result
 				a.used = c.now()
 				c.insert(url, a)
-				// Let the first frame and its smaller copies upload before
-				// dropping pixels; encoded data can restore them as before.
-				c.scheduleRelease(a)
+				if url == c.pinnedURL {
+					c.pinnedArt = a
+				} else {
+					// Let the first frame and its smaller copies upload before
+					// dropping pixels; encoded data can restore them as before.
+					c.scheduleRelease(url, a)
+				}
 			} else {
 				if result.ready&artTint != 0 {
 					a.tint = result.tint
@@ -415,25 +421,44 @@ func (c *artCache) persist(disk coverDiskCache, url string, data []byte) {
 // frame that first shows it, and the smaller copies it shows from there.
 const artRelease = 500 * time.Millisecond
 
-func (c *artCache) scheduleRelease(a *artwork) {
+// pin keeps the active track's decoded cover pixels warm so opening Now
+// Playing does not synchronously re-decode the artwork inside present.
+func (c *artCache) pin(url string) {
+	if c.pinnedURL == url {
+		if url != "" && c.pinnedArt == nil {
+			c.pinnedArt = c.art[url]
+		}
+		return
+	}
+	prev := c.pinnedArt
+	prevURL := c.pinnedURL
+	c.pinnedURL = url
+	c.pinnedArt = nil
+	if url != "" {
+		c.pinnedArt = c.art[url]
+	}
+	if prev != nil && prev.bmp != nil && prevURL != url {
+		c.scheduleRelease(prevURL, prev)
+	}
+}
+
+func (c *artCache) scheduleRelease(url string, a *artwork) {
 	if c.release != nil {
 		c.release(a.bmp)
 		return
 	}
-	if a.restore != nil {
-		releaseArtPixelsWith(a.bmp, a.restore)
-		return
-	}
-	releaseArtPixels(a.bmp)
-}
-
-func releaseArtPixels(bmp *ui.Bitmap) {
-	time.AfterFunc(artRelease, func() { mygo.RunOnMain(bmp.ReleasePixels) })
-}
-
-func releaseArtPixelsWith(bmp *ui.Bitmap, restore func() (image.Image, error)) {
+	bmp, restore := a.bmp, a.restore
 	time.AfterFunc(artRelease, func() {
-		mygo.RunOnMain(func() { bmp.ReleasePixelsWith(restore) })
+		mygo.RunOnMain(func() {
+			if c.pinnedURL == url && c.pinnedArt == a {
+				return
+			}
+			if restore != nil {
+				bmp.ReleasePixelsWith(restore)
+				return
+			}
+			bmp.ReleasePixels()
+		})
 	})
 }
 
