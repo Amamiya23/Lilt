@@ -326,6 +326,9 @@ func (a *app) playlistHeader(pl *qqmusic.Playlist) {
 			a.batchSelectButton(pl.Tracks)
 			more := iconButton(iconMore, 18, p.muted, "更多")
 			more.Menu(func(m *ui.Menu) {
+				m.Item("编辑歌单…").OnClick(a.action(func() {
+					a.startEditPlaylist(mine)
+				}))
 				m.Item("重命名…").OnClick(a.action(func() {
 					a.startRename(mine)
 				}))

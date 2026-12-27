@@ -443,6 +443,9 @@ func (s *surface) accessRoot() *uiaElement {
 		t.quiet = true
 		s.send(platform.SurfaceEvent{Kind: platform.AccessibilityOn})
 		t.quiet = false
+		if t.focus != 0 {
+			s.focusAccess()
+		}
 	}
 	return t.root
 }
@@ -468,6 +471,25 @@ func (s *surface) UpdateAccessibility(tree *platform.AccessTree) {
 	if t := s.access; t != nil && tree != nil {
 		t.update(tree)
 	}
+}
+
+// focusAccess reports the focused element after Windows reports the surface.
+func (s *surface) focusAccess() {
+	t := s.access
+	if t == nil || s.accessFocusPending {
+		return
+	}
+	s.accessFocusPending = true
+	s.w.b.post(func() {
+		s.accessFocusPending = false
+		focus, _, _ := procGetFocus.Call()
+		if s.w.closed || s.w.destroying || s.access != t || focus != s.hwnd || !listening() {
+			return
+		}
+		if e := t.nodes[t.focus]; e != nil && !e.dead {
+			raiseUIAFocus(t, e)
+		}
+	})
 }
 
 // destroyAccess disconnects the tree when the surface's window goes.
@@ -561,6 +583,12 @@ func clearSlice[T any](s []T) []T {
 var listening = func() bool {
 	r, _, _ := procUiaClientsAreListening.Call()
 	return r != 0
+}
+
+var raiseUIAFocus = func(t *uiaTree, e *uiaElement) {
+	procUiaRaiseAutomationEvent.Call(e.ptr(ifaceSimple), uiaFocusChangedEvent)
+	// Clients that follow focus through WinEvents then ask the window for it.
+	procNotifyWinEvent.Call(eventObjectFocus, t.s.hwnd, uintptr(objidClient&0xffffffff), 0)
 }
 
 func (t *uiaTree) update(tree *platform.AccessTree) {
@@ -716,10 +744,7 @@ func (t *uiaTree) told(tree *platform.AccessTree, notify bool) {
 	if tree.Focus != t.focus {
 		t.focus = tree.Focus
 		if e := t.nodes[t.focus]; e != nil && notify {
-			procUiaRaiseAutomationEvent.Call(e.ptr(ifaceSimple), uiaFocusChangedEvent)
-			// Clients that follow the focus through WinEvents, as those of
-			// System.Windows.Automation, then ask the window for it.
-			procNotifyWinEvent.Call(eventObjectFocus, t.s.hwnd, uintptr(objidClient&0xffffffff), 0)
+			raiseUIAFocus(t, e)
 		}
 	}
 	if e := t.nodes[announcerID]; e != nil && notify && len(tree.Announcements) > 0 {

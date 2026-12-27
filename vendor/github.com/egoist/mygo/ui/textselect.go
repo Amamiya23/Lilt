@@ -50,6 +50,9 @@ type selScope struct {
 	start         [2]textPoint
 	unit          int
 	dragging      bool
+	// finger says a finger made the selection: it has handles that drag
+	// its ends (touch_text.go), which the mouse's has not.
+	finger bool
 	// edge scrolls the container around while the pointer drags near its
 	// edges.
 	edge edgeScroll
@@ -81,7 +84,7 @@ func (e *engine) scopeOf(el Element, id nodeID) *selScope {
 	case e.n(id).flags&flagTextInput == 0:
 		// A container with a widget of its own, as a list: its texts
 		// share a selection as a column's do.
-		x.scope = sc
+		x.moreOf().scope = sc
 	}
 	return sc
 }
@@ -89,10 +92,10 @@ func (e *engine) scopeOf(el Element, id nodeID) *selScope {
 // selecting returns the selection of a Selectable container whose
 // widget is another's, nil for none.
 func (x *nodeExt) selecting() *selScope {
-	if x == nil || x.scope == nil || !x.scope.made || x.scope.off {
+	if x == nil || x.more.scope == nil || !x.more.scope.made || x.more.scope.off {
 		return nil
 	}
-	return x.scope
+	return x.more.scope
 }
 
 // scoped returns the Selectable or Unselectable container's state of
@@ -101,8 +104,8 @@ func (x *nodeExt) scoped() *selScope {
 	if x == nil {
 		return nil
 	}
-	if x.scope != nil {
-		return x.scope
+	if x.more.scope != nil {
+		return x.more.scope
 	}
 	sc, _ := x.widget.(*selScope)
 	return sc
@@ -359,7 +362,7 @@ func (sc *selScope) textAt(p Point) textPoint {
 		lay, ox, oy := sc.layout(id)
 		clip, q := e.clipOf(id), e.unpose(id, p)
 		posed := q != p
-		if posed && e.shownBox(id).Intersect(clip).Empty() {
+		if posed && e.shownBox(id).Intersect(e.shownClip(id)).Empty() {
 			continue
 		}
 		for _, ln := range lay.Lines {
@@ -455,6 +458,7 @@ func (sc *selScope) pointer(ev PointerEvent) {
 			sc.anchor = at
 		}
 		sc.caret, sc.unit, sc.dragging, sc.goal = at, max(1, min(ev.Clicks, 3)), true, false
+		sc.finger = ev.Pointer == PointerTouch
 		if sc.unit > 1 {
 			a, b := sc.unitAt(at, sc.unit)
 			sc.anchor, sc.caret = textPoint{at.id, a}, textPoint{at.id, b}
@@ -770,24 +774,11 @@ func (e *engine) selectableBox(el Element, id nodeID) {
 		return // a text input's, or made already
 	}
 	sc.made = true
-	if x.scope == sc {
-		// The widget's own handlers hear the pointer and the focus too.
-		x.onPointer, x.fingerPans = beforePointer(sc.pointer, x.onPointer), x.onPointer == nil || x.fingerPans
-		if own := x.onFocus; own != nil {
-			x.onFocus = func(on bool) { sc.focus(on); own(on) }
-		} else {
-			x.onFocus = sc.focus
-		}
-	} else {
-		x.onPointer, x.fingerPans = sc.pointer, true
-		x.onFocus = sc.focus
-	}
-	// Keys the selection does not take go to the container's own.
-	if own := x.onKey; own != nil {
-		x.onKey = func(k KeyEvent) bool { return sc.key(k) || own(k) }
-	} else {
-		x.onKey = sc.key
-	}
+	// Keep any handlers already on the element alongside the selection's own.
+	m := x.moreOf()
+	m.onPointer, x.fingerPans = beforePointer(sc.pointer, m.onPointer), m.onPointer == nil || x.fingerPans
+	m.onFocus = chainBool(sc.focus, m.onFocus)
+	m.onKey = beforeKey(sc.key, m.onKey)
 	if !e.scopesHooked {
 		// The texts of a container paint its selection as the focus
 		// comes to one of them, or leaves; the container takes the
@@ -811,11 +802,11 @@ func (e *engine) selectableBox(el Element, id nodeID) {
 	e.n(id).flags |= flagClickable
 	e.watchActive()
 	e.takeCommands()
-	if x.onMenu == nil {
+	if x.more.onMenu == nil {
 		el.ContextMenu(func(m *Menu) { m.EditItems() })
 	}
-	open := x.onMenu
-	x.onMenu = func(p Point, keys bool) {
+	open := x.more.onMenu
+	x.moreOf().onMenu = func(p Point, keys bool) {
 		sc.menuAt(p, keys)
 		open(p, keys)
 	}

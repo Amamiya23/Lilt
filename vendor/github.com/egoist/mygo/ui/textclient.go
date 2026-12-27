@@ -105,13 +105,32 @@ type clientEditor struct {
 // client returns the client while its element has the focus, and input
 // methods may edit it.
 func (a *clientEditor) client() TextInputClient {
-	if !a.focused() {
-		return nil
-	}
-	if o, ok := a.c.(TextInputOptions); ok && o.ReadOnly() {
+	if !a.focused() || a.isReadOnly() {
 		return nil
 	}
 	return a.c
+}
+
+// focusedClient returns the client while its element has the focus,
+// read-only or not, for touch selection handles.
+func (a *clientEditor) focusedClient() TextInputClient {
+	if !a.focused() {
+		return nil
+	}
+	return a.c
+}
+
+// isReadOnly reports whether the client cannot be edited.
+func (a *clientEditor) isReadOnly() bool {
+	if o, ok := a.c.(TextInputOptions); ok {
+		var ro bool
+		a.e.handle(func() { ro = o.ReadOnly() })
+		return ro
+	}
+	if ro, ok := a.c.(interface{ isReadOnly() bool }); ok {
+		return ro.isReadOnly()
+	}
+	return false
 }
 
 // focused reports whether the client's element has the focus, read-only
@@ -203,13 +222,21 @@ func (a *clientEditor) compose(s string, caret int, replace bool, from, to int) 
 	c.SetMarkedText(nil, s, sel)
 }
 
-func (a *clientEditor) blur() {
+func (a *clientEditor) blur() { a.finishComposition() }
+
+// finishComposition keeps what is composed as the client's text, reporting
+// whether a composition was active.
+func (a *clientEditor) finishComposition() bool {
 	if a.e.n(a.id).gen != a.gen {
-		return
+		return false
 	}
-	if _, marked := a.c.MarkedRange(); marked {
-		a.e.handle(a.c.UnmarkText)
+	if _, marked := a.c.MarkedRange(); !marked {
+		return false
 	}
+	a.e.handle(a.c.UnmarkText)
+	a.e.mark(a.id, dirtyAccess)
+	a.e.wake()
+	return true
 }
 
 func (a *clientEditor) inputState() platform.TextInputState {
@@ -247,7 +274,7 @@ func (a *clientEditor) describe(an *platform.AccessNode) {
 	if a.c == nil || a.e.n(a.id).gen != a.gen {
 		return
 	}
-	if x := a.e.ext[a.id]; x != nil && x.access != nil {
+	if x := a.e.ext[a.id]; x != nil && x.acc.access != nil {
 		readOnly := false
 		if o, ok := a.c.(TextInputOptions); ok {
 			a.e.handle(func() { readOnly = o.ReadOnly() })
@@ -296,7 +323,11 @@ func (a *clientEditor) TextForRange(r platform.TextRange) (string, platform.Text
 }
 
 func (a *clientEditor) Selection() platform.TextSelection {
-	if c := a.client(); c != nil {
+	return a.selectionOf(a.client())
+}
+
+func (a *clientEditor) selectionOf(c TextInputClient) platform.TextSelection {
+	if c != nil {
 		var s TextInputSelection
 		a.e.handle(func() { s = c.Selection() })
 		s.Range = platform.NormalizeTextRange(s.Range)
@@ -394,7 +425,11 @@ func (a *clientEditor) settle() {
 // bounds is BoundsForRange in the content's DIPs, where the poses of the
 // element and its ancestors show the range.
 func (a *clientEditor) bounds(r platform.TextRange) (platform.RectF, platform.TextRange, bool) {
-	if c := a.client(); c != nil {
+	return a.boundsOf(a.client(), r)
+}
+
+func (a *clientEditor) boundsOf(c TextInputClient, r platform.TextRange) (platform.RectF, platform.TextRange, bool) {
+	if c != nil {
 		a.settle()
 		var b Rect
 		var got TextInputRange
@@ -409,7 +444,11 @@ func (a *clientEditor) bounds(r platform.TextRange) (platform.RectF, platform.Te
 // index is IndexForPoint in the content's DIPs, under the poses of the
 // element and its ancestors: none where a pose collapses it.
 func (a *clientEditor) index(x, y float64) (int, bool) {
-	if c := a.client(); c != nil {
+	return a.indexOf(a.client(), x, y)
+}
+
+func (a *clientEditor) indexOf(c TextInputClient, x, y float64) (int, bool) {
+	if c != nil {
 		a.settle()
 		p, shows := a.e.unposed(a.id, Point{float32(x), float32(y)})
 		if !shows {
@@ -428,12 +467,18 @@ func (a *clientEditor) index(x, y float64) (int, bool) {
 // SetTextSelection moves the selection of a client that can, as an
 // on-screen keyboard's cursor does.
 func (a *clientEditor) SetTextSelection(r platform.TextRange) {
-	if c := a.client(); c != nil {
+	a.setSelectionOf(a.client(), r)
+}
+
+func (a *clientEditor) setSelectionOf(c TextInputClient, r platform.TextRange) bool {
+	if c != nil {
 		if set, ok := c.(TextInputSelectionSetter); ok {
 			a.e.handle(func() { set.SetTextSelection(platform.NormalizeTextRange(r)) })
 			a.changed()
+			return true
 		}
 	}
+	return false
 }
 
 // accessEdit does what assistive technology asks of the client's text,

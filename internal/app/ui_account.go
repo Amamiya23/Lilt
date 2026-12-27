@@ -536,6 +536,12 @@ func (a *app) signedIn(prof *qqmusic.Profile) {
 	a.profile = prof
 	a.profileVerified = prof != nil
 	a.homeAccount = prof
+	if !samePreview {
+		a.resetPlayHistory()
+	}
+	if prof != nil {
+		a.notePlayHistory()
+	}
 	// Playback picks up where it was left, once the session that lets
 	// the listener play their songs is back.
 	a.restoreSession()
@@ -544,7 +550,9 @@ func (a *app) signedIn(prof *qqmusic.Profile) {
 	}
 	a.mine, a.saved, a.liked = nil, nil, nil
 	a.likeGen = nil
+	a.resetCommentsForAccountChange()
 	a.playlistFavs = nil
+	a.closePlaylistEditor()
 	a.likedAlbums = nil
 	a.likedScroll = likedScrollState{}
 	// What the listener may play, and follows, changed: load the pages
@@ -1837,6 +1845,9 @@ func (a *app) myPlaylists(title string, lists []qqmusic.Playlist, mine bool, col
 			})
 			if mine && pl.SpecialType != 5 {
 				b.ContextMenu(func(m *ui.Menu) {
+					m.Item("编辑歌单…").OnClick(a.action(func() {
+						a.startEditPlaylist(pl)
+					}))
 					m.Item("重命名…").OnClick(a.action(func() {
 						a.startRename(pl)
 					}))

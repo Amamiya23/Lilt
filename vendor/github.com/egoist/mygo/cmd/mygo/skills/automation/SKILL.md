@@ -1,6 +1,6 @@
 ---
 name: mygo-automation
-description: Drive a running MyGo app from the shell. Read the elements of its native UI as compact text with short refs, press, fill, click, type, send keys and wheel events, choose application menu items, evaluate scripts in windows showing a web page, wait for the UI to settle and read what changed, save screenshots.
+description: Drive a running MyGo app from the shell. Read the elements of its native UI as compact text with short refs, press, fill, click, type, send keys and wheel events, inspect and click application or tray menu items, evaluate scripts in windows showing a web page, wait for the UI to settle and read what changed, save screenshots.
 ---
 
 # mygo-automation
@@ -31,19 +31,16 @@ mygo-automation close
 
 ## The app
 
-The app must import the plugin. Keep the import in a file with a build
-tag so only test builds include it.
+The app must import the plugin. Release builds of `mygo build` (and
+`go build -tags mygo_noinspector`) leave it out automatically, so the
+import needs no build tag.
 
 ```go
-//go:build e2e
-
-package main
-
 import _ "github.com/egoist/mygo/plugins/automation"
 ```
 
 ```sh
-go build -tags e2e -o /tmp/app .
+go build -o /tmp/app .
 /tmp/app &
 mygo-automation list
 mygo-automation open --pid 1234 # use the PID from list
@@ -51,7 +48,8 @@ mygo-automation open --pid 1234 # use the PID from list
 
 A desktop app started by hand works too. It listens on a private socket
 once ready. Builds without the inspector (`-tags mygo_noinspector`,
-release builds of `mygo build` without `-debug`) never listen.
+release builds of `mygo build` without `-debug` or `MYGO_INSPECTOR=1`)
+never listen.
 
 For an isolated test, start the app with `MYGO_AUTOMATION=/tmp/app.sock`
 and use `open --socket /tmp/app.sock`. Use a directory only you can write
@@ -82,6 +80,14 @@ address too.
   of its own; run one command at a time in a session.
 
 ## Reading the UI
+
+`trays` lists active tray icons. `tray-menu` prints the selected tray's
+menu tree. `tray <label>...` invokes the tray icon when no labels are given,
+or a menu item by its labels when labels are given. Nested items use the same
+path convention as `menu`, for example `tray --id player Playback Next`.
+Select a tray with `--tray`, `--index`, `--id`, `--title` or `--tooltip` when
+more than one is active. Disabled items and separators return errors without
+invoking callbacks.
 
 `snapshot` prints the elements of a window of native UI, one per line, a
 child indented under the element shown above it, in tree order:
@@ -288,8 +294,9 @@ wrong. Errors from the app start with its code:
 
 ## Limits
 
-- Context menus, and the menus of the Dock and of tray icons, can't be
-  chosen: don't open a context menu with `click --button right`.
+- Context menus and Dock menus can't be chosen through this socket. Tray
+  icons and their menus are supported with `trays`, `tray-menu` and `tray`.
+  Don't open an unsupported context menu with `click --button right`.
 - Settling waits for frames asked for, not for timers the app set
   (`Context.After`) or work it does in the background: use `wait <sel>`
   or `wait --text` for those.

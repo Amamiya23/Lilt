@@ -17,6 +17,7 @@ func (a *app) mobileBrowse(title string, body func()) {
 	if a.route.page == pageSquare {
 		state = a.squareScrollState()
 	}
+	a.setPageScroll(state)
 	ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 		ui.ScrollView().Key(a.route.page).TrackScroll(state).Style(
 			s.Grow(1), s.MinHeight(0),
@@ -26,18 +27,26 @@ func (a *app) mobileBrowse(title string, body func()) {
 				if title == "" {
 					top += in.Top
 				} else {
-					top += in.Top + 52
+					top += in.Top + mobileBrowseBarHeight
 				}
 				return s.Padding(top, 19, a.mobileBottomInset()+in.Bottom, 19)
 			}),
 		).Children(body)
-		a.mobileStatusScrim(nil)
+		a.mobileStatusScrimWith(mobileStatusScrimOptions{
+			scroll: state,
+			barHeight: func() float32 {
+				if title == "" {
+					return 0
+				}
+				return mobileBrowseBarHeight
+			},
+		})
 		if title != "" {
 			ui.Column().PassThrough(true).Style(
 				s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0),
 				s.Dynamic(func() s.Attr { return s.Padding(safe.Get().Top, 0, 0, 0) }),
 			).Children(func() {
-				ui.Row().PassThrough(true).Style(s.Height(52), s.Padding(0, 4), s.Align(s.Center)).Children(func() {
+				ui.Row().PassThrough(true).Style(s.Height(mobileBrowseBarHeight), s.Padding(0, 4), s.Align(s.Center)).Children(func() {
 					iconButton(iconBack, 20, a.pal.text, "返回").Style(s.Width(44), s.Height(44)).OnClick(a.action(a.back))
 					ui.Text(title).Style(s.Grow(1), s.Margin(0, 44, 0, 0), s.TextAlign(s.Center), s.FontSize(18), s.FontWeight(700))
 				})
@@ -52,6 +61,7 @@ func (a *app) mobileHome() {
 	safe := c.SafeArea()
 	now := c.Now()
 	state := a.pageState().scroll
+	a.setPageScroll(state)
 	refreshing := ui.NewSignal(a.mobileRefreshing)
 	ui.Watch(func() bool { a.viewRevision(); return a.mobileRefreshing }, func(on, _ bool) {
 		refreshing.Set(on)

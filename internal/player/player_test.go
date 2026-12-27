@@ -1451,3 +1451,39 @@ func TestDownloadFileWithProgressAndCancel(t *testing.T) {
 		}
 	})
 }
+
+// PlayEpoch increments on new track loads and RepeatOne loops, and stays intact across cache-move suspend/resume.
+func TestPlayEpochLifecycle(t *testing.T) {
+	p := &Player{post: func(func()) {}, at: -1}
+	p.Cue([]qqmusic.Track{{ID: 1, Name: "一", Duration: 10000}})
+	first := p.PlayEpoch()
+	if first == 0 {
+		t.Fatal("Cue did not advance PlayEpoch")
+	}
+
+	// RepeatOne loop bumps PlayEpoch.
+	out := audio.NewPlayer(silence{})
+	defer out.Close()
+	out.SetVolume(0)
+	p.Attach(out)
+	p.repeat = RepeatOne
+	p.ended()
+	second := p.PlayEpoch()
+	if second != first+1 {
+		t.Fatalf("RepeatOne ended() PlayEpoch = %d, want %d", second, first+1)
+	}
+
+	// SuspendForCacheMove resume preserves PlayEpoch so relocating cache never triggers a duplicate play.
+	wait, resume := p.SuspendForCacheMove()
+	wait(context.Background())
+	p.Changed = func() {
+		if p.PlayEpoch() != second {
+			t.Errorf("cache-move resume changed PlayEpoch to %d, want %d", p.PlayEpoch(), second)
+		}
+		p.stop()
+	}
+	resume()
+	if p.PlayEpoch() != second {
+		t.Fatalf("after cache-move resume PlayEpoch = %d, want %d", p.PlayEpoch(), second)
+	}
+}

@@ -1,5 +1,5 @@
 diff --git a/window.go b/window.go
-index a366d4c..38ad98f 100644
+index 5403b15..4816cb5 100644
 --- a/window.go
 +++ b/window.go
 @@ -267,6 +267,7 @@ type WindowOptions struct {
@@ -10,7 +10,7 @@ index a366d4c..38ad98f 100644
  	// App.ClearWindowStates forgets them.
  	StateKey string
  
-@@ -456,8 +457,9 @@ type Window struct {
+@@ -462,8 +463,9 @@ type Window struct {
  	documentEdited  bool
  	// stateKey is WindowOptions.StateKey; stateTimer captures the state
  	// once it settled. Main thread only.

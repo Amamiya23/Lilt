@@ -169,10 +169,10 @@ func (a *accessProps) cursor() style.CursorShape {
 // propsOf returns the accessProps of id, made on first use.
 func (e *engine) propsOf(id nodeID) *accessProps {
 	x := e.x(id)
-	a, _ := x.props.(*accessProps)
+	a, _ := x.acc.props.(*accessProps)
 	if a == nil {
 		a = &accessProps{}
-		x.props = a
+		x.accOf().props = a
 	}
 	return a
 }
@@ -286,7 +286,7 @@ func (el Element) Placeholder[V StringValue](v V) Element {
 		return el
 	}
 	x := el.c.e.x(id)
-	set := x.setPlaceholder
+	set := x.acc.setPlaceholder
 	if ed, ok := x.widget.(*textEdit); ok {
 		set = ed.setPlaceholder
 	}

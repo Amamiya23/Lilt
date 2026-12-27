@@ -773,7 +773,11 @@ func (w *window) pageAccelerator(key accelKey) (uint16, bool) {
 	if !ok {
 		return 0, false
 	}
-	if e := w.b.menus.entries[cmd]; e != nil && platform.EditCommands[e.role] && pageEditKey(key) {
+	e := w.b.menus.entries[cmd]
+	if e == nil || e.disabled {
+		return 0, false
+	}
+	if platform.EditCommands[e.role] && pageEditKey(key) {
 		return 0, false
 	}
 	return cmd, true

@@ -10,6 +10,11 @@ import (
 // value and states, as the accessibility tree gives them to screen
 // readers.
 type AccessInfo struct {
+	// ID identifies the element's node for as long as the element lasts,
+	// the same from frame to frame.
+	ID uint64
+	// ParentID is the ID of the node holding this one, 0 for a root.
+	ParentID uint64
 	// Role is the element's role as the platforms read it: a list box's
 	// is RoleList, its options RoleListItem, which are Selectable.
 	Role AccessRole
@@ -213,8 +218,13 @@ func accessInfo(tree *platform.AccessTree, n *platform.AccessNode) AccessInfo {
 	case platform.RoleTab, platform.RoleTreeItem, platform.RoleRow, platform.RoleListItem, platform.RoleCell, platform.RoleColumnHeader, platform.RoleRowHeader:
 		chosen = on(platform.AccessChecked)
 	}
+	var parentID uint64
+	if n.Parent >= 0 && n.Parent < len(tree.Nodes) {
+		parentID = tree.Nodes[n.Parent].ID
+	}
 	b := n.Bounds
 	return AccessInfo{
+		ID: n.ID, ParentID: parentID,
 		Role: n.Role, Name: n.Label, Value: n.Value, Description: n.Description, Placeholder: n.Placeholder,
 		RoleDescription: n.RoleDescription,
 		Bounds:          Rect{float32(b.X), float32(b.Y), float32(b.W), float32(b.H)},

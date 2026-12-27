@@ -601,6 +601,7 @@ func (o *memoryOutput) release() {
 func (o *memoryOutput) name() string { return "copied into memory" }
 
 // prepared is what Prepare made: the device, kept for the first renderer.
+// Lock order: prepared before devices (devices never locks prepared).
 var prepared struct {
 	sync.Mutex
 	busy, done bool
@@ -618,38 +619,48 @@ var prepared struct {
 // do, and then the process's instance is made, there, before the device
 // is on the other goroutine (makeInstance says why).
 func Prepare(p platform.DMABUFPresenter, ready func()) bool {
+	prepared.Lock()
+	defer prepared.Unlock()
+	if prepared.done {
+		return true
+	}
+	if prepared.busy {
+		if ready != nil {
+			prepared.ready = append(prepared.ready, ready)
+		}
+		return false
+	}
+	// Check devices only before Prepare has started: once busy, the
+	// background goroutine holds devices.Lock for the whole newDevice
+	// call, so callers registering ready callbacks must not take it.
 	devices.Lock()
 	made := devices.current != nil
 	devices.Unlock()
-	prepared.Lock()
-	defer prepared.Unlock()
-	if made || prepared.done {
+	if made {
 		return true
 	}
 	if ready != nil {
 		prepared.ready = append(prepared.ready, ready)
 	}
-	if !prepared.busy {
-		prepared.busy = true
-		if os.Getenv("MYGO_GPU") == "1" || hasGPU() {
-			if p != nil {
-				p.DMABUFFormats()
-			}
-			makeInstance() // its error is the device's, below
+	prepared.busy = true
+	if os.Getenv("MYGO_GPU") == "1" || hasGPU() {
+		if p != nil {
+			p.DMABUFFormats()
 		}
-		go func() {
-			if d, err := acquireDevice(false); err == nil {
-				d.keep()
-			}
-			prepared.Lock()
-			prepared.done, prepared.busy = true, false
-			ready := prepared.ready
-			prepared.ready = nil
-			prepared.Unlock()
-			for _, f := range ready {
-				f()
-			}
-		}()
+		makeInstance() // its error is the device's, below
 	}
+	go func() {
+		if d, err := acquireDevice(false); err == nil {
+			d.keep()
+		}
+		prepared.Lock()
+		prepared.done, prepared.busy = true, false
+		ready := prepared.ready
+		prepared.ready = nil
+		prepared.Unlock()
+		for _, f := range ready {
+			f()
+		}
+	}()
 	return false
 }

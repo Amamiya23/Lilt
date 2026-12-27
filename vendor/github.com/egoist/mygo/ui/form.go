@@ -67,10 +67,10 @@ const (
 // relOf returns the accessRel of id, made on first use.
 func (e *engine) relOf(id nodeID) *accessRel {
 	x := e.x(id)
-	r, _ := x.rel.(*accessRel)
+	r, _ := x.acc.rel.(*accessRel)
 	if r == nil {
 		r = &accessRel{e: e, id: id}
-		x.rel = r
+		x.accOf().rel = r
 	}
 	return r
 }
@@ -145,7 +145,7 @@ func (r *accessRel) describe(an *platform.AccessNode) {
 // it.
 func (e *engine) accessName(id nodeID) string {
 	if x := e.ext[id]; x != nil {
-		if r, _ := x.rel.(*accessRel); r != nil {
+		if r, _ := x.acc.rel.(*accessRel); r != nil {
 			if l := r.label.node(); l != 0 {
 				if s := e.accessText(l); s != "" && (!r.labelOwn || e.ext[l].label != "") {
 					return s
@@ -720,7 +720,7 @@ func Field(label string, fn func()) *FieldElement {
 		e.mark(ctrl, dirtyAccess)
 	}
 	e.labelClicks(text, f.control)
-	if r, _ := e.x(ctrl).rel.(*accessRel); r != nil && r.check != nil {
+	if r, _ := e.x(ctrl).acc.rel.(*accessRel); r != nil && r.check != nil {
 		// What the control's own check says.
 		r.checkShown = true
 		f.Error(r.check)

@@ -38,7 +38,7 @@ func (a *app) mobileSelectionCheckbox(checked func() bool) ui.Element {
 	return box
 }
 
-func (a *app) mobileSelectionTopBar(hero bool) {
+func (a *app) mobileSelectionTopBar(hero bool) ui.Element {
 	c := ui.Current()
 	safe := c.SafeArea()
 	p := a.pal
@@ -55,7 +55,14 @@ func (a *app) mobileSelectionTopBar(hero bool) {
 	)
 	if hero {
 		bar.Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0)).
-			Material(glass.Blur{Radius: 16})
+			Material(glass.Blur{Radius: 16}).
+			Draw(func(painter *ui.Painter, r ui.Rect) {
+				if painter.Preferences().ReduceTransparency {
+					painter.Fill(r, a.pal.bg, 0)
+					return
+				}
+				painter.Fill(r, a.pal.bg.Alpha(0.88), 0)
+			})
 	}
 	bar.Children(func() {
 		ui.Row().Style(s.Align(s.Center), s.Height(50), s.Padding(0, 10)).Children(func() {
@@ -100,6 +107,7 @@ func (a *app) mobileSelectionTopBar(hero bool) {
 			})
 		})
 	})
+	return bar
 }
 
 func mobileBatchRemoveShortLabel(kind batchRemoveKind) string {

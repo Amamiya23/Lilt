@@ -273,6 +273,7 @@ func refreshQuiet(n *node) (ok bool) {
 
 // Peek returns the value, computing it if needed, without subscribing.
 func (m *Memo[T]) Peek() T {
+	offMain(false)
 	if DisposedMemoDiagnostics && m.n.flags&disposed != 0 && DisposedRead != nil {
 		readDisposed(&m.n, true)
 	}
@@ -285,6 +286,7 @@ func (m *Memo[T]) Peek() T {
 // the text of a field seeded from a document, or a selection that a new
 // list resets. Its readers follow v, unless equal says it is the value.
 func (m *Memo[T]) Set(v T) {
+	offMain(true)
 	if inOwned() {
 		checkWrite(&m.n)
 	}

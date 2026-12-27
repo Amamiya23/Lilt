@@ -4,6 +4,7 @@ import (
 	"math"
 	"runtime"
 	"strconv"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/internal/mobile/wire"
 	"github.com/egoist/mygo/internal/platform"
@@ -30,8 +31,14 @@ type surface struct {
 	// deferred is a frame the app in the background did not draw.
 	deferred bool
 	cursor   platform.Cursor
-	// mouseButton is the button of a mouse that went down.
+	// mouseButton is the button of a mouse that went down, clicks counts
+	// its quick presses, mouseClicks the last one's.
 	mouseButton int
+	clicks      platform.ClickCounter
+	mouseClicks int
+	// mods is the modifier keys held at the last finger's, mouse's or
+	// wheel's event, which what send sends of it tells.
+	mods platform.Modifiers
 
 	// The fingers on the screen, by the host's numbers: the first is the
 	// pointer, two pinch.
@@ -71,6 +78,10 @@ func newSurface(w *window) *surface {
 func (s *surface) send(ev platform.SurfaceEvent) bool {
 	if s.gone {
 		return false
+	}
+	switch ev.Kind {
+	case platform.PointerMove, platform.PointerDown, platform.PointerUp, platform.PointerScroll, platform.PointerZoom:
+		ev.Mods = s.mods
 	}
 	return s.w.h.SurfaceEvent(ev)
 }
@@ -428,6 +439,7 @@ func (s *surface) FirstFrame() { s.w.b.call(&wire.FirstFrame{ID: s.w.id}, nil) }
 // finger is the pointer, a second pinches, and a tap soon after another
 // near it counts as a double tap.
 func (s *surface) touch(e *wire.TouchEvent) {
+	s.mods = platform.Modifiers(e.Mods)
 	if e.Kind != "touch" {
 		s.mouse(e)
 		return
@@ -572,29 +584,34 @@ func (s *surface) center() (float64, float64) {
 // which hovers.
 func (s *surface) mouse(e *wire.TouchEvent) {
 	button := 0
-	if e.Buttons&2 != 0 {
+	switch {
+	case e.Buttons&2 != 0:
 		button = 1
+	case e.Buttons&4 != 0:
+		button = 2
 	}
 	// A pen (Apple Pencil) is a pointer of its own, with its pressure, as on
 	// the desktop: what draws can tell it from a finger and a mouse.
-	pointer, pressure := platform.PointerMouse, 0.0
+	pointer, pressure, pressureKnown, double := platform.PointerMouse, 0.0, false, platform.DefaultDoubleClick
 	if e.Kind == "pen" {
-		pointer, pressure = platform.PointerPen, e.Pressure
+		pointer, pressure, pressureKnown = platform.PointerPen, e.Pressure, true
+		// Taps land further apart than clicks.
+		double.DX, double.DY = platform.TouchSlop, platform.TouchSlop
 	}
 	switch e.Phase {
 	case "down":
-		s.mouseButton = button
-		s.send(platform.SurfaceEvent{Kind: platform.PointerDown, X: e.X, Y: e.Y, Button: button, Clicks: 1, Pointer: pointer, Pressure: pressure,
-			Time: e.Time * 1000, TiltX: e.TiltX, TiltY: e.TiltY, Twist: e.Twist})
+		s.mouseButton, s.mouseClicks = button, s.clicks.Press(button, e.X, e.Y, uint32(int64(e.Time*1000)), double)
+		s.send(platform.SurfaceEvent{Kind: platform.PointerDown, X: e.X, Y: e.Y, Button: button, Clicks: s.mouseClicks, Pointer: pointer, Pressure: pressure,
+			PressureKnown: pressureKnown, Time: e.Time * 1000, TiltX: e.TiltX, TiltY: e.TiltY, Twist: e.Twist})
 	case "up":
 		// The one that went down: a release tells of none held any more.
-		s.send(platform.SurfaceEvent{Kind: platform.PointerUp, X: e.X, Y: e.Y, Button: s.mouseButton, Clicks: 1, Pointer: pointer,
+		s.send(platform.SurfaceEvent{Kind: platform.PointerUp, X: e.X, Y: e.Y, Button: s.mouseButton, Clicks: s.mouseClicks, Pointer: pointer,
 			Time: e.Time * 1000, TiltX: e.TiltX, TiltY: e.TiltY, Twist: e.Twist})
 	case "cancel":
 		s.send(platform.SurfaceEvent{Kind: platform.PointerLeave})
 	default:
 		s.send(platform.SurfaceEvent{Kind: platform.PointerMove, X: e.X, Y: e.Y, Pointer: pointer, Pressure: pressure,
-			Time: e.Time * 1000, TiltX: e.TiltX, TiltY: e.TiltY, Twist: e.Twist})
+			PressureKnown: pressureKnown, Time: e.Time * 1000, TiltX: e.TiltX, TiltY: e.TiltY, Twist: e.Twist})
 	}
 }
 
@@ -604,26 +621,71 @@ var keys = map[string]platform.Key{
 	"Space": platform.KeySpace, "Delete": platform.KeyDelete, "Home": platform.KeyHome, "End": platform.KeyEnd,
 	"PageUp": platform.KeyPageUp, "PageDown": platform.KeyPageDown, "ArrowLeft": platform.KeyLeft,
 	"ArrowRight": platform.KeyRight, "ArrowUp": platform.KeyUp, "ArrowDown": platform.KeyDown,
+	"F1": platform.KeyF1, "F2": platform.KeyF2, "F3": platform.KeyF3, "F4": platform.KeyF4, "F5": platform.KeyF5,
+	"F6": platform.KeyF6, "F7": platform.KeyF7, "F8": platform.KeyF8, "F9": platform.KeyF9, "F10": platform.KeyF10,
+	"F11": platform.KeyF11, "F12": platform.KeyF12,
 }
 
 func keyOf(name string) platform.Key {
 	if k, ok := keys[name]; ok {
 		return k
 	}
-	if len(name) == 1 {
-		c := name[0] | 0x20
-		switch {
-		case c >= 'a' && c <= 'z':
-			return platform.KeyA + platform.Key(c-'a')
-		case name[0] >= '0' && name[0] <= '9':
-			return platform.Key0 + platform.Key(name[0]-'0')
-		}
+	if r, n := utf8.DecodeRuneInString(name); n == len(name) {
+		return platform.KeyForRune(r)
 	}
 	return platform.KeyUnknown
 }
 
+// evdevKeys says the host tells keys by Linux's evdev codes, as Android's
+// scan codes are, rather than USB HID usages, as iOS's are.
+var evdevKeys = runtime.GOOS == "android"
+
+// codeOf returns the key at the place code the host gave.
+func codeOf(code int) platform.KeyCode {
+	switch {
+	case code <= 0 || code > math.MaxUint16:
+		return platform.CodeUnknown
+	case evdevKeys:
+		return platform.KeyCodeForEvdev(uint16(code))
+	}
+	return platform.KeyCode(code)
+}
+
+// hardwareKey sends a hardware keyboard's key as the desktop's backends do, and
+// reports whether the content took it: one shortcuts have no name for, as a
+// modifier or a letter of a Cyrillic layout, by its place.
+func (s *surface) hardwareKey(e *wire.KeyEvent) bool {
+	k, code, mods := keyOf(e.Key), codeOf(e.Code), platform.Modifiers(e.Mods)
+	physical := platform.KeyForCode(code)
+	if code == platform.CodeUnknown {
+		physical = k // as one a test or a remote control injects
+	}
+	kind, raw := platform.KeyPressed, platform.RawKeyPressed
+	if !e.Down {
+		kind, raw = platform.KeyReleased, platform.RawKeyReleased
+	}
+	if code >= platform.CodeControlLeft && code <= platform.CodeSuperRight {
+		s.send(platform.SurfaceEvent{Kind: platform.ModifiersChanged, Mods: mods})
+	}
+	// A letter's release is sent whatever the modifiers held now, so that
+	// one pressed as a chord is let go of even after Ctrl was.
+	if k == platform.KeyUnknown && code != platform.CodeUnknown && !platform.KeyByPosition(k, physical, mods) &&
+		(e.Down || physical == platform.KeyUnknown) {
+		kind = raw
+	}
+	return s.send(platform.SurfaceEvent{Kind: kind, Key: k, PhysicalKey: physical, Code: code, Mods: mods, Repeat: e.Repeated})
+}
+
 // accessTree encodes the content's accessible elements for the host,
 // asking the content for them first if it was not giving them yet.
+//
+// Phone screen readers read the emitted nodes as a flat list of stops
+// (VoiceOver's accessibilityElements, TalkBack's virtual children of the
+// surface). Unnamed non-control containers add no stop of their own, and
+// inside a named item, row, header, heading, link or tooltip whose label
+// already speaks for its content, only interactive controls and elements
+// with a value remain stops so a list row is not read whole and then
+// again text by text (#4578).
 func (s *surface) accessTree() []byte {
 	if !s.accessOn {
 		s.accessOn = true
@@ -634,22 +696,38 @@ func (s *surface) accessTree() []byte {
 	if s.access == nil {
 		return w.Buf
 	}
-	for i := range s.access.Nodes {
-		n := &s.access.Nodes[i]
-		w.Int(int(n.ID))
+	nodes := s.access.Nodes
+	covered := make([]bool, len(nodes))
+	emitted := make([]int, len(nodes))
+	for i := range nodes {
+		n := &nodes[i]
+		inCovered := false
 		parent := 0
-		if n.Parent >= 0 && n.Parent < len(s.access.Nodes) {
-			parent = int(s.access.Nodes[n.Parent].ID)
+		if n.Parent >= 0 && n.Parent < i {
+			inCovered = covered[n.Parent]
+			parent = emitted[n.Parent]
 		}
-		w.Int(parent)
-		w.Int(int(n.Role))
-		w.String(n.Label)
 		value := n.Value
 		// Now below Min is an unknown length (a Spinner, an indeterminate
 		// progress): there is no percentage to read.
 		if n.Role.Ranged() && value == "" && n.Max > n.Min && n.Now >= n.Min {
 			value = strconv.Itoa(int(math.Round(100*(n.Now-n.Min)/(n.Max-n.Min)))) + "%"
 		}
+		named := n.Label != "" || value != "" || n.Description != ""
+		control := accessControlRole(n.Role)
+		interactive := control || n.States&platform.AccessFocusable != 0 ||
+			n.Actions&^platform.ActionScrollIntoView != 0 || value != ""
+		if !named && !control || inCovered && !interactive {
+			covered[i] = inCovered
+			emitted[i] = parent
+			continue
+		}
+		covered[i] = inCovered || n.Label != "" && accessCoversContent(n.Role)
+		emitted[i] = int(n.ID)
+		w.Int(int(n.ID))
+		w.Int(parent)
+		w.Int(int(n.Role))
+		w.String(n.Label)
 		w.String(value)
 		w.String(n.Description)
 		w.Float(n.Bounds.X)
@@ -661,6 +739,36 @@ func (s *surface) accessTree() []byte {
 		w.Int(n.Level)
 	}
 	return w.Buf
+}
+
+// accessControlRole reports whether nodes of role r are controls or status
+// meters that stay screen-reader stops on their own even when disabled or
+// empty, and inside a named row or item.
+func accessControlRole(r platform.AccessRole) bool {
+	switch r {
+	case platform.RoleButton, platform.RoleLink, platform.RoleCheckBox, platform.RoleRadio,
+		platform.RoleSwitch, platform.RoleSlider, platform.RoleProgress, platform.RoleTextField,
+		platform.RolePopUpButton, platform.RoleTab, platform.RoleSplitter, platform.RoleTreeItem,
+		platform.RoleMenuButton, platform.RoleToggleButton, platform.RoleComboBox, platform.RoleDisclosure,
+		platform.RoleMeter, platform.RoleStepper, platform.RoleColorWell, platform.RoleMenuItem,
+		platform.RoleMenuItemCheckBox, platform.RoleMenuItemRadio:
+		return true
+	}
+	return false
+}
+
+// accessCoversContent reports whether a named node of role r already
+// represents its passive descendants' text (rows, list items, cells,
+// headers, headings, links, tooltips), so flattening the tree for phones
+// does not read them twice.
+func accessCoversContent(r platform.AccessRole) bool {
+	switch r {
+	case platform.RoleListItem, platform.RoleRow, platform.RoleCell,
+		platform.RoleColumnHeader, platform.RoleRowHeader, platform.RoleHeading,
+		platform.RoleLink, platform.RoleTooltip:
+		return true
+	}
+	return false
 }
 
 // accessAction performs an assistive technology's action on an element.
@@ -743,6 +851,7 @@ func (b *Backend) handleSurface(op uint64, r *wire.Reader, w *wire.Writer) bool 
 		var e wire.ScrollEvent
 		e.Decode(r)
 		if s := sf(e.ID); s != nil {
+			s.mods = platform.Modifiers(e.Mods)
 			s.send(platform.SurfaceEvent{Kind: platform.PointerScroll, X: e.X, Y: e.Y, DX: e.DX, DY: e.DY,
 				Precise: e.Precise, Momentum: e.Phase == "momentum"})
 		}
@@ -751,12 +860,7 @@ func (b *Backend) handleSurface(op uint64, r *wire.Reader, w *wire.Writer) bool 
 		e.Decode(r)
 		reply := wire.KeyReply{}
 		if s := sf(e.ID); s != nil {
-			kind := platform.KeyPressed
-			if !e.Down {
-				kind = platform.KeyReleased
-			}
-			k := keyOf(e.Key)
-			reply.Handled = s.send(platform.SurfaceEvent{Kind: kind, Key: k, PhysicalKey: k, Mods: platform.Modifiers(e.Mods), Repeat: e.Repeated})
+			reply.Handled = s.hardwareKey(&e)
 		}
 		reply.Encode(w)
 	case wire.EventBackGesture:

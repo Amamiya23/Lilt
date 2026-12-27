@@ -679,13 +679,17 @@ func descendants(widget ptr, f func(ptr)) {
 	}
 }
 
+var gtkButtonGetType func() uintptr
+
 // buttonsOf returns the title buttons under widget, GtkWindowControls'
 // buttons, in order, with their names: "minimize", "maximize" or "close".
 func buttonsOf(widget ptr) (names []string, buttons []ptr) {
-	var buttonType func() uintptr
-	mustBind(libGTK, &buttonType, "gtk_button_get_type")
+	if gtkButtonGetType == nil {
+		mustBind(libGTK, &gtkButtonGetType, "gtk_button_get_type")
+	}
+	buttonType := gtkButtonGetType()
 	descendants(widget, func(c ptr) {
-		if !gtkWidgetGetVisible(c) || !gTypeCheckInstanceIsA(c, buttonType()) {
+		if !gtkWidgetGetVisible(c) || !gTypeCheckInstanceIsA(c, buttonType) {
 			return
 		}
 		for _, name := range []string{"minimize", "maximize", "close"} {

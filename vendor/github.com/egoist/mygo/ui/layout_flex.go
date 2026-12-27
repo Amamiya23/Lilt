@@ -279,7 +279,7 @@ func (e *engine) measureWidths(id nodeID) (most, least float32) {
 		return most + pad, least + pad
 	case n.flags&flagVirtual != 0:
 		// It scrolls: its rows take no room of their own.
-		w, _ := e.ext[id].virt.contentSize()
+		w, _ := e.ext[id].scroll.virt.contentSize()
 		return w + pad, pad
 	}
 	if n.first == 0 && m.flags&lmGrid == 0 && e.ext[id] == nil {
@@ -629,7 +629,7 @@ func (e *engine) contentHeight(id nodeID, s *cstyle, cw float32) float32 {
 	case n.flags&flagVirtual != 0:
 		// As high as its rows, known or estimated: it does not measure
 		// them.
-		_, h := e.ext[id].virt.contentSize()
+		_, h := e.ext[id].scroll.virt.contentSize()
 		return h
 	}
 	if m := e.measurer(id); m != nil {
@@ -782,7 +782,7 @@ func (e *engine) tryFastArrange(id nodeID, w, h float32, needSameHeight bool, de
 	if n.kind != kindBox || n.flags&flagVirtual != 0 || n.dirtyKid == 0 || n.dirtyKid == dirtyKidMany {
 		return false
 	}
-	if x := e.ext[id]; x != nil && (x.widget != nil || x.snap != nil) {
+	if x := e.ext[id]; x != nil && (x.widget != nil || x.scroll.snap != nil) {
 		return false
 	}
 	s := e.style(id)
@@ -949,8 +949,8 @@ func (e *engine) tryFastArrange(id nodeID, w, h float32, needSameHeight bool, de
 			// around it: what shows of c arranges, and maybe more.
 			vc := s.clipTo(Rect{0, 0, w, h})
 			if x := e.ext[id]; x != nil {
-				vc.X += x.scrollX
-				vc.Y += x.scrollY
+				vc.X += x.scroll.scrollX
+				vc.Y += x.scroll.scrollY
 			}
 			e.layClip, e.layClipped = vc, true
 			e.arrangeClipped(c, cn.x, cn.y, cn.w, cn.h)
@@ -1681,7 +1681,7 @@ func (e *engine) canDefer(id nodeID) bool {
 	if n.kind != kindBox || n.first == 0 || n.flags&(flagVirtual|flagMoving|flagEntering|flagExiting|flagPosed|flagCollapsing) != 0 {
 		return false
 	}
-	if x := e.ext[id]; x != nil && (x.widget != nil || x.snap != nil) {
+	if x := e.ext[id]; x != nil && (x.widget != nil || x.scroll.snap != nil) {
 		return false
 	}
 	cm := &e.styles.meta[n.rstyle&styleSlotMask]
@@ -1768,7 +1768,7 @@ func (e *engine) isTightBoundary(id nodeID) bool {
 		n.flags&(flagVirtual|flagHidden|flagExiting|flagMoving|flagEntering|flagCollapsing) != 0 {
 		return false
 	}
-	if x := e.ext[id]; x != nil && (x.widget != nil || x.snap != nil) {
+	if x := e.ext[id]; x != nil && (x.widget != nil || x.scroll.snap != nil) {
 		return false
 	}
 	s := e.style(id)
@@ -1864,7 +1864,7 @@ func (e *engine) tryArrangeSingleText(id nodeID, w, h float32) bool {
 		cn.flags&(flagHidden|flagExiting|flagMoving|flagEntering|flagCollapsing|flagPosed) != 0 {
 		return false
 	}
-	if x := e.ext[id]; x != nil && (x.widget != nil || x.snap != nil) {
+	if x := e.ext[id]; x != nil && (x.widget != nil || x.scroll.snap != nil) {
 		return false
 	}
 	s := e.style(id)

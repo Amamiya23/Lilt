@@ -300,10 +300,10 @@ func TestMobileSelectionBatchActionsAndSheets(t *testing.T) {
 	}
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
-	if a.selectionActivePeek() || !a.naming.open || len(a.naming.addTracks) != 1 || a.naming.addTracks[0].ID != 101 {
-		t.Fatalf("batch new playlist failed: active=%v open=%v tracks=%+v", a.selectionActivePeek(), a.naming.open, a.naming.addTracks)
+	if a.selectionActivePeek() || !a.playlistEditor.open || len(a.playlistEditor.addTracks) != 1 || a.playlistEditor.addTracks[0].ID != 101 {
+		t.Fatalf("batch new playlist failed: active=%v open=%v tracks=%+v", a.selectionActivePeek(), a.playlistEditor.open, a.playlistEditor.addTracks)
 	}
-	a.naming = nameDialog{}
+	a.closePlaylistEditor()
 	a.refreshView()
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()

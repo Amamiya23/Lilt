@@ -53,6 +53,18 @@ func mobileSettingRowText(p palette, key string, label func() string, trailing f
 	})
 }
 
+func mobileSettingRowDesc(p palette, label, desc string, trailing func()) {
+	ui.Row().Key(label).Style(s.MinHeight(64), s.Padding(10, 0), s.Align(s.Center), s.Gap(10)).Children(func() {
+		ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(3)).Children(func() {
+			ui.Text(label).Style(s.FontSize(15), s.FontWeight(500), s.TextColor(p.text))
+			if desc != "" {
+				ui.Text(desc).Style(s.FontSize(12.5), s.TextColor(p.muted), s.LineHeight(1.35))
+			}
+		})
+		trailing()
+	})
+}
+
 func (a *app) mobileEnterSettings() {
 	a.ensureMembership()
 }
@@ -151,6 +163,7 @@ func (a *app) mobileSettings() {
 	p, cfg := a.pal, &a.settings
 	safe := ui.Current().SafeArea()
 	state := a.pageState().scroll
+	a.setPageScroll(state)
 	confirmClear := ui.NewSignal(false)
 	ui.DialogBase(confirmClear, func(backdrop, panel ui.Element) {
 		closeDialog := func() { confirmClear.Set(false) }
@@ -259,6 +272,23 @@ func (a *app) mobileSettings() {
 					ui.SwitchBase(fade).Label("切换播放操作淡入淡出").Style(s.Width(48), s.Height(48), s.Align(s.Center), s.Justify(s.Center)).OnChange(func() { cfg.PlaybackFade = fade.Peek(); save() }).Children(func() {
 						ui.Row().Style(s.Width(48), s.Height(28), s.Padding(2), s.Radius(14), s.Background(radixSage(p.dark, 8)), s.When(fade, s.Background(radixGreen(p.dark, 9))), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 150 * time.Millisecond}, Colors: true})).Children(func() {
 							ui.Box().Style(s.Width(24), s.Height(24), s.Radius(12), s.Background(radixPaper), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 160 * time.Millisecond}, Pose: true}), s.When(fade, s.X(20)))
+						})
+					})
+				})
+				mobileSettingRow(p, "同步播放记录到 QQ 音乐", func() {
+					report := ui.NewSignal(cfg.reportPlayHistory())
+					ui.SwitchBase(report).Label("切换同步播放记录到 QQ 音乐").Style(s.Width(48), s.Height(48), s.Align(s.Center), s.Justify(s.Center)).OnChange(func() {
+						v := report.Peek()
+						cfg.ReportPlayHistory = &v
+						if v {
+							a.notePlayHistory()
+						} else {
+							a.resetPlayHistory()
+						}
+						save()
+					}).Children(func() {
+						ui.Row().Style(s.Width(48), s.Height(28), s.Padding(2), s.Radius(14), s.Background(radixSage(p.dark, 8)), s.When(report, s.Background(radixGreen(p.dark, 9))), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 150 * time.Millisecond}, Colors: true})).Children(func() {
+							ui.Box().Style(s.Width(24), s.Height(24), s.Radius(12), s.Background(radixPaper), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 160 * time.Millisecond}, Pose: true}), s.When(report, s.X(20)))
 						})
 					})
 				})

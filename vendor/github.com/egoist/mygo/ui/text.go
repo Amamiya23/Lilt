@@ -93,8 +93,8 @@ func (e *engine) setText(id nodeID, s string) {
 	if n.flags&flagRemoved != 0 || e.texts[id] == s && n.dirty&dirtyText == 0 && e.tcache[id].ok {
 		return
 	}
-	if x := e.ext[id]; x != nil && x.content != nil && e.texts[id] != s {
-		x.content.changeText(e, id, s)
+	if x := e.ext[id]; x != nil && x.more.content != nil && e.texts[id] != s {
+		x.more.content.changeText(e, id, s)
 	}
 	e.texts[id] = s
 	e.tcache[id].ok = false
@@ -208,7 +208,7 @@ func (e *engine) textStyleOf(id nodeID) textStyle {
 	for p := id; p != 0; p = e.n(p).parent {
 		if lang == "" {
 			if x := e.ext[p]; x != nil {
-				lang = x.lang
+				lang = x.acc.lang
 			}
 		}
 		pn := e.n(p)
@@ -286,6 +286,9 @@ func (e *engine) textStyleOf(id nodeID) textStyle {
 				out.edges, edgeSet = s.TextBoxEdge, true
 			}
 		}
+	}
+	if lang == "" && e.langs {
+		lang = e.openerLang(id)
 	}
 	if fam == "" || size == 0 {
 		t := e.themeOf(id)
@@ -424,8 +427,8 @@ func (e *engine) shape(id nodeID, width float32) *text.Layout {
 		if e.n(id).first != 0 {
 			// Its children, as objects in its lines.
 			e.inline.fit(id, width)
-		} else if x := e.ext[id]; x != nil && x.inline != nil {
-			x.inline = nil
+		} else if x := e.ext[id]; x != nil && x.more.inline != nil {
+			x.more.inline = nil
 			e.tcache[id].ok = false
 		}
 	}
@@ -455,7 +458,7 @@ func (e *engine) shape(id nodeID, width float32) *text.Layout {
 	}
 	canOwn := e.n(id).first == 0
 	if canOwn {
-		if x := e.ext[id]; x != nil && x.content != nil {
+		if x := e.ext[id]; x != nil && x.more.content != nil {
 			canOwn = false
 		}
 	}
@@ -620,11 +623,11 @@ func (e *engine) textParams(id nodeID, width float32) (text.Params, textStyle) {
 		if s, ok := x.widget.(spanSource); ok {
 			p.Spans = s.spanParams()
 		}
-		if x.inline != nil {
-			p.Text, p.Spans = x.inline.text, x.inline.spans
+		if x.more.inline != nil {
+			p.Text, p.Spans = x.more.inline.text, x.more.inline.spans
 		}
-		p.TruncateMiddle, p.TruncateStart = x.textCut&cutMiddle != 0, x.textCut&cutStart != 0
-		p.KeepSpaces = x.textCut&keepSpaces != 0
+		p.TruncateMiddle, p.TruncateStart = x.more.textCut&cutMiddle != 0, x.more.textCut&cutStart != 0
+		p.KeepSpaces = x.more.textCut&keepSpaces != 0
 	}
 	if width < inf {
 		// No room is a width, the narrowest: a layout's 0 is none.

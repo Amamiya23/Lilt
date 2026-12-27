@@ -227,14 +227,14 @@ func (w *webViews) show(id nodeID, v NativeWebView) {
 	x := e.x(id)
 	x.widget = we
 	x.role = platform.RoleGroup
-	x.draw = func(p *Painter, r Rect) { w.hole(p, we, r) }
-	x.onTabIn = func(back bool) {
+	x.moreOf().draw = func(p *Painter, r Rect) { w.hole(p, we, r) }
+	x.moreOf().onTabIn = func(back bool) {
 		if n := w.native(we); n != nil {
 			n.TabInto(back)
 		}
 	}
-	x.accessIn = func(t *platform.AccessTree, parent int) { w.access(we, t, parent) }
-	x.gone = func() {
+	x.accOf().accessIn = func(t *platform.AccessTree, parent int) { w.access(we, t, parent) }
+	x.moreOf().gone = func() {
 		w.elems = slices.DeleteFunc(w.elems, func(o *webElem) bool { return o == we })
 		w.dirty = true
 		e.wake()
@@ -283,7 +283,7 @@ func (w *webViews) hole(p *Painter, we *webElem, r Rect) {
 	// At the painter's opacity, which add gives it.
 	p.add(scene.Op{Kind: scene.OpHole, Rect: p.snap(b), Radii: e.holeRadii(we.id, r, p.scale), Continuous: continuousCorners})
 	// Nothing over the page is opaque (Painter.covered).
-	p.holes = append(p.holes, holeRect(p.s.Ops[len(p.s.Ops)-1], p.scale))
+	p.addHole(p.s.Ops[len(p.s.Ops)-1])
 	we.faded = false
 	if p.copying {
 		// A copy, as the one a drag paints under the pointer, tells

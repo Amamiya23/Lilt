@@ -300,8 +300,8 @@ func (e *engine) setPeekPose(id nodeID, xPercent float32) {
 
 // clearPeekPose drops the temporary paint-time pose set by setPeekPose.
 func (e *engine) clearPeekPose(id nodeID) {
-	if x := e.ext[id]; x != nil && x.motion != nil && x.motion.live != nil {
-		x.motion.live = nil
+	if x := e.ext[id]; x != nil && x.more.motion != nil && x.more.motion.live != nil {
+		x.more.motion.live = nil
 		e.n(id).live = false
 	}
 }

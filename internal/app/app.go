@@ -123,8 +123,10 @@ type app struct {
 	signOutOpen     bool
 	accountRestore  accountRestoreState
 	accountOpen     *ui.Signal[bool] // the dropdown of the account row shows
-	naming          nameDialog       // the name of a playlist asked for
-	deleting        deleteDialog     // whether to delete a playlist, asked
+	naming          nameDialog                  // the name of a playlist asked for
+	playlistEditor  playlistEditorState         // full metadata and cover editor for an owned playlist
+	playlistTags    []qqmusic.PlaylistTagGroup  // cached selectable playlist tags
+	deleting        deleteDialog                // whether to delete a playlist, asked
 	selection       selectionState   // shared reactive multi-select state (desktop & mobile)
 	liked           map[int64]bool   // the songs the listener likes
 	likeGen         map[int64]int
@@ -282,6 +284,7 @@ type app struct {
 	recentLoading bool
 	playedKey     string // the last track recorded in the recent history
 	recentWrites  recentWriter
+	playHistory   playHistoryState
 }
 
 // viewRevision makes a binding follow changes to main-thread app data.
@@ -726,6 +729,7 @@ func (a *app) playerChanged() {
 	}
 	a.rememberCurrentTrack()
 	a.notePlayback()
+	a.notePlayHistory()
 	a.syncKeepRunning()
 	a.syncThumbnailBar()
 	if a.notch != nil {
@@ -867,6 +871,7 @@ func Run() error {
 		a.settings.save()
 		a.saveSession()
 		a.saveRecent()
+		a.stopPlayHistory()
 		if a.downloads != nil {
 			a.downloads.Close()
 		}

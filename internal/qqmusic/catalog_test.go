@@ -643,11 +643,12 @@ func TestChartDetailRejectsEmptyShells(t *testing.T) {
 	}
 }
 
-// The old CGI fails; public comment RPCs need a 25-item cap and the preceding page's opaque sequence.
+// Comments use anonymous ct=24 when signed out and wk_v17 with o<uin> cookies when signed in so IsPraised is accurate.
 func TestCommentsWebRPCAndCursor(t *testing.T) {
 	for _, account := range []Session{{}, {MusicID: "123", MusicKey: "fixture-key", LoginType: 2}, {MusicID: "456", MusicKey: "fixture-key", LoginType: 1}} {
 		t.Run(map[int]string{0: "anonymous", 2: "QQ", 1: "WeChat"}[account.LoginType], func(t *testing.T) {
 			newCalls, hotCalls := 0, 0
+			signedIn := account.valid()
 			withQQServer(t, func(w http.ResponseWriter, r *http.Request) {
 				if r.Method != http.MethodPost {
 					w.WriteHeader(http.StatusInternalServerError)
@@ -668,8 +669,16 @@ func TestCommentsWebRPCAndCursor(t *testing.T) {
 				if request.Req.Module != "music.globalComment.CommentRead" || p["BizId"] != "42" || p["BizType"] != float64(1) || p["PageSize"] != float64(25) {
 					t.Errorf("wrong comments request: %+v", request)
 				}
-				if len(request.Comm) != 2 || request.Comm["ct"] != float64(24) || request.Comm["cv"] != float64(0) || r.Header.Get("Cookie") != "" {
-					t.Error("public comments inherited account identity")
+				if !signedIn {
+					if len(request.Comm) != 2 || request.Comm["ct"] != float64(24) || request.Comm["cv"] != float64(0) || r.Header.Get("Cookie") != "" {
+						t.Errorf("anonymous comments inherited account identity: comm=%+v cookie=%q", request.Comm, r.Header.Get("Cookie"))
+					}
+				} else {
+					wantCookie := "uin=o" + account.MusicID + "; qm_keyst=" + account.MusicKey + "; qqmusic_key=" + account.MusicKey
+					guid, _ := request.Comm["guid"].(string)
+					if request.Comm["ct"] != float64(20) || request.Comm["cv"] != float64(2276) || request.Comm["platform"] != "wk_v17" || request.Comm["uin"] != account.MusicID || guid == "" || r.Header.Get("Cookie") != wantCookie {
+						t.Errorf("authenticated comments comm/cookie mismatch: comm=%+v cookie=%q", request.Comm, r.Header.Get("Cookie"))
+					}
 				}
 				entries := []map[string]any{}
 				more := any(false)
@@ -679,7 +688,11 @@ func TestCommentsWebRPCAndCursor(t *testing.T) {
 					if p["HotType"] != float64(1) || p["WithAirborne"] != float64(0) {
 						t.Error("wrong hot comment parameters")
 					}
-					entries = append(entries, map[string]any{"CmId": "hot!opaque", "Content": "hot"})
+					praised := 0
+					if signedIn {
+						praised = 1
+					}
+					entries = append(entries, map[string]any{"CmId": "hot!opaque", "Content": "hot", "PraiseNum": 99, "IsPraised": praised})
 				case "GetNewCommentList":
 					newCalls++
 					if p["WithHot"] != float64(0) || p["FromCommentId"] != "" {
@@ -689,13 +702,17 @@ func TestCommentsWebRPCAndCursor(t *testing.T) {
 						if p["PageNum"] != float64(0) || p["LastCommentSeqNo"] != "" {
 							t.Error("first page has a stale cursor")
 						}
-						entries = append(entries, map[string]any{"CmId": "1!opaque", "SeqNo": "18446744073709551615", "Content": "one &amp; 二", "Nick": "listener", "Avatar": "https://fixture.invalid/avatar", "PubTime": 1700000000, "PraiseNum": 7})
+						praised := any(0)
+						if signedIn {
+							praised = true
+						}
+						entries = append(entries, map[string]any{"CmId": "1!opaque", "SeqNo": "18446744073709551615", "Content": "one &amp; 二", "Nick": "listener", "Avatar": "https://fixture.invalid/avatar", "PubTime": 1700000000, "PraiseNum": 7, "IsPraised": praised})
 						more = 1
 					} else {
 						if p["PageNum"] != float64(1) || p["LastCommentSeqNo"] != "18446744073709551615" || p["LastTotal"] != float64(2) || p["LastTotalVer"] != "1793343305312403406" {
 							t.Errorf("lost next-page state: %+v", p)
 						}
-						entries = append(entries, map[string]any{"CmId": "2!opaque", "SeqNo": "last-sequence", "Content": "two"})
+						entries = append(entries, map[string]any{"CmId": "2!opaque", "SeqNo": "last-sequence", "Content": "two", "IsPraised": 0})
 					}
 				default:
 					t.Errorf("unexpected method %s", request.Req.Method)
@@ -711,21 +728,124 @@ func TestCommentsWebRPCAndCursor(t *testing.T) {
 				t.Fatalf("first page: %+v", first)
 			}
 			cm := first.Latest[0]
-			if cm.ID == 0 || cm.RemoteID != "1!opaque" || cm.Content != "one & 二" || cm.Time != 1700000000000 || cm.LikedCount != 7 || cm.User.Nickname != "listener" || cm.User.AvatarURL == "" {
+			if cm.ID == 0 || cm.RemoteID != "1!opaque" || cm.Content != "one & 二" || cm.Time != 1700000000000 || cm.LikedCount != 7 || cm.Liked != signedIn || cm.User.Nickname != "listener" || cm.User.AvatarURL == "" {
 				t.Fatalf("lost comment metadata: %+v", cm)
+			}
+			if first.Hot[0].Liked != signedIn || first.Hot[0].LikedCount != 99 {
+				t.Fatalf("hot comment praise state mismatch: %+v", first.Hot[0])
 			}
 			next, err := ThreadComments("42", 1, 30)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if next.More || len(next.Latest) != 1 || next.Latest[0].Content != "two" || next.Latest[0].ID == cm.ID || len(next.Hot) != 0 || newCalls != 2 || hotCalls != 1 {
+			if next.More || len(next.Latest) != 1 || next.Latest[0].Content != "two" || next.Latest[0].ID == cm.ID || next.Latest[0].Liked || len(next.Hot) != 0 || newCalls != 2 || hotCalls != 1 {
 				t.Fatalf("next page: %+v; calls new=%d hot=%d", next, newCalls, hotCalls)
 			}
 			if sessionSnapshot() != account {
-				t.Error("public read changed the session")
+				t.Error("comment read changed the session")
 			}
 		})
 	}
+}
+
+// Comment reads fall back to anonymous ct=24 if authenticated read hits a credential rejection.
+func TestCommentsFallbackToAnonymousOnCredentialRejection(t *testing.T) {
+	calls := 0
+	withQQServer(t, func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			Comm map[string]any
+			Req  struct {
+				Method string
+			} `json:"req_0"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Error(err)
+			return
+		}
+		calls++
+		if request.Comm["ct"] == float64(20) {
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "req_0": map[string]any{"code": 1000, "data": map[string]any{}}})
+			return
+		}
+		rpcReply(w, map[string]any{"CommentList": map[string]any{"Comments": []any{map[string]any{"CmId": "1!fallback", "Content": "ok"}}, "Total": 1, "HasMore": 0}})
+	})
+	setSession(Session{MusicID: "123", MusicKey: "expired-key", LoginType: 2})
+	page, err := ThreadComments("44", 0, 25)
+	if err != nil {
+		t.Fatalf("expected anonymous fallback, got error: %v", err)
+	}
+	if len(page.Latest) != 1 || page.Latest[0].RemoteID != "1!fallback" || calls < 4 {
+		t.Fatalf("unexpected fallback result: page=%+v calls=%d", page, calls)
+	}
+}
+
+// LikeComment sends GlobalComment.GlobalCommentWriteServer.UpdateHotComment (without music. prefix)
+// with verbatim CmId, type 3/4, string uin, wk_v17 comm, and o<uin> cookie, checking data.code and data.subcode.
+func TestLikeComment(t *testing.T) {
+	const cmID = "1!TxSkfjKt5l1lSaHqoevu1C-dPEXjaokJwlz98WSpp3k*"
+	account := Session{MusicID: "2592993327", MusicKey: "fixture-key", LoginType: 2}
+
+	for _, tc := range []struct {
+		name     string
+		like     bool
+		wantType float64
+		reply    map[string]any
+		wantErr  bool
+	}{
+		{"like ok", true, 3, map[string]any{"code": 0, "msg": "", "subcode": 0}, false},
+		{"unlike ok", false, 4, map[string]any{"code": 0, "msg": "", "subcode": 0}, false},
+		{"inner code error", true, 3, map[string]any{"code": 10001, "msg": "fail", "subcode": 0}, true},
+		{"inner subcode error", false, 4, map[string]any{"code": 0, "msg": "fail", "subcode": -1}, true},
+		{"missing inner code", true, 3, map[string]any{"msg": "empty"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			withQQServer(t, func(w http.ResponseWriter, r *http.Request) {
+				var request struct {
+					Comm map[string]any
+					Req  struct {
+						Module, Method string
+						Param          map[string]any
+					} `json:"req_0"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+					t.Error(err)
+					return
+				}
+				if request.Req.Module != "GlobalComment.GlobalCommentWriteServer" || request.Req.Method != "UpdateHotComment" {
+					t.Errorf("wrong RPC target: %s.%s", request.Req.Module, request.Req.Method)
+				}
+				p := request.Req.Param
+				if p["comment_id"] != cmID || p["type"] != tc.wantType || p["uin"] != account.MusicID {
+					t.Errorf("wrong params: %+v", p)
+				}
+				guid, _ := request.Comm["guid"].(string)
+				wantCookie := "uin=o2592993327; qm_keyst=fixture-key; qqmusic_key=fixture-key"
+				if request.Comm["ct"] != float64(20) || request.Comm["cv"] != float64(2276) || request.Comm["platform"] != "wk_v17" || request.Comm["format"] != "json" || request.Comm["uin"] != account.MusicID || guid == "" || r.Header.Get("Cookie") != wantCookie {
+					t.Errorf("wrong comm/cookie: comm=%+v cookie=%q", request.Comm, r.Header.Get("Cookie"))
+				}
+				rpcReply(w, tc.reply)
+			})
+			setSession(account)
+			err := LikeComment(cmID, tc.like)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("LikeComment error=%v, wantErr=%v", err, tc.wantErr)
+			}
+		})
+	}
+
+	t.Run("empty comment id", func(t *testing.T) {
+		setSession(account)
+		if err := LikeComment("   ", true); err == nil {
+			t.Fatal("expected error for empty comment id")
+		}
+	})
+
+	t.Run("signed out", func(t *testing.T) {
+		setSession(Session{})
+		if err := LikeComment(cmID, true); err == nil {
+			t.Fatal("expected error when signed out")
+		}
+	})
 }
 
 // An empty comment list is valid, but rejected or malformed replies must remain errors.

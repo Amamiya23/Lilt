@@ -17,12 +17,21 @@ var (
 	likeComment    = qqmusic.LikeComment
 )
 
+// commentLikeOp serializes per-comment like/unlike requests while keeping the
+// UI responsive to rapid clicks and rolling back to the last server-confirmed state.
+type commentLikeOp struct {
+	confirmed bool
+	desired   bool
+}
+
 // commentState tracks the current song's hot and latest comments.
 type commentState struct {
 	track   int64
+	gen     uint64
 	hot     []qqmusic.Comment
 	latest  []qqmusic.Comment
-	seen    map[int64]struct{}
+	seen    map[string]struct{}
+	likeOps map[string]*commentLikeOp
 	offset  int
 	total   int
 	more    bool
@@ -33,6 +42,38 @@ type commentState struct {
 	scroll  *ui.ScrollState
 }
 
+// commentKey identifies a comment across hot and latest lists by its verbatim
+// QQ Music CmId, falling back to the numeric ID for fixtures without RemoteID.
+func commentKey(cm qqmusic.Comment) string {
+	if cm.RemoteID != "" {
+		return cm.RemoteID
+	}
+	return strconv.FormatInt(cm.ID, 10)
+}
+
+// resetCommentsForAccountChange drops per-user praise state and cancels any
+// in-flight comment like callbacks when signing in, signing out, or switching
+// accounts, reloading immediately if the comments pane is currently visible.
+func (a *app) resetCommentsForAccountChange() {
+	cs := &a.comments
+	if cs.track == 0 {
+		return
+	}
+	prevTrack := cs.track
+	wasActive := cs.loaded || cs.loading || cs.err != ""
+	wasPending := cs.pending
+	*cs = commentState{gen: cs.gen + 1}
+	if wasPending {
+		cs.track, cs.pending = prevTrack, true
+	} else if wasActive && a.nowPlaying && a.npPane == paneComments && a.pl != nil {
+		if tr := a.pl.Current(); tr != nil && tr.ID == prevTrack && !isLocalTrack(*tr) {
+			cs.track = prevTrack
+			a.loadComments()
+		}
+	}
+	a.refreshComments()
+}
+
 // commentPage is how many comments a page loads.
 const commentPage = 30
 
@@ -41,7 +82,7 @@ const commentPage = 30
 func (a *app) deferCommentsFor(tr *qqmusic.Track) *commentState {
 	cs := &a.comments
 	if cs.track != tr.ID {
-		*cs = commentState{track: tr.ID, pending: true}
+		*cs = commentState{track: tr.ID, gen: cs.gen + 1, pending: true}
 	}
 	return cs
 }
@@ -53,12 +94,12 @@ func (a *app) commentsFor(tr *qqmusic.Track) *commentState {
 	cs := &a.comments
 	if isLocalTrack(*tr) {
 		if cs.track != tr.ID {
-			*cs = commentState{track: tr.ID}
+			*cs = commentState{track: tr.ID, gen: cs.gen + 1}
 		}
 		return cs
 	}
 	if cs.track != tr.ID {
-		*cs = commentState{track: tr.ID}
+		*cs = commentState{track: tr.ID, gen: cs.gen + 1}
 		a.loadComments()
 	} else if cs.pending {
 		cs.pending = false
@@ -73,12 +114,12 @@ func (a *app) loadComments() {
 	if cs.loading || cs.track <= 0 {
 		return
 	}
-	track, offset := cs.track, max(cs.offset, len(cs.latest))
+	track, gen, offset := cs.track, cs.gen, max(cs.offset, len(cs.latest))
 	cs.loading, cs.err = true, ""
 	go func() {
 		page, err := threadComments(strconv.FormatInt(track, 10), offset, commentPage)
 		a.postComments(func() bool {
-			if cs.track != track {
+			if cs.track != track || cs.gen != gen {
 				return false
 			}
 			cs.loading = false
@@ -92,14 +133,19 @@ func (a *app) loadComments() {
 			}
 			// New comments shift the pages: those already shown come again.
 			if cs.seen == nil {
-				cs.seen = make(map[int64]struct{}, len(cs.latest)+len(page.Latest))
+				cs.seen = make(map[string]struct{}, len(cs.latest)+len(page.Latest))
 				for _, cm := range cs.latest {
-					cs.seen[cm.ID] = struct{}{}
+					cs.seen[commentKey(cm)] = struct{}{}
 				}
 			}
 			for _, cm := range page.Latest {
-				if _, seen := cs.seen[cm.ID]; !seen {
-					cs.seen[cm.ID] = struct{}{}
+				key := commentKey(cm)
+				if _, seen := cs.seen[key]; !seen {
+					cs.seen[key] = struct{}{}
+					if existing := cs.findByKey(key); existing != nil {
+						cm.Liked = existing.Liked
+						cm.LikedCount = existing.LikedCount
+					}
 					cs.latest = append(cs.latest, cm)
 				}
 			}
@@ -218,7 +264,6 @@ func (a *app) commentList(cs *commentState, spriteTop func() float32) {
 	if cs.scroll == nil {
 		cs.scroll = ui.NewScrollState()
 	}
-	commentID := func(cm qqmusic.Comment) int64 { return cm.ID }
 	row := func(cm qqmusic.Comment) { a.commentRow(&cm, now) }
 	a.npPaneEdges("comments", cs.scroll, func() ui.Element {
 		view := ui.ScrollView().Key("comments").ScrollbarStyle(glassScrollbarStyle()).Style(style.Grow(1), style.Dynamic(func() style.Attr {
@@ -229,7 +274,7 @@ func (a *app) commentList(cs *commentState, spriteTop func() float32) {
 			ui.Column().Style(style.Gap(2)).Children(func() {
 				ui.Show(hotShown, func() {
 					commentHeading(func() string { return "精彩评论" }, func() float32 { return 0 })
-					ui.For(func() []qqmusic.Comment { a.viewRevision(); a.commentsRevision(); return cs.hot }, commentID, row)
+					ui.For(func() []qqmusic.Comment { a.viewRevision(); a.commentsRevision(); return cs.hot }, commentKey, row)
 				})
 				commentHeading(func() string { a.viewRevision(); a.commentsRevision(); return "最新评论 " + count(cs.total) }, func() float32 {
 					if hotShown() {
@@ -237,7 +282,7 @@ func (a *app) commentList(cs *commentState, spriteTop func() float32) {
 					}
 					return 0
 				})
-				ui.For(func() []qqmusic.Comment { a.viewRevision(); a.commentsRevision(); return cs.latest }, commentID, row)
+				ui.For(func() []qqmusic.Comment { a.viewRevision(); a.commentsRevision(); return cs.latest }, commentKey, row)
 				ui.Show(func() bool { a.viewRevision(); a.commentsRevision(); return cs.loading }, func() { commentSkeleton(npShimmer(), 2) })
 				foot := ui.Row().Key("foot").Style(style.Height(56), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
 					ui.Show(func() bool { a.viewRevision(); a.commentsRevision(); return cs.err != "" }, func() {
@@ -275,15 +320,14 @@ func commentHeading(title func() string, top func() float32) {
 // commentRow is a comment: who wrote it, what, and what it replies to,
 // when, from where, and how many liked it, with a thumb to like it too.
 func (a *app) commentRow(cm *qqmusic.Comment, now time.Time) {
+	key := commentKey(*cm)
 	ui.Row().Style(style.Padding(12), style.Gap(12), style.Radius(12), style.Align(style.Start)).Children(func() {
 		a.avatar(cm.User.AvatarURL, 34, white.Alpha(0.1))
 		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(6)).Children(func() {
 			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
 				ui.Text(cm.User.Nickname).Style(style.FontSize(13), style.FontWeight(600), style.TextColor(white.Alpha(0.6)), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
 				ui.Spacer()
-				if cm.LikedCount > 0 {
-					ui.Text(count(cm.LikedCount)+" 赞").Style(style.FontSize(12), style.TextColor(white.Alpha(0.6)))
-				}
+				a.commentLike(key, cm.Liked, cm.LikedCount, cm.RemoteID != "")
 			})
 			ui.Text(cm.Content).Style(style.FontSize(15), style.LineHeight(1.55), style.TextColor(white.Alpha(0.92)))
 			if len(cm.BeReplied) > 0 {
@@ -304,63 +348,189 @@ func (a *app) commentRow(cm *qqmusic.Comment, now time.Time) {
 	})
 }
 
-// commentLike is a comment's thumb, with how many liked it, which likes it
-// or unlikes it: in red once liked.
-func (a *app) commentLike(cm *qqmusic.Comment) {
-	label, fg := "赞", white.Alpha(0.42)
-	if cm.Liked {
-		label, fg = "取消赞", a.pal.accent
+type commentLikeSnapshot struct {
+	liked bool
+	count int
+}
+
+// commentLike renders a reactive thumb and count for a comment over Now
+// Playing's dark glass backdrop, staying in sync across hot and latest lists.
+func (a *app) commentLike(key string, initialLiked bool, initialCount int, canLike bool) {
+	c := ui.Current()
+	state := ui.NewMemo(func() commentLikeSnapshot {
+		a.viewRevision()
+		a.commentsRevision()
+		if live := a.comments.findByKey(key); live != nil {
+			return commentLikeSnapshot{liked: live.Liked, count: live.LikedCount}
+		}
+		return commentLikeSnapshot{liked: initialLiked, count: initialCount}
+	})
+	liked := func() bool { return state.Get().liked }
+	likedCount := func() int { return state.Get().count }
+	label := func() string {
+		if liked() {
+			return "取消点赞"
+		}
+		return "点赞评论"
 	}
-	b := ui.ButtonBase().Style(style.Gap(4), style.Padding(3, 6), style.Margin(-3, -6), style.Radius(999), style.Align(style.Center)).FocusRing(false).Label(label)
-	b.Style(style.TextColor(fg), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond}, Colors: true}))
-	if !cm.Liked {
-		b.Style(style.Hover(style.TextColor(white.Alpha(0.75))))
+
+	hover := ui.NewSignal(false)
+	pressed := ui.NewSignal(false)
+	scale := ui.NewAnimated(1, ui.Animation{Spring: ui.SpringOptions{Duration: 320 * time.Millisecond, Bounce: 0.45}})
+
+	b := ui.ButtonBase().Key("like").FocusRing(false).Label(label).Tooltip(label).AccessSelected(liked).Disabled(!canLike)
+	b.OnHover(hover.Set).OnPress(pressed.Set)
+
+	bg := func() style.Color {
+		switch {
+		case pressed.Get():
+			return white.Alpha(0.14)
+		case hover.Get() || b.FocusVisible():
+			return white.Alpha(0.08)
+		default:
+			return style.Transparent
+		}
 	}
+	fg := func() style.Color {
+		if liked() || pressed.Get() || hover.Get() || b.FocusVisible() {
+			return white
+		}
+		return white.Alpha(0.65)
+	}
+
+	b.Style(
+		style.Gap(5),
+		style.MinWidth(28),
+		style.MinHeight(28),
+		style.Padding(5, 9),
+		style.Margin(-5, -9, -5, 0),
+		style.Radius(999),
+		style.Align(style.Center),
+		style.Justify(style.Center),
+		style.NoShrink(true),
+		style.Background(bg),
+		style.When(func() bool { return !c.Preferences().ReduceMotion }, style.Pressed(style.Scale(0.94))),
+		ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 140 * time.Millisecond}, Colors: true, Pose: true}),
+	)
 	b.Children(func() {
-		icon := iconThumb
-		if cm.Liked {
-			icon = iconThumbFill
-		}
-		ui.Icon(icon).Style(style.Width(13), style.Height(13))
-		if cm.LikedCount > 0 {
-			ui.Text(count(cm.LikedCount)).Style(style.FontSize(12), style.FontFeatures("tnum"))
-		}
+		ui.Icon(func() *ui.SVG {
+			if liked() {
+				return iconThumbFill
+			}
+			return iconThumb
+		}).Style(
+			style.Width(14),
+			style.Height(14),
+			style.TextColor(fg),
+			style.Scale(scale.Get),
+			ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 140 * time.Millisecond}, Colors: true}),
+		)
+		ui.Show(func() bool { return likedCount() > 0 }, func() {
+			ui.Text(func() string { return count(likedCount()) }).Style(
+				style.FontSize(12),
+				style.FontWeight(500),
+				style.When(liked, style.FontWeight(600)),
+				style.FontFeatures("tnum"),
+				style.SingleLine(true),
+				style.TextColor(fg),
+				ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 140 * time.Millisecond}, Colors: true}),
+			)
+		})
 	})
 	b.OnClick(func() {
-		a.toggleCommentLike(cm.ID)
+		if a.cacheMoving {
+			return
+		}
+		if a.profile != nil && !c.Preferences().ReduceMotion {
+			if state.Peek().liked {
+				scale.Jump(0.86)
+			} else {
+				scale.Jump(0.72)
+			}
+			scale.Set(1)
+		}
+		a.toggleCommentLike(key)
 	})
 }
 
-// toggleCommentLike likes a comment, or unlikes it, at once in the app and
-// then with NetEase, which may refuse: it goes back then. Signed out, it
-// asks the listener to sign in.
-func (a *app) toggleCommentLike(id int64) {
+// toggleCommentLike updates a comment's praise state optimistically across hot
+// and latest lists, serializing per-comment requests to QQ Music and rolling
+// back on failure. Signed out, it opens the login dialog.
+func (a *app) toggleCommentLike(key string) {
 	if a.profile == nil {
 		a.openLogin()
 		return
 	}
 	cs := &a.comments
-	track, like := cs.track, true
-	if cm := cs.find(id); cm != nil {
-		like = !cm.Liked
+	cm := cs.findByKey(key)
+	if cm == nil || cm.RemoteID == "" {
+		return
 	}
-	cs.setLiked(id, like)
+	uid, track, remoteID := a.profile.UserID, cs.track, cm.RemoteID
+	next := !cm.Liked
+	cs.setLikedByKey(key, next)
+	a.refreshComments()
+
+	if cs.likeOps == nil {
+		cs.likeOps = map[string]*commentLikeOp{}
+	}
+	if op := cs.likeOps[key]; op != nil {
+		op.desired = next
+		return
+	}
+	op := &commentLikeOp{confirmed: !next, desired: next}
+	cs.likeOps[key] = op
+	a.sendCommentLike(uid, track, key, remoteID, op, next)
+}
+
+func (a *app) sendCommentLike(uid, track int64, key, remoteID string, op *commentLikeOp, like bool) {
 	go func() {
-		err := likeComment(strconv.FormatInt(track, 10), id, like)
-		a.post(func() {
-			if err != nil && cs.track == track {
-				cs.setLiked(id, !like)
-				a.toast = "操作失败，请稍后再试"
-			}
+		err := likeComment(remoteID, like)
+		if err != nil {
+			a.post(func() {
+				a.finishCommentLike(uid, track, key, remoteID, op, like, err)
+			})
+			return
+		}
+		a.postComments(func() bool {
+			return a.finishCommentLike(uid, track, key, remoteID, op, like, nil)
 		})
 	}()
 }
 
-// find returns the comment id, hot or latest, or nil.
-func (cs *commentState) find(id int64) *qqmusic.Comment {
+func (a *app) finishCommentLike(uid, track int64, key, remoteID string, op *commentLikeOp, sentLike bool, err error) bool {
+	cs := &a.comments
+	if a.profile == nil || a.profile.UserID != uid || cs.track != track || cs.likeOps[key] != op {
+		return false
+	}
+	if err != nil {
+		delete(cs.likeOps, key)
+		if op.desired != op.confirmed {
+			cs.setLikedByKey(key, op.confirmed)
+			if sentLike {
+				a.toast = "点赞失败，请稍后再试"
+			} else {
+				a.toast = "取消点赞失败，请稍后再试"
+			}
+			a.refreshComments()
+			return true
+		}
+		return false
+	}
+	op.confirmed = sentLike
+	if op.desired != op.confirmed {
+		a.sendCommentLike(uid, track, key, remoteID, op, op.desired)
+		return false
+	}
+	delete(cs.likeOps, key)
+	return false
+}
+
+// findByKey returns the first matching comment across hot and latest lists.
+func (cs *commentState) findByKey(key string) *qqmusic.Comment {
 	for _, list := range [][]qqmusic.Comment{cs.hot, cs.latest} {
 		for i := range list {
-			if list[i].ID == id {
+			if commentKey(list[i]) == key {
 				return &list[i]
 			}
 		}
@@ -368,12 +538,12 @@ func (cs *commentState) find(id int64) *qqmusic.Comment {
 	return nil
 }
 
-// setLiked marks the comment id liked, or not, counting the listener in or
-// out, both where it is hot and where it is latest.
-func (cs *commentState) setLiked(id int64, like bool) {
+// setLikedByKey updates a comment's liked state and count across both hot and
+// latest lists whenever the comment appears in either or both.
+func (cs *commentState) setLikedByKey(key string, like bool) {
 	for _, list := range [][]qqmusic.Comment{cs.hot, cs.latest} {
 		for i := range list {
-			if cm := &list[i]; cm.ID == id && cm.Liked != like {
+			if cm := &list[i]; commentKey(*cm) == key && cm.Liked != like {
 				cm.Liked = like
 				if like {
 					cm.LikedCount++

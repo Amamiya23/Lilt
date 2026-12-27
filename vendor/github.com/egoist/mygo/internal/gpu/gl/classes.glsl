@@ -631,16 +631,17 @@ void main() {
 		if (modeOf() > 1.5) {
 			float code = modeOf() - 2.0;
 			float gray = code > 7.5 ? 1.0 : 0.0;
-			vec2 cs = vec2(textureSize(uImage, 0)) / (2.0 * vec2(textureSize(uChroma, 0)));
-			res = vec4(yuvToRGB(sampleImage(uImage, tex, vWidths, vParam, dtex).r,
-								sampleImage(uChroma, tex * cs, vWidths * cs.xyxy, vParam, dtex * cs).rg,
+			ivec2 luma = textureSize(uImage, 0), chroma = textureSize(uChroma, 0);
+			vec2 cs = vec2(luma) / (2.0 * vec2(chroma));
+			res = vec4(yuvToRGB(sampleImage(uImage, luma, tex, vWidths, vParam, dtex).r,
+								sampleImage(uChroma, chroma, tex * cs, vWidths * cs.xyxy, vParam, dtex * cs).rg,
 								code - 8.0 * gray),
 					   1.0);
 			if (gray > 0.5) {
 				res.rgb = vec3(dot(res.rgb, vec3(0.2126, 0.7152, 0.0722)));
 			}
 		} else {
-			res = sampleImage(uImage, tex, vWidths, vParam, dtex);
+			res = sampleImage(uImage, textureSize(uImage, 0), tex, vWidths, vParam, dtex);
 			if (modeOf() > 0.5) {
 				res.rgb = vec3(dot(res.rgb, vec3(0.2126, 0.7152, 0.0722)));
 			}

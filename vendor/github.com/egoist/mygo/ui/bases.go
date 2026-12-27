@@ -157,7 +157,7 @@ func SliderBase[L, H FloatValue](value *Signal[float64], lo L, hi H, options ...
 			return
 		}
 		x := e.x(id)
-		x.min, x.max, x.now = from, to, value.Peek()
+		x.accOf().min, x.accOf().max, x.accOf().now = from, to, value.Peek()
 		e.mark(id, dirtyAccess)
 	}
 	bindFloat(lo, func(v float64) { from = v; tell() })
@@ -257,7 +257,7 @@ type SliderOptions struct {
 // styles.
 func TextInputBase(value *Signal[string]) *TextInputElement {
 	c := here()
-	el := c.add(kindBox).baseStyle(style.Cursor(style.CursorText)).Role(RoleTextField)
+	el := c.add(kindBox).baseStyle(style.Cursor(style.CursorText), style.Disabled(style.Cursor(style.CursorDefault))).Role(RoleTextField)
 	ed := newTextEdit(c.e, el.id, value, nil, false)
 	editMenu(el, ed)
 	return &TextInputElement{Element: el, ed: ed}
@@ -267,7 +267,7 @@ func TextInputBase(value *Signal[string]) *TextInputElement {
 // many lines as TextArea does.
 func TextAreaBase(value *Signal[string]) *TextAreaElement {
 	c := here()
-	el := c.add(kindBox).baseStyle(style.Cursor(style.CursorText)).Role(RoleTextField)
+	el := c.add(kindBox).baseStyle(style.Cursor(style.CursorText), style.Disabled(style.Cursor(style.CursorDefault))).Role(RoleTextField)
 	ed := newTextEdit(c.e, el.id, value, nil, true)
 	editMenu(el, ed)
 	return &TextAreaElement{Element: el, ed: ed}

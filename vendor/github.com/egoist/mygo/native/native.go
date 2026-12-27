@@ -113,9 +113,10 @@ type Module struct {
 	// uses, which load before it.
 	Deps []string
 
-	once sync.Once
-	lib  *library
-	err  error
+	once   sync.Once
+	loaded atomic.Bool
+	lib    *library
+	err    error
 }
 
 // supported reports whether an implementation of the module runs here:

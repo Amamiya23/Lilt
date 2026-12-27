@@ -300,7 +300,7 @@ func TestSelectionBatchActionsAndRightClickMenu(t *testing.T) {
 		t.Fatal("timed out waiting for addToPlaylist")
 	}
 
-	// NewPlaylist via floating capsule menu opens naming dialog with selected tracks.
+	// NewPlaylist via floating capsule menu opens playlist editor with selected tracks.
 	modClickRow(t, tt, "第一首", ui.Cmd)
 	if err := tt.Click("添加到歌单"); err != nil {
 		t.Fatal(err)
@@ -309,10 +309,10 @@ func TestSelectionBatchActionsAndRightClickMenu(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.selectionActivePeek() || !a.naming.open || len(a.naming.addTracks) != 1 {
-		t.Fatalf("new playlist failed: active=%v open=%v tracks=%d", a.selectionActivePeek(), a.naming.open, len(a.naming.addTracks))
+	if a.selectionActivePeek() || !a.playlistEditor.open || len(a.playlistEditor.addTracks) != 1 {
+		t.Fatalf("new playlist failed: active=%v open=%v tracks=%d", a.selectionActivePeek(), a.playlistEditor.open, len(a.playlistEditor.addTracks))
 	}
-	a.naming.open = false
+	a.closePlaylistEditor()
 	a.refreshView()
 	tt.Frame()
 

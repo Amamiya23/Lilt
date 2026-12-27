@@ -12,6 +12,7 @@ import (
 func (a *app) mobileLibrary() {
 	safe := ui.Current().SafeArea()
 	state := a.pageState().scroll
+	a.setPageScroll(state)
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 		ui.ScrollView().Key(a.route.page).TrackScroll(state).Scrollbars(false).Style(
 			s.Grow(1), s.MinHeight(0),

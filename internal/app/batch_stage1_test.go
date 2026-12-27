@@ -356,8 +356,8 @@ func TestBatchPlaylistAddRemoveAndCreate(t *testing.T) {
 
 	// Creating a playlist with multiple tracks adds them after creation.
 	a.newPlaylistWithTracks([]qqmusic.Track{t1, t2, local})
-	a.naming.name = "Batch"
-	a.submitName()
+	a.playlistEditor.name = "Batch"
+	a.submitPlaylistEditor()
 	deadline := time.After(2 * time.Second)
 	var createdAdded []int64
 waitAdd:

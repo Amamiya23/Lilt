@@ -150,7 +150,11 @@ func (b *Backend) buildMenu(m *platform.Menu, bar bool, owner int, accels map[ac
 			flags |= mfGrayed
 		}
 		if it.Submenu != nil {
-			sub := b.buildMenu(it.Submenu, false, owner, accels, dpi)
+			subAccels := accels
+			if !it.Enabled {
+				subAccels = nil
+			}
+			sub := b.buildMenu(it.Submenu, false, owner, subAccels, dpi)
 			procAppendMenuW.Call(h, flags|mfPopup, sub, uintptr(unsafe.Pointer(u16(menuLabel(it)))))
 			bitmap(it, uint32(pos), true)
 			look(&menuLook{label: menuLabel(it), submenu: true, icon: it.Icon})
@@ -422,7 +426,7 @@ func (b *Backend) UpdateMenuItem(it *platform.MenuItem) {
 // menuCommand runs the item behind a command id.
 func (b *Backend) menuCommand(cmd uint16, w *window) {
 	e := b.menus.entries[cmd]
-	if e == nil {
+	if e == nil || e.disabled {
 		return
 	}
 	if w == nil {

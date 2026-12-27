@@ -306,7 +306,8 @@ func newList[T any, K comparable](c *Context, key func(T) K, style, rowStyle sty
 	}
 	v.placed = func(r *vrow[T, K]) {
 		x := c.e.x(r.node)
-		x.posInSet, x.setSize = r.i+1, v.n
+		ac := x.accOf()
+		ac.posInSet, ac.setSize = r.i+1, v.n
 		if l.label != nil {
 			l.nameRow(r)
 		}
@@ -315,7 +316,7 @@ func newList[T any, K comparable](c *Context, key func(T) K, style, rowStyle sty
 	l.setRowStyle()
 	// Handle right-clicks on rows once at the list instead of allocating a
 	// menuPress closure for every mounted row.
-	c.e.x(el.id).menuPress = func(target nodeID) {
+	c.e.x(el.id).moreOf().menuPress = func(target nodeID) {
 		r := l.v.rowOfNode(target)
 		if r == nil {
 			return
@@ -326,7 +327,7 @@ func newList[T any, K comparable](c *Context, key func(T) K, style, rowStyle sty
 		if e := c.e; !e.x(el.id).keepFocusIn && !e.within(e.focused, el.id) {
 			e.setFocus(el.id, false)
 		}
-		if rx := c.e.ext[r.node]; rx != nil && rx.menuPress != nil {
+		if rx := c.e.ext[r.node]; rx != nil && rx.more.menuPress != nil {
 			return
 		}
 		i, ok := l.v.current(r)
@@ -344,7 +345,7 @@ func newList[T any, K comparable](c *Context, key func(T) K, style, rowStyle sty
 		l.focus.Set(on || l.keep)
 	})
 	el.OnKey(func(k KeyEvent) bool {
-		if c.e.focused != el.id && c.e.editor() != nil {
+		if c.e.focused != el.id && c.e.editor() != nil || c.e.clicksInside(el.id, k) {
 			return false
 		}
 		if k.Mods == 0 && (k.Key == KeyF2 || k.Key == KeyEnter && macKeys) && l.editChosen() {
@@ -399,7 +400,7 @@ func chosenRowMenu(e *engine, focused nodeID) (nodeID, Point) {
 			if e.n(at).flags&(flagDisabled|flagRemoved|flagHidden) != 0 {
 				continue
 			}
-			if x := e.ext[at]; x != nil && x.onMenu != nil {
+			if x := e.ext[at]; x != nil && x.more.onMenu != nil {
 				r := e.absRect(row)
 				p := Point{r.X, r.Y + r.H}
 				if e.rtlAt(row) {
@@ -446,7 +447,7 @@ func (l *ListElement[T, K]) mountRow(r *vrow[T, K]) {
 	if l.takesPresses() || l.editors != nil {
 		x := e.x(id)
 		x.fingerPans = true
-		x.onPointer = func(ev PointerEvent) {
+		x.moreOf().onPointer = func(ev PointerEvent) {
 			// The items may have changed since the rows were placed: the row
 			// is its item's, wherever it went.
 			i, ok := l.v.current(r)
@@ -554,7 +555,7 @@ func (l *ListElement[T, K]) setItems(list []T) {
 	l.items = list
 	l.v.setItems(len(list))
 	x := l.c.e.x(l.id)
-	x.setSize = len(list)
+	x.accOf().setSize = len(list)
 }
 
 // itemsHaveRevision reports whether the collection's items are supplied
@@ -619,7 +620,7 @@ func (l *ListElement[T, K]) MoveAnimation(a Animation) *ListElement[T, K] {
 // EstimatedRowHeight is how high the list takes rows it has not measured
 // to be, until it has measured some: the height of a typical row.
 func (l *ListElement[T, K]) EstimatedRowHeight(h float32) *ListElement[T, K] {
-	l.v.hs.def, l.v.hs.hasDef = float64(h), true
+	l.v.hs.def, l.v.hs.hasDef = float64(h), h > 0
 	return l
 }
 

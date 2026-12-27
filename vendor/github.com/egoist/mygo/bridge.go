@@ -25,14 +25,15 @@ import (
 // window's pages.
 func (w *Window) bridgeScript() string {
 	return bridge.Script(bridge.Config{
-		Platform: jsPlatform(),
-		WindowID: w.top().id, // the window a web view is in
-		Version:  Version,
-		Secret:   w.secret,
-		Locale:   App.Locale(),
-		Dir:      appDir(),
-		Fit:      w.fitLimits(),
-		IPC:      ipcConfig(),
+		Platform:    jsPlatform(),
+		WindowID:    w.top().id, // the window a web view is in
+		Version:     Version,
+		Secret:      w.secret,
+		RuntimeName: w.runtimeName,
+		Locale:      App.Locale(),
+		Dir:         appDir(),
+		Fit:         w.fitLimits(),
+		IPC:         ipcConfig(),
 	})
 }
 
@@ -404,11 +405,7 @@ func (w *Window) handleMessage(msg string) {
 		// the reply is of no use to it.
 		w.cancelCall(m.ID, m.K)
 	case "dom-ready":
-		w.outMu.Lock()
-		w.domReady = true
-		w.outbox = append(w.outbox, w.held...)
-		w.held = nil
-		w.outMu.Unlock()
+		w.releaseHeld()
 		// The script at document start may tell a later page the room of
 		// the controls before a change.
 		w.sendTitleBar()
