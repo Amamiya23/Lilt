@@ -431,20 +431,25 @@ func (a *app) nowPlayingBody(track func() *qqmusic.Track, selectedPane func() in
 				})
 			})
 			// Borrow space from the track title's bottom margin to clear the quality badge.
-			a.npRise(a.scrubber(&a.npScrub, white.Alpha(0.18), white.Alpha(0.9), 16), 2).
+			bar, shown, previewing := a.scrubberWithClock(&a.npScrub, white.Alpha(0.18), white.Alpha(0.9), 16, position)
+			a.npRise(bar, 2).
 				Style(mygostyle.When(a.wavyProgress, mygostyle.Margin(-5, 0, 5, 0)))
 			a.npRise(ui.Row().Style(mygostyle.Height(16), mygostyle.Align(mygostyle.Center)), 2).Children(func() {
-				ui.Text(func() string { return clock(position.Get()) }).Style(mygostyle.FontSize(11), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(white.Alpha(0.5)))
+				ui.Text(func() string { return clock(shown()) }).Style(mygostyle.FontSize(11), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(func() mygostyle.Color {
+					if previewing() {
+						return white.Alpha(0.9)
+					}
+					return white.Alpha(0.5)
+				}))
 				ui.Spacer()
 				ui.DynamicOn(func() *qqmusic.Stream { a.viewRevision(); return pl.Stream() }, qualityBadge)
 				ui.Spacer()
 				ui.Text(func() string {
 					a.viewRevision()
-					pos := position.Get()
 					if pl.Loading() {
 						return "正在缓冲…"
 					}
-					return "-" + clock(pl.Duration()-pos)
+					return clock(pl.Duration())
 				}).Style(mygostyle.FontSize(11), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(white.Alpha(0.5)))
 			})
 			a.npRise(ui.Box().Style(mygostyle.Margin(14, 0, 18, 0)), 3).Children(func() {
@@ -787,7 +792,8 @@ func (a *app) stageBar(tr *qqmusic.Track, art *artwork) {
 	pl := a.pl
 	position := a.playbackPosition()
 	ui.Column().Style(mygostyle.Padding(0, 48, 28, 48), mygostyle.Gap(10)).Children(func() {
-		a.npRise(a.scrubber(&a.npScrub, white.Alpha(0.18), white.Alpha(0.9), 14), 2)
+		bar, shown, previewing := a.scrubberWithClock(&a.npScrub, white.Alpha(0.18), white.Alpha(0.9), 14, position)
+		a.npRise(bar, 2)
 		ui.Row().Style(mygostyle.Gap(14), mygostyle.Align(mygostyle.Center)).Children(func() {
 			ui.Row().Style(mygostyle.Grow(1), mygostyle.Basis(0), mygostyle.MinWidth(0), mygostyle.Gap(12), mygostyle.Align(mygostyle.Center)).Children(func() {
 				if bmp := bitmap(art); bmp != nil {
@@ -808,8 +814,13 @@ func (a *app) stageBar(tr *qqmusic.Track, art *artwork) {
 			})
 			a.npRise(ui.Row(), 3).Children(func() { a.transport(white, white.Alpha(0.42), white, 22, mediaSurface) })
 			a.npRise(ui.Row().Style(mygostyle.Grow(1), mygostyle.Basis(0), mygostyle.MinWidth(0), mygostyle.Justify(mygostyle.End)), 4).Children(func() {
-				ui.Text(func() string { a.viewRevision(); return clock(position.Get()) + " / " + clock(pl.Duration()) }).
-					Style(mygostyle.FontSize(11.5), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(white.Alpha(0.5)))
+				ui.Text(func() string { a.viewRevision(); return clock(shown()) + " / " + clock(pl.Duration()) }).
+					Style(mygostyle.FontSize(11.5), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(func() mygostyle.Color {
+						if previewing() {
+							return white.Alpha(0.9)
+						}
+						return white.Alpha(0.5)
+					}))
 			})
 		})
 	})
