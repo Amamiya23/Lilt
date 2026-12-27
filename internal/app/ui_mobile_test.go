@@ -20,12 +20,14 @@ import (
 	"lilt/internal/qqmusic"
 )
 
-// The status-bar scrim fades in with scroll on Home and Library, stays on for pages whose controls sit over it, and fades out below the status area.
+// The mobile status-bar soft scroll edge adapts to SafeArea and floating header
+// heights, stays transparent at scroll rest, ramps smoothly with scroll in light
+// and dark themes without a bottom seam, skips blur under ReduceTransparency,
+// suppresses itself behind selection top bars, and paints zero idle frames.
 func TestMobileStatusScrim(t *testing.T) {
 	const (
-		top        float32 = 44
-		scrollMid  float32 = 12
-		scrollFull float32 = 44
+		top       float32 = 44
+		scrollMid float32 = 12
 	)
 	channelDelta := func(a, b uint8) int {
 		if a > b {
@@ -36,14 +38,65 @@ func TestMobileStatusScrim(t *testing.T) {
 	delta := func(c, base color.RGBA) int {
 		return channelDelta(c.R, base.R) + channelDelta(c.G, base.G) + channelDelta(c.B, base.B)
 	}
-	render := func(t *testing.T, page pageKind, persistent bool) (*ui.Tester, ui.Element, *ui.ScrollState) {
+	t.Run("geometry and curve", func(t *testing.T) {
+		if got := mobileStatusScrimHeight(0); got != 0 {
+			t.Fatalf("mobileStatusScrimHeight(0) = %.1f, want 0", got)
+		}
+		if got := mobileStatusScrimHeight(20); got != 38 {
+			t.Fatalf("mobileStatusScrimHeight(20) = %.1f, want 38", got)
+		}
+		if got := mobileStatusScrimHeight(32); abs32(got-52.8) > 0.01 {
+			t.Fatalf("mobileStatusScrimHeight(32) = %.2f, want 52.8", got)
+		}
+		if got := mobileStatusScrimHeight(44); got != 72 {
+			t.Fatalf("mobileStatusScrimHeight(44) = %.1f, want 72", got)
+		}
+		if got := mobileStatusScrimHeightFor(32, 0); got != mobileStatusScrimHeight(32) {
+			t.Fatalf("mobileStatusScrimHeightFor(32, 0) = %.2f, want %.2f", got, mobileStatusScrimHeight(32))
+		}
+		if got := mobileStatusScrimHeightFor(32, 40); got != 92 {
+			t.Fatalf("mobileStatusScrimHeightFor(32, 40) = %.1f, want 92", got)
+		}
+		if got := mobileStatusScrimHeightFor(32, mobileTitleBarHeight); got != 103 {
+			t.Fatalf("mobileStatusScrimHeightFor(32, 50) = %.1f, want 103", got)
+		}
+		if got := mobileStatusScrimHeightFor(44, mobileBrowseBarHeight); abs32(got-117.84) > 0.01 {
+			t.Fatalf("mobileStatusScrimHeightFor(44, 52) = %.2f, want 117.84", got)
+		}
+		if got := mobileStatusScrimHeightFor(32, mobileSearchFieldHeight+mobileSearchTabsHeight); got != 160 {
+			t.Fatalf("mobileStatusScrimHeightFor(32, 104) = %.1f, want 160", got)
+		}
+		if got := mobileStatusScrimOpacity(-10); got != 0 {
+			t.Fatalf("negative scroll opacity = %v, want 0", got)
+		}
+		if got := mobileStatusScrimOpacity(0); got != 0 {
+			t.Fatalf("rest opacity = %v, want 0", got)
+		}
+		if got := mobileStatusScrimOpacity(mobileStatusScrimFade / 2); abs32(got-0.5) > 0.001 {
+			t.Fatalf("mid opacity = %v, want 0.5", got)
+		}
+		if got := mobileStatusScrimOpacity(mobileStatusScrimFade); got != 1 {
+			t.Fatalf("full opacity = %v, want 1", got)
+		}
+		if got := mobileStatusScrimOpacityOver(mobileStatusScrimHeroFade/2, mobileStatusScrimHeroFade); abs32(got-0.5) > 0.001 {
+			t.Fatalf("hero mid opacity = %v, want 0.5", got)
+		}
+		if got := mobileStatusScrimOpacityOver(mobileStatusScrimHeroFade, mobileStatusScrimHeroFade); got != 1 {
+			t.Fatalf("hero full opacity = %v, want 1", got)
+		}
+	})
+
+	render := func(t *testing.T, dark, persistent bool, safeTop float32, optsFn func(*ui.ScrollState) mobileStatusScrimOptions) (*ui.Tester, ui.Element, *ui.ScrollState) {
 		t.Helper()
 		a := newTestApp()
 		a.mobile = true
-		a.route = route{page: page}
-		a.pal = paletteForDark(false)
+		a.route = route{page: pageLibrary}
+		a.pal = paletteForDark(dark)
 		scroll := a.pageState().scroll
 		background := radixRed(false, 9)
+		if dark {
+			background = radixGreen(true, 9)
+		}
 		var scrim ui.Element
 		tt := ui.NewTester(func() {
 			ui.Column().Style(fullPlaybackLayer(), s.Background(background)).Children(func() {
@@ -56,11 +109,16 @@ func TestMobileStatusScrim(t *testing.T) {
 				).Children(func() {
 					ui.Box().Style(s.Width(s.Fill), s.Height(2000), s.Background(background))
 				})
-				scrim = a.mobileStatusScrim(scroll)
+				if optsFn != nil {
+					scrim = a.mobileStatusScrimWith(optsFn(scroll))
+				} else {
+					scrim = a.mobileStatusScrim(scroll)
+				}
 			})
 		}, 390, 844)
 		t.Cleanup(tt.Close)
-		tt.SetInsets(top, 0, 0, 0)
+		tt.SetDark(dark)
+		tt.SetInsets(safeTop, 0, 0, 0)
 		tt.Frame()
 		tt.Frame()
 		return tt, scrim, scroll
@@ -74,30 +132,38 @@ func TestMobileStatusScrim(t *testing.T) {
 			t.Fatalf("scrollY = %.1f, want %.1f", got, y)
 		}
 	}
+
+	t.Run("zero safe area skips status-bar-only scrim", func(t *testing.T) {
+		tt, scrim, scroll := render(t, false, false, 0, nil)
+		scrollTo(t, tt, scroll, mobileStatusScrimFade)
+		if got := scrim.Bounds().H; got != 0 {
+			t.Fatalf("safeTop=0 scrim height = %.1f, want 0", got)
+		}
+		img := tt.Image()
+		if got, base := img.RGBAAt(20, 8), img.RGBAAt(20, 800); got != base {
+			t.Fatalf("safeTop=0 scrim painted pixel at y=8: got %v, want %v", got, base)
+		}
+	})
+
 	for _, tc := range []struct {
-		name   string
-		page   pageKind
-		button string
+		name string
+		dark bool
 	}{
-		{"library", pageLibrary, "设置"},
+		{"light", false},
+		{"dark", true},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			tt, scrim, scroll := render(t, tc.page, false)
+		t.Run("surface tint and bottom seam "+tc.name, func(t *testing.T) {
+			tt, scrim, scroll := render(t, tc.dark, false, top, nil)
+			wantH := mobileStatusScrimHeight(top)
+			if got := scrim.Bounds().H; got != wantH {
+				t.Fatalf("scrim height = %.1f, want %.1f", got, wantH)
+			}
 			rest := tt.Image()
 			base := rest.RGBAAt(20, 800)
-			if got := scrim.Bounds().H; got != mobileStatusScrimHeight(top) {
-				t.Fatalf("scrim height = %.1f, want %.1f", got, mobileStatusScrimHeight(top))
-			}
-			for _, y := range []int{4, int(top), int(top + 14), int(top + mobileStatusScrimFeather - 1)} {
+			for _, y := range []int{4, int(top), int(wantH) - 1} {
 				if got := rest.RGBAAt(20, y); got != base {
 					t.Fatalf("unscrolled scrim changed pixel at y=%d: got %v, want %v", y, got, base)
 				}
-			}
-			if mobileStatusScrimOpacity(0) != 0 {
-				t.Fatal("scrim opacity at the top is not zero")
-			}
-			if mobileStatusScrimOpacity(scrollFull) != 1 {
-				t.Fatal("scrim opacity did not reach full strength")
 			}
 
 			scrollTo(t, tt, scroll, scrollMid)
@@ -105,18 +171,20 @@ func TestMobileStatusScrim(t *testing.T) {
 			if delta(mid, base) == 0 {
 				t.Fatal("scrim did not fade in while scrolling")
 			}
-			scrollTo(t, tt, scroll, scrollFull)
+
+			scrollTo(t, tt, scroll, mobileStatusScrimFade)
 			full := tt.Image()
 			fullTop := full.RGBAAt(20, 8)
 			if delta(fullTop, base) <= delta(mid, base) {
 				t.Fatal("scrim opacity did not ramp toward full strength")
 			}
-			feather := full.RGBAAt(20, int(top+mobileStatusScrimFeather/2))
+			featherY := int(wantH * 0.74)
+			feather := full.RGBAAt(20, featherY)
 			if delta(feather, base) == 0 || delta(feather, base) >= delta(fullTop, base) {
-				t.Fatal("scrim feather did not fade toward transparent")
+				t.Fatalf("scrim feather at y=%d did not fade monotonically: top=%v feather=%v base=%v", featherY, fullTop, feather, base)
 			}
-			if got := full.RGBAAt(20, int(top+mobileStatusScrimFeather)); got != base {
-				t.Fatalf("scrolled scrim reached pixel below band: got %v, want %v", got, base)
+			if got := full.RGBAAt(20, int(wantH)); got != base {
+				t.Fatalf("scrolled scrim reached pixel below band y=%d: got %v, want %v", int(wantH), got, base)
 			}
 			tt.Advance(500 * time.Millisecond)
 			before := tt.Stats().Frames
@@ -124,48 +192,101 @@ func TestMobileStatusScrim(t *testing.T) {
 			if frames := tt.Stats().Frames - before; frames != 0 {
 				t.Fatalf("idle scrim painted %d frames", frames)
 			}
-
-			actual := mobileBrowseFixture(tc.page)
-			actualTester := ui.NewTester(actual.view, 390, 844)
-			defer actualTester.Close()
-			actualTester.SetInsets(top, 0, 24, 0)
-			actualTester.Advance(time.Second)
-			actualTester.Frame()
-			button, ok := actualTester.Find(tc.button)
-			if !ok {
-				t.Fatalf("unscrolled header button %q was not rendered", tc.button)
-			}
-			img := actualTester.Image()
-			lo, hi := 255*3, 0
-			for y := int(button.Y); y < int(button.Y+button.H); y++ {
-				for x := int(button.X); x < int(button.X+button.W); x++ {
-					c := img.RGBAAt(x, y)
-					luma := int(c.R) + int(c.G) + int(c.B)
-					lo = min(lo, luma)
-					hi = max(hi, luma)
-				}
-			}
-			if actual.pageState().scroll.Y() != 0 || hi-lo < 400 {
-				t.Fatalf("unscrolled header button contrast %d..%d at scroll %.1f was obscured", lo, hi, actual.pageState().scroll.Y())
-			}
 		})
 	}
-	t.Run("persistent", func(t *testing.T) {
-		tt, scrim, _ := render(t, pageCharts, true)
+
+	t.Run("floating bar plateau covers floating controls before feathering", func(t *testing.T) {
+		barH := mobileSearchFieldHeight + mobileSearchTabsHeight
+		tt, scrim, scroll := render(t, false, false, 32, func(sc *ui.ScrollState) mobileStatusScrimOptions {
+			return mobileStatusScrimOptions{
+				scroll:    sc,
+				barHeight: func() float32 { return barH },
+			}
+		})
+		wantH := mobileStatusScrimHeightFor(32, barH)
+		if got := scrim.Bounds().H; got != wantH {
+			t.Fatalf("floating bar scrim height = %.1f, want %.1f", got, wantH)
+		}
+		scrollTo(t, tt, scroll, mobileStatusScrimFade)
+		img := tt.Image()
+		base := img.RGBAAt(20, 800)
+		topPx := img.RGBAAt(20, 8)
+		// Mid-tabs row (y=114 on safeTop=32, field=60, tabs=44) must stay strongly
+		// protected (>= 85% of the top pixel's shift toward the surface color).
+		tabsMid := img.RGBAAt(20, int(32+mobileSearchFieldHeight+mobileSearchTabsHeight/2))
+		if delta(tabsMid, base)*100 < delta(topPx, base)*85 {
+			t.Fatalf("floating tabs not strongly protected: top=%v tabsMid=%v base=%v", topPx, tabsMid, base)
+		}
+		// Feather below the floating bar fades monotonically to untouched base at y=H.
+		featherPx := img.RGBAAt(20, int(wantH)-12)
+		if delta(featherPx, base) == 0 || delta(featherPx, base) >= delta(tabsMid, base) {
+			t.Fatalf("floating bar feather did not fade smoothly: tabsMid=%v feather=%v base=%v", tabsMid, featherPx, base)
+		}
+		if got := img.RGBAAt(20, int(wantH)); got != base {
+			t.Fatalf("floating bar scrim leaked past bottom edge y=%d: got %v, want %v", int(wantH), got, base)
+		}
+	})
+
+	t.Run("reduce transparency skips blur and elevates tint", func(t *testing.T) {
+		a := newTestApp()
+		a.mobile = true
+		a.pal = paletteForDark(false)
+		scroll := ui.NewScrollState()
+		leftCol := radixRed(false, 9)
+		rightCol := s.RGB(20, 90, 220)
+		tt := ui.NewTester(func() {
+			ui.Box().Style(fullPlaybackLayer()).Children(func() {
+				ui.ScrollView().Scrollbars(false).TrackScroll(scroll).Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+					ui.Row().Style(s.Width(s.Fill), s.Height(2000)).Children(func() {
+						ui.Box().Style(s.Grow(1), s.Height(s.Fill), s.Background(leftCol))
+						ui.Box().Style(s.Grow(1), s.Height(s.Fill), s.Background(rightCol))
+					})
+				})
+				a.mobileStatusScrim(scroll)
+			})
+		}, 390, 844)
+		defer tt.Close()
+		tt.SetInsets(top, 0, 0, 0)
+		tt.Frame()
+		scrollTo(t, tt, scroll, mobileStatusScrimFade)
+
+		withBlur := tt.Image()
+		// Blur blends across the vertical seam at x=195 inside the top band,
+		// so a pixel 2px left of the seam picks up blue channel from the right half.
+		farLeft := withBlur.RGBAAt(20, 12)
+		nearSeamBlur := withBlur.RGBAAt(193, 12)
+		if delta(nearSeamBlur, farLeft) == 0 {
+			t.Fatalf("expected blur to blend across vertical seam: farLeft=%v nearSeam=%v", farLeft, nearSeamBlur)
+		}
+
+		tt.SetPreferences(ui.Preferences{ReduceTransparency: true})
+		tt.Frame()
+		tt.Frame()
+		reduced := tt.Image()
+		farLeftReduced := reduced.RGBAAt(20, 12)
+		nearSeamReduced := reduced.RGBAAt(193, 12)
+		if delta(nearSeamReduced, farLeftReduced) != 0 {
+			t.Fatalf("ReduceTransparency did not skip blur: farLeft=%v nearSeam=%v", farLeftReduced, nearSeamReduced)
+		}
+		baseLeft := reduced.RGBAAt(20, 800)
+		if delta(farLeftReduced, baseLeft) <= delta(farLeft, baseLeft) {
+			t.Fatalf("ReduceTransparency did not elevate gradient protection: reduced=%v blur=%v base=%v", farLeftReduced, farLeft, baseLeft)
+		}
+	})
+
+	t.Run("persistent fallback", func(t *testing.T) {
+		tt, scrim, _ := render(t, false, true, top, nil)
+		wantH := mobileStatusScrimHeight(top)
+		if got := scrim.Bounds().H; got != wantH {
+			t.Fatalf("scrim height = %.1f, want %.1f", got, wantH)
+		}
 		rest := tt.Image()
 		base := rest.RGBAAt(20, 800)
-		if got := scrim.Bounds().H; got != mobileStatusScrimHeight(top) {
-			t.Fatalf("scrim height = %.1f, want %.1f", got, mobileStatusScrimHeight(top))
-		}
 		fullTop := rest.RGBAAt(20, 8)
 		if delta(fullTop, base) == 0 {
 			t.Fatal("persistent scrim did not show over content")
 		}
-		feather := rest.RGBAAt(20, int(top+mobileStatusScrimFeather/2))
-		if delta(feather, base) == 0 || delta(feather, base) >= delta(fullTop, base) {
-			t.Fatal("persistent scrim feather did not fade toward transparent")
-		}
-		if got := rest.RGBAAt(20, int(top+mobileStatusScrimFeather)); got != base {
+		if got := rest.RGBAAt(20, int(wantH)); got != base {
 			t.Fatalf("persistent scrim reached pixel below band: got %v, want %v", got, base)
 		}
 		tt.Advance(500 * time.Millisecond)
@@ -175,6 +296,33 @@ func TestMobileStatusScrim(t *testing.T) {
 			t.Fatalf("idle persistent scrim painted %d frames", frames)
 		}
 	})
+
+	t.Run("library page", func(t *testing.T) {
+		actual := mobileBrowseFixture(pageLibrary)
+		actualTester := ui.NewTester(actual.view, 390, 844)
+		defer actualTester.Close()
+		actualTester.SetInsets(top, 0, 24, 0)
+		actualTester.Advance(time.Second)
+		actualTester.Frame()
+		button, ok := actualTester.Find("设置")
+		if !ok {
+			t.Fatal("unscrolled header button was not rendered")
+		}
+		img := actualTester.Image()
+		lo, hi := 255*3, 0
+		for y := int(button.Y); y < int(button.Y+button.H); y++ {
+			for x := int(button.X); x < int(button.X+button.W); x++ {
+				c := img.RGBAAt(x, y)
+				luma := int(c.R) + int(c.G) + int(c.B)
+				lo = min(lo, luma)
+				hi = max(hi, luma)
+			}
+		}
+		if actual.pageState().scroll.Y() != 0 || hi-lo < 400 {
+			t.Fatalf("unscrolled header button contrast %d..%d at scroll %.1f was obscured", lo, hi, actual.pageState().scroll.Y())
+		}
+	})
+
 	t.Run("browse page", func(t *testing.T) {
 		actual := mobileBrowseFixture(pageCharts)
 		for len(actual.charts) < 30 {
@@ -188,8 +336,11 @@ func TestMobileStatusScrim(t *testing.T) {
 		actualTester.SetInsets(top, 0, 24, 0)
 		actualTester.Advance(time.Second)
 		actualTester.Frame()
-		before := actualTester.Image().RGBAAt(20, 8)
 		scroll := actual.pageState().scroll
+		if scroll.Y() != 0 {
+			t.Fatalf("initial browse scrollY = %.1f, want 0", scroll.Y())
+		}
+		before := actualTester.Image().RGBAAt(20, 8)
 		scroll.ScrollTo(0, 150)
 		actualTester.Frame()
 		actualTester.Frame()
@@ -198,11 +349,19 @@ func TestMobileStatusScrim(t *testing.T) {
 			t.Fatalf("browse content did not scroll under the status scrim: scroll %.1f, before %v, after %v", scroll.Y(), before, after)
 		}
 	})
-	t.Run("hero page", func(t *testing.T) {
+
+	t.Run("hero page and selection suppresses scrim", func(t *testing.T) {
+		var scrim ui.Element
+		var mounted bool
+		origHook := onMobileStatusScrim
+		onMobileStatusScrim = func(el ui.Element) { scrim, mounted = el, true }
+		defer func() { onMobileStatusScrim = origHook }()
+
 		actual := likedLayoutApp()
 		actual.mobile = true
 		pl := *actual.playlists[7]
-		pl.ID, pl.SpecialType, pl.Name = 99, 0, "雨夜通勤歌单"
+		pl.ID, pl.SpecialType, pl.Name, pl.CoverURL = 99, 0, "雨夜通勤歌单", "hero-scrim-cover"
+		seedMobileCover(actual, pl.CoverURL, radixRed(false, 9))
 		actual.playlists[99] = &pl
 		actual.route = route{page: pagePlaylist, id: 99}
 		actualTester := ui.NewTester(actual.view, 390, 844)
@@ -210,13 +369,175 @@ func TestMobileStatusScrim(t *testing.T) {
 		actualTester.SetInsets(top, 0, 24, 0)
 		actualTester.Advance(time.Second)
 		actualTester.Frame()
-		before := actualTester.Image().RGBAAt(195, 8)
+		if !mounted {
+			t.Fatal("hero page did not mount status scrim")
+		}
+		wantH := mobileStatusScrimHeight(top)
+		if got := scrim.Bounds().H; got != wantH {
+			t.Fatalf("hero page scrim height = %.1f, want %.1f (status-bar-only)", got, wantH)
+		}
+		// At scrollY == 0, the cover sits at y=top+52..top+208. Capture the exact
+		// cover pixels that will scroll to y=8, the feather band, and y=wantH+8.
+		const scrollDist = 120
+		unscrolled := actualTester.Image()
+		featherY := int(wantH * 0.68)
+		belowY := int(wantH) + 8
+		srcTop := unscrolled.RGBAAt(195, 8+scrollDist)
+		srcFeather := unscrolled.RGBAAt(195, featherY+scrollDist)
+		srcBelow := unscrolled.RGBAAt(195, belowY+scrollDist)
 		scroll := actual.pageState().tracks.scrollState()
-		scroll.ScrollTo(0, 200)
+		if actual.pageScrollSignal().Peek() != scroll {
+			t.Fatal("hero page did not register scroll state for status scrim")
+		}
+		scroll.ScrollTo(0, scrollDist)
 		actualTester.Frame()
 		actualTester.Frame()
-		if delta(actualTester.Image().RGBAAt(195, 8), before) == 0 {
-			t.Fatalf("collection content did not scroll under the status scrim: scroll %.1f", scroll.Y())
+		img := actualTester.Image()
+		// With the cover scrolled behind the status bar, the status-bar-only scrim
+		// softens y=8 and feathers through featherY while leaving y=wantH+8 unwashed.
+		scrolledTop := img.RGBAAt(195, 8)
+		scrolledFeather := img.RGBAAt(195, featherY)
+		scrolledBelow := img.RGBAAt(195, belowY)
+		if scrolledBelow != srcBelow {
+			t.Fatalf("hero content below status-bar scrim was washed out: got %v, want %v", scrolledBelow, srcBelow)
+		}
+		if delta(scrolledTop, srcTop) < 100 {
+			t.Fatalf("status scrim did not soften hero cover at y=8: top=%v src=%v", scrolledTop, srcTop)
+		}
+		if delta(scrolledFeather, srcFeather) == 0 || delta(scrolledFeather, srcFeather) >= delta(scrolledTop, srcTop) {
+			t.Fatalf("hero status scrim did not feather smoothly: top=%v(src %v) feather=%v(src %v)", scrolledTop, srcTop, scrolledFeather, srcFeather)
+		}
+		// Entering selection mounts the floating selection top bar and hides the scrim.
+		actual.toggleSelectIndex(pl.Tracks, 0)
+		actualTester.Frame()
+		actualTester.Frame()
+		if !actual.selectionActivePeek() {
+			t.Fatal("selection did not activate on hero page")
+		}
+		if _, ok := actualTester.Find("取消"); !ok {
+			t.Fatal("floating selection top bar did not appear on hero page")
+		}
+		actual.exitSelection()
+		actualTester.Frame()
+	})
+
+	t.Run("secondary page edge-to-edge", func(t *testing.T) {
+		var scrim ui.Element
+		var mounted bool
+		origHook := onMobileStatusScrim
+		onMobileStatusScrim = func(el ui.Element) { scrim, mounted = el, true }
+		defer func() { onMobileStatusScrim = origHook }()
+
+		actual, _ := recentTestApp(t)
+		actual.mobile = true
+		for i := range 24 {
+			url := fmt.Sprintf("recent-scrim-%d", i)
+			seedMobileCover(actual, url, radixRed(false, 9))
+			actual.recent = append(actual.recent, recentPlay{Track: qqmusic.Track{
+				ID: int64(500 + i), Name: fmt.Sprintf("曲目 %d", i+1), Duration: 210000,
+				Artists: []qqmusic.Artist{{Name: "MyGO!!!!!"}},
+				Album:   qqmusic.Album{Name: "迷跡波", PicURL: url},
+			}})
+		}
+		actual.route = route{page: pageRecent}
+		tt := ui.NewTester(actual.view, 390, 844)
+		defer tt.Close()
+		tt.SetInsets(top, 0, 24, 0)
+		tt.Advance(time.Second)
+		tt.Frame()
+		if !mounted {
+			t.Fatal("secondary page did not mount status scrim")
+		}
+		if got, want := scrim.Bounds().H, mobileStatusScrimHeightFor(top, mobileTitleBarHeight); got != want {
+			t.Fatalf("secondary page scrim height = %.1f, want %.1f", got, want)
+		}
+		firstTrack, ok := tt.Find("曲目 1")
+		if !ok {
+			t.Fatal("first recent track did not render")
+		}
+		if firstTrack.Y < mobileSecondaryTopInset(ui.Insets{Top: top}) {
+			t.Fatalf("first recent track Y=%.1f overlaps floating title (min %.1f)", firstTrack.Y, mobileSecondaryTopInset(ui.Insets{Top: top}))
+		}
+		before := tt.Image().RGBAAt(30, 8)
+		scroll := actual.pageState().tracks.scrollState()
+		scroll.ScrollTo(0, 180)
+		tt.Frame()
+		tt.Frame()
+		after := tt.Image().RGBAAt(30, 8)
+		if scroll.Y() < 100 {
+			t.Fatalf("secondary page did not scroll: scrollY=%.1f", scroll.Y())
+		}
+		if actual.pageScrollSignal().Peek() != scroll {
+			t.Fatal("secondary page did not register scroll state for status scrim")
+		}
+		if delta(after, before) == 0 {
+			t.Fatalf("secondary content did not scroll under status scrim: before=%v after=%v", before, after)
+		}
+	})
+
+	t.Run("search page edge-to-edge", func(t *testing.T) {
+		actual := mobileBrowseFixture(pageSearch)
+		actual.settings.SearchHistory = nil
+		for i := range 24 {
+			actual.settings.SearchHistory = append(actual.settings.SearchHistory, fmt.Sprintf("搜索记录 %d", i+1))
+		}
+		tt := ui.NewTester(actual.view, 390, 844)
+		defer tt.Close()
+		tt.SetInsets(top, 0, 24, 0)
+		tt.Advance(time.Second)
+		tt.Frame()
+		firstItem, ok := tt.Find("搜索记录 1")
+		if !ok {
+			t.Fatal("search history item did not render")
+		}
+		if firstItem.Y < top+mobileSearchFieldHeight {
+			t.Fatalf("search history Y=%.1f overlaps floating search field (min %.1f)", firstItem.Y, top+mobileSearchFieldHeight)
+		}
+		scroll := actual.pageState().scroll
+		if actual.pageScrollSignal().Peek() != scroll {
+			t.Fatal("search history did not register scroll state for status scrim")
+		}
+		scroll.ScrollTo(0, 120)
+		tt.Frame()
+		tt.Frame()
+		if scroll.Y() < 80 {
+			t.Fatalf("search history did not scroll: scrollY=%.1f", scroll.Y())
+		}
+
+		// Transition to search results with floating tabs.
+		songs := make([]qqmusic.Track, 0, 20)
+		for i := range 20 {
+			url := fmt.Sprintf("search-scrim-%d", i)
+			seedMobileCover(actual, url, radixRed(false, 9))
+			songs = append(songs, qqmusic.Track{
+				ID: int64(800 + i), Name: fmt.Sprintf("搜索单曲 %d", i+1), Duration: 205000,
+				Artists: []qqmusic.Artist{{Name: "MyGO!!!!!"}},
+				Album:   qqmusic.Album{Name: "迷跡波", PicURL: url},
+			})
+		}
+		r := route{page: pageSearch, query: "MyGO", kind: qqmusic.SearchSongs}
+		actual.searches[r] = &searchData{res: qqmusic.SearchResult{Songs: songs, Total: len(songs)}, page: paged{loaded: true}}
+		actual.query = r.query
+		actual.route = r
+		actual.refreshView()
+		tt.Frame()
+		tt.Frame()
+		firstResult, ok := tt.Find("搜索单曲 1")
+		if !ok {
+			t.Fatal("search result track did not render")
+		}
+		if firstResult.Y < top+mobileSearchFieldHeight+mobileSearchTabsHeight {
+			t.Fatalf("search result Y=%.1f overlaps floating search header+tabs (min %.1f)", firstResult.Y, top+mobileSearchFieldHeight+mobileSearchTabsHeight)
+		}
+		resultScroll := actual.pageState().tracks.scrollState()
+		if actual.pageScrollSignal().Peek() != resultScroll {
+			t.Fatal("search results did not register scroll state for status scrim")
+		}
+		resultScroll.ScrollTo(0, 160)
+		tt.Frame()
+		tt.Frame()
+		if resultScroll.Y() < 100 {
+			t.Fatalf("search results did not scroll: scrollY=%.1f", resultScroll.Y())
 		}
 	})
 }

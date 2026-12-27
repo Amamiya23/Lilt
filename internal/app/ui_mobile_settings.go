@@ -151,6 +151,7 @@ func (a *app) mobileSettings() {
 	p, cfg := a.pal, &a.settings
 	safe := ui.Current().SafeArea()
 	state := a.pageState().scroll
+	a.setPageScroll(state)
 	confirmClear := ui.NewSignal(false)
 	ui.DialogBase(confirmClear, func(backdrop, panel ui.Element) {
 		closeDialog := func() { confirmClear.Set(false) }

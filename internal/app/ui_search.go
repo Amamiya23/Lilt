@@ -538,7 +538,6 @@ func (a *app) searchPage() {
 			a.mobileSearchSuggestions()
 			return
 		}
-		a.mobileSearchTabs()
 		a.searchBody()
 		return
 	}

@@ -11,9 +11,13 @@ import (
 
 func (a *app) mobilePurchasedPage() {
 	if a.profile == nil {
+		safe := ui.Current().SafeArea()
 		ui.Column().Style(
 			s.Grow(1), s.MinHeight(0), s.Justify(s.Center),
-			s.Padding(0, 24, a.mobileBottomInset()+24, 24),
+			s.Dynamic(func() s.Attr {
+				in := safe.Get()
+				return s.Padding(mobileSecondaryTopInset(in), 24, a.mobileBottomInset()+in.Bottom+24, 24)
+			}),
 		).Children(func() {
 			a.mobileEmptyState(iconPurchased, "登录后查看已购音乐", "", func() {
 				pillButton(nil, "登录 QQ 音乐", a.pal.accent, a.pal.onAccent).Style(

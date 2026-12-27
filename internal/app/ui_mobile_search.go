@@ -344,10 +344,10 @@ func mobileSuggestText(text, query string, medium bool, accent s.Color) ui.Eleme
 // suggestion mode is active, laying a unified, typography-first list inline in
 // the page so online candidates and playlist matches share one calm visual weight.
 func (a *app) mobileSearchSuggestions() {
-	a.setPageScroll(nil)
 	p := a.pal
 	view := a.suggestionView()
 	if view.query == "" {
+		a.setPageScroll(nil)
 		return
 	}
 	if view.fresh && !view.loading && !view.failed {
@@ -360,6 +360,7 @@ func (a *app) mobileSearchSuggestions() {
 		a.mobileSuggest.scroll = ui.NewScrollState()
 	}
 	scroll := a.mobileSuggest.scroll
+	a.setPageScroll(scroll)
 	ui.Watch(scroll.Y, func(y, prev float32) {
 		if abs32(y-prev) > 1 && a.mobileSuggest.focused && a.mobileSuggest.hi < 0 {
 			a.mobileBlurSearch()
@@ -424,7 +425,8 @@ func (a *app) mobileSearchSuggestions() {
 	ui.ScrollView().Key("mobile-search-suggestions").KeepFocus().TrackScroll(scroll).Scrollbars(false).Style(
 		s.Grow(1), s.MinHeight(0),
 		s.Dynamic(func() s.Attr {
-			return s.Padding(0, 8, safe.Get().Bottom+16, 8)
+			in := safe.Get()
+			return s.Padding(in.Top+mobileSearchFieldHeight+4, 8, in.Bottom+16, 8)
 		}),
 	).Children(func() {
 		itemButton("query", "搜索“"+q+"”", mobileSuggestActionHeight, 8, func() {
@@ -503,6 +505,78 @@ func (a *app) mobileSearchSuggestions() {
 					},
 				)
 			}
+		}
+	})
+}
+
+// mobileSearchHistory renders recent and hot searches edge-to-edge beneath the
+// floating search field and registers its scroll state with the page scrim.
+func (a *app) mobileSearchHistory() {
+	p := a.pal
+	history := a.settings.SearchHistory
+	hot := a.hotSearches.items
+	if len(hot) > 20 {
+		hot = hot[:20]
+	}
+	if len(history) == 0 && len(hot) == 0 {
+		a.setPageScroll(nil)
+		return
+	}
+	both := len(history) > 0 && len(hot) > 0
+	isHot := len(history) == 0 || both && a.hotSearches.selected
+	state := a.pageState().scroll
+	if isHot {
+		if a.hotSearches.scroll == nil {
+			a.hotSearches.scroll = ui.NewScrollState()
+		}
+		state = a.hotSearches.scroll
+	}
+	a.setPageScroll(state)
+	safe := ui.Current().SafeArea()
+	ui.ScrollView().Key(state).TrackScroll(state).Scrollbars(false).Style(
+		s.Grow(1), s.MinHeight(0),
+		s.Dynamic(func() s.Attr {
+			in := safe.Get()
+			bottom := a.mobileBottomInset() + in.Bottom
+			if a.mobileSearchActive() {
+				bottom = in.Bottom + 16
+			}
+			return s.Padding(in.Top+mobileSearchFieldHeight+8, 12, bottom, 12)
+		}),
+	).Children(func() {
+		ui.Row().Style(s.Height(46), s.Align(s.Center), s.Padding(0, 8, 0, 12), s.Gap(6)).Children(func() {
+			if both {
+				for i, label := range []string{"最近搜索", "热门搜索"} {
+					hotTab := i == 1
+					selected := hotTab == isHot
+					b := ui.ButtonBase().Label(label).AccessSelected(selected).Style(s.Padding(7, 13), s.Radius(16), s.TextColor(p.muted), s.Hover(s.Background(p.hover)))
+					if selected {
+						b.Style(s.Background(p.accent.Alpha(.12)), s.TextColor(radixGreen(p.dark, 11)))
+					}
+					b.OnClick(a.action(func() { a.hotSearches.selected = hotTab })).Children(func() {
+						ui.Text(label).Style(s.FontSize(14), s.FontWeight(600))
+					})
+				}
+			} else {
+				title := "最近搜索"
+				if isHot {
+					title = "热门搜索"
+				}
+				ui.Text(title).Style(s.FontSize(18), s.FontWeight(600))
+			}
+			if !isHot {
+				ui.Box().Style(s.Grow(1))
+				ui.ButtonBase().Label("清空搜索历史").Style(s.Width(29), s.Height(29), s.Align(s.Center), s.Justify(s.Center)).
+					OnClick(a.action(a.clearSearchHistory)).Children(func() {
+					ui.Text("清空").Style(s.TextColor(p.muted), s.FontSize(13))
+				})
+			}
+		})
+		noop := func(ui.Element) {}
+		if isHot {
+			a.hotSearchRows(hot, false, noop)
+		} else {
+			a.recentSearchRows(history, noop)
 		}
 	})
 }

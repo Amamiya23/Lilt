@@ -217,3 +217,133 @@ func addMobileFrameDownload(t *testing.T, a *app, id int64, name, cover string, 
 		t.Fatal(err)
 	}
 }
+
+// Render top vs scrolled mobile soft scroll edge states across Home, Browse,
+// Hero, Secondary and Search in both appearances with realistic safe insets.
+func TestMobileScrimFrames(t *testing.T) {
+	dir := os.Getenv("NM_FRAMES")
+	if dir == "" {
+		t.Skip("set NM_FRAMES to inspect mobile scrim frames")
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tints := []s.Color{
+		s.RGB(62, 112, 148), s.RGB(196, 112, 92), s.RGB(88, 148, 118),
+		s.RGB(162, 106, 168), s.RGB(206, 156, 82), s.RGB(82, 136, 174),
+	}
+	capture := func(name string, dark bool, build func(*testing.T) (*app, func(*ui.Tester))) {
+		t.Helper()
+		suffix := "-light"
+		if dark {
+			suffix = "-dark"
+		}
+		t.Run(name+suffix, func(t *testing.T) {
+			a, scroll := build(t)
+			tt := ui.NewTester(a.view, 390, 844)
+			defer tt.Close()
+			tt.SetInsets(32, 0, 24, 0)
+			tt.SetDark(dark)
+			tt.Advance(time.Second)
+			tt.Frame()
+			if scroll != nil {
+				scroll(tt)
+				tt.Frame()
+				tt.Frame()
+			}
+			saveSettingsFrame(t, "mobile-scrim-"+name+suffix+".png", tt)
+		})
+	}
+	for _, dark := range []bool{false, true} {
+		capture("home-scrolled", dark, func(t *testing.T) (*app, func(*ui.Tester)) {
+			a := mobileBrowseFixture(pageHome)
+			return a, func(*ui.Tester) { a.pageState().scroll.ScrollTo(0, 140) }
+		})
+		capture("charts-top", dark, func(t *testing.T) (*app, func(*ui.Tester)) {
+			a := mobileBrowseFixture(pageCharts)
+			return a, nil
+		})
+		capture("charts-scrolled", dark, func(t *testing.T) (*app, func(*ui.Tester)) {
+			a := mobileBrowseFixture(pageCharts)
+			for len(a.charts) < 24 {
+				c := a.charts[len(a.charts)%6]
+				c.ID += int64(len(a.charts)) * 10
+				a.charts = append(a.charts, c)
+			}
+			return a, func(*ui.Tester) { a.pageState().scroll.ScrollTo(0, 140) }
+		})
+		capture("hero-top", dark, func(t *testing.T) (*app, func(*ui.Tester)) {
+			a := likedAlbumsApp()
+			a.mobile = true
+			tracks := make([]qqmusic.Track, 0, 16)
+			for i := range 16 {
+				url := fmt.Sprintf("scrim-hero-track-%d", i)
+				seedMobileCover(a, url, tints[i%len(tints)])
+				tracks = append(tracks, qqmusic.Track{
+					ID: int64(400 + i), Name: fmt.Sprintf("春日影 %d", i+1), Duration: 215000,
+					Artists: []qqmusic.Artist{{Name: "MyGO!!!!!"}},
+					Album:   qqmusic.Album{Name: "迷跡波", PicURL: url},
+				})
+			}
+			pl := qqmusic.Playlist{ID: 91, Name: "雨夜通勤歌单", CoverURL: "scrim-hero-cover", TrackCount: len(tracks), Tracks: tracks}
+			pl.Creator.Nickname = "Amamiya"
+			seedMobileCover(a, pl.CoverURL, s.RGB(62, 110, 148))
+			a.playlists[pl.ID] = &pl
+			a.route = route{page: pagePlaylist, id: pl.ID}
+			return a, nil
+		})
+		capture("hero-scrolled", dark, func(t *testing.T) (*app, func(*ui.Tester)) {
+			a := likedAlbumsApp()
+			a.mobile = true
+			tracks := make([]qqmusic.Track, 0, 16)
+			for i := range 16 {
+				url := fmt.Sprintf("scrim-hero-track-%d", i)
+				seedMobileCover(a, url, tints[i%len(tints)])
+				tracks = append(tracks, qqmusic.Track{
+					ID: int64(400 + i), Name: fmt.Sprintf("春日影 %d", i+1), Duration: 215000,
+					Artists: []qqmusic.Artist{{Name: "MyGO!!!!!"}},
+					Album:   qqmusic.Album{Name: "迷跡波", PicURL: url},
+				})
+			}
+			pl := qqmusic.Playlist{ID: 91, Name: "雨夜通勤歌单", CoverURL: "scrim-hero-cover", TrackCount: len(tracks), Tracks: tracks}
+			pl.Creator.Nickname = "Amamiya"
+			seedMobileCover(a, pl.CoverURL, s.RGB(62, 110, 148))
+			a.playlists[pl.ID] = &pl
+			a.route = route{page: pagePlaylist, id: pl.ID}
+			return a, func(*ui.Tester) { a.pageState().tracks.scrollState().ScrollTo(0, 220) }
+		})
+		capture("recent-scrolled", dark, func(t *testing.T) (*app, func(*ui.Tester)) {
+			a, _ := recentTestApp(t)
+			a.mobile = true
+			for i := range 16 {
+				url := fmt.Sprintf("scrim-recent-%d", i)
+				seedMobileCover(a, url, tints[i%len(tints)])
+				a.recent = append(a.recent, recentPlay{Track: qqmusic.Track{
+					ID: int64(500 + i), Name: fmt.Sprintf("迷星叫 %d", i+1), Duration: 215000,
+					Artists: []qqmusic.Artist{{Name: "MyGO!!!!!"}},
+					Album:   qqmusic.Album{Name: "迷跡波", PicURL: url},
+				}})
+			}
+			a.route = route{page: pageRecent}
+			return a, func(*ui.Tester) { a.pageState().tracks.scrollState().ScrollTo(0, 160) }
+		})
+		capture("search-scrolled", dark, func(t *testing.T) (*app, func(*ui.Tester)) {
+			a := mobileBrowseFixture(pageSearch)
+			songs := make([]qqmusic.Track, 0, 16)
+			for i := range 16 {
+				url := fmt.Sprintf("scrim-search-%d", i)
+				seedMobileCover(a, url, tints[i%len(tints)])
+				songs = append(songs, qqmusic.Track{
+					ID: int64(600 + i), Name: fmt.Sprintf("碧天伴走 %d", i+1), Duration: 210000,
+					Artists: []qqmusic.Artist{{Name: "MyGO!!!!!"}},
+					Album:   qqmusic.Album{Name: "迷跡波", PicURL: url},
+				})
+			}
+			r := route{page: pageSearch, query: "MyGO", kind: qqmusic.SearchSongs}
+			a.searches[r] = &searchData{res: qqmusic.SearchResult{Songs: songs, Total: len(songs)}, page: paged{loaded: true}}
+			a.query = r.query
+			a.route = r
+			return a, func(*ui.Tester) { a.pageState().tracks.scrollState().ScrollTo(0, 160) }
+		})
+	}
+}
