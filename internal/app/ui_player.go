@@ -123,17 +123,28 @@ func (a *app) scrubberWithClock(st *scrubState, track, fill style.Color, height 
 		FocusRingOffset(0).FocusRingColor(fill).Label("播放进度")
 	feedback := a.sliderFeedback(s, st.surface)
 	hoverFrac := ui.NewSignal[float32](-1)
+	var hoverPoint ui.Point
+	var hoverBounds ui.Rect
 	updateHover := func(x, y float32) {
 		r := s.LayoutBounds()
-		if y < 0 || y > r.H || x < 0 || x > r.W {
+		if pl.Duration() <= 0 || y < 0 || y > r.H || x < 0 || x > r.W {
 			hoverFrac.Set(-1)
 			return
 		}
+		hoverBounds = s.Bounds()
+		hoverPoint.X, hoverPoint.Y = s.LocalToWindow(x, y)
 		hoverFrac.Set(clamp01(x / max(r.W, 1)))
 	}
-	s.OnPointerMove(func(x, y float32) {
-		if pl.Duration() > 0 {
+	s.OnPointerMove(updateHover)
+	// Layout can move the bar under a stationary pointer without a move event.
+	ui.AfterFrame(func() {
+		if hoverFrac.Peek() < 0 || s.Bounds() == hoverBounds {
+			return
+		}
+		if x, y, ok := s.WindowToLocal(hoverPoint.X, hoverPoint.Y); ok {
 			updateHover(x, y)
+		} else {
+			hoverFrac.Set(-1)
 		}
 	})
 	ui.Watch(feedback.hover.Get, func(in, _ bool) {
@@ -141,18 +152,22 @@ func (a *app) scrubberWithClock(st *scrubState, track, fill style.Color, height 
 			hoverFrac.Set(-1)
 		}
 	})
-	seek := func() { pl.Seek(secs(min(value.Peek(), max(0, pl.Duration().Seconds()-1)))) }
+	// Preview the same target we can commit without advancing to the next track.
+	target := func(seconds float64) time.Duration {
+		return secs(min(seconds, max(0, pl.Duration().Seconds()-1)))
+	}
+	seek := func() { pl.Seek(target(value.Peek())) }
 	s.OnPointer(func(ev ui.PointerEvent) {
 		switch ev.Kind {
 		case ui.PointerPress:
 			if ev.Button == 0 {
 				st.active, st.held = true, true
-				if ev.Pointer != ui.PointerTouch && pl.Duration() > 0 {
+				if ev.Pointer != ui.PointerTouch {
 					updateHover(ev.X, ev.Y)
 				}
 			}
 		case ui.PointerMove:
-			if st.held && ev.Pointer != ui.PointerTouch && pl.Duration() > 0 {
+			if st.held && ev.Pointer != ui.PointerTouch {
 				updateHover(ev.X, ev.Y)
 			}
 		case ui.PointerRelease:
@@ -171,6 +186,8 @@ func (a *app) scrubberWithClock(st *scrubState, track, fill style.Color, height 
 	})
 	s.OnChange(func() {
 		if !feedback.dragging.Peek() {
+			// Keyboard seeks take precedence until the pointer moves again.
+			hoverFrac.Set(-1)
 			seek()
 		}
 	})
@@ -223,13 +240,14 @@ func (a *app) scrubberWithClock(st *scrubState, track, fill style.Color, height 
 	})
 	shown := func() time.Duration {
 		if feedback.dragging.Get() {
-			return secs(value.Get())
+			a.viewRevision()
+			return target(value.Get())
 		}
 		if feedback.hover.Get() {
 			if frac := hoverFrac.Get(); frac >= 0 {
 				a.viewRevision()
 				if dur := pl.Duration().Seconds(); dur > 0 {
-					return secs(float64(frac) * dur)
+					return target(float64(frac) * dur)
 				}
 			}
 		}

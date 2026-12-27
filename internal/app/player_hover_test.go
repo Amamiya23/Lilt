@@ -36,6 +36,79 @@ func playerHoverApp() *app {
 	return a
 }
 
+// A stationary pointer used to hide keyboard seeks and keep the old preview after a resize.
+func TestScrubHoverPreview(t *testing.T) {
+	a := playerHoverApp()
+	tt := ui.NewTester(a.view, 1200, 800)
+	defer tt.Close()
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	tt.Advance(time.Second)
+	bar := find(t, tt, "播放进度")
+	p := bar.Center()
+	tt.MoveTo(p)
+	tt.Frame()
+	if !tt.HasExactText("2:08") || a.pl.Position() != 24*time.Second {
+		t.Fatal("hover did not preview the midpoint without seeking")
+	}
+	tt.Resize(1376, 800)
+	tt.Advance(time.Second)
+	bar = find(t, tt, "播放进度")
+	want := secs(float64((p.X-bar.X)/bar.W) * a.pl.Duration().Seconds())
+	if !tt.HasExactText(clock(want)) {
+		t.Errorf("preview did not follow the resized bar to %v", want)
+	}
+	tt.Press(p, 0)
+	tt.Release(p)
+	tt.Frame()
+	if a.pl.Position() != want {
+		t.Fatalf("click sought to %v, want %v", a.pl.Position(), want)
+	}
+	tt.Key(0, ui.KeyRight)
+	tt.Frame()
+	if pos := a.pl.Position(); pos <= want || !tt.HasExactText(clock(pos)) {
+		t.Errorf("keyboard seek to %v was hidden by the hover preview", pos)
+	}
+	tt.MoveTo(bar.Center())
+	tt.Frame()
+	if !tt.HasExactText("2:08") {
+		t.Error("moving the pointer did not resume preview")
+	}
+	tt.MoveTo(ui.Point{X: bar.X, Y: bar.Y - 20})
+	tt.Frame()
+	if !tt.HasExactText(clock(a.pl.Position())) {
+		t.Error("leaving the bar did not restore the playback time")
+	}
+}
+
+// Hover and drag used to preview the full duration even though seeking stops one second earlier.
+func TestScrubPreviewAtEnd(t *testing.T) {
+	a := playerHoverApp()
+	tt := ui.NewTester(func() {
+		bar, shown := a.scrubberWithPosition(&a.barScrub, white, white, 16)
+		bar.Style(s.Width(400))
+		ui.Text(func() string { return clock(shown()) })
+	}, 400, 48)
+	defer tt.Close()
+	bar := find(t, tt, "播放进度")
+	p := ui.Point{X: bar.X + bar.W - 0.5, Y: bar.Center().Y}
+	want := a.pl.Duration() - time.Second
+	tt.MoveTo(p)
+	tt.Frame()
+	if !tt.HasExactText(clock(want)) {
+		t.Error("hover preview exceeded the last seekable position")
+	}
+	tt.Press(p, 0)
+	tt.Frame()
+	if !tt.HasExactText(clock(want)) || a.pl.Position() != 24*time.Second {
+		t.Error("drag did not preview the last seekable position without seeking")
+	}
+	tt.Release(p)
+	tt.Frame()
+	if a.pl.Position() != want || !tt.HasExactText(clock(want)) {
+		t.Error("released position and preview disagree")
+	}
+}
+
 // The volume speaker keeps its popover open after the pointer leaves, closes on explicit dismissal, and adjusts volume by wheel without opening it.
 func TestPlayerVolumePopoverInteraction(t *testing.T) {
 	a := playerHoverApp()
