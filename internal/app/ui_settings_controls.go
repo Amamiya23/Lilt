@@ -1,6 +1,7 @@
 package app
 
 import (
+	"runtime"
 	"time"
 
 	"github.com/egoist/mygo/style"
@@ -174,7 +175,19 @@ func settingSelect(value *string, options []string) ui.Element {
 	if p.dark {
 		popupBg, popupBorder, itemFocusBg, popupShadow = radixSage(true, 3), radixSage(true, 6), radixSage(true, 5), settingPopupShadowDark
 	}
+	const gap = 4
 	sel.Popup(func(panel ui.Element) {
+		// EdgeMargin would also push the menu away from the trigger's right edge.
+		// Limit its height to the larger usable side and let SelectBase flip it.
+		if runtime.GOOS != "darwin" {
+			c := ui.Current()
+			panel.Style(style.MaxHeight(func() style.Length {
+				r := sel.Trigger.Bounds()
+				above := r.Y - topBarFor(c)
+				below := c.Size().Get().Height - r.Y - r.H
+				return style.Px(max(above, below) - 2*gap)
+			}))
+		}
 		panel.Style(
 			style.Width(settingSelectPopupWidth(options, sel.Trigger.Bounds().W)),
 			style.Origin(0.85, 0),
@@ -228,6 +241,6 @@ func settingSelect(value *string, options []string) ui.Element {
 				})
 			}
 		})
-	}, ui.Placement{Side: ui.SideBottom, Align: style.End, Offset: 4})
+	}, ui.Placement{Side: ui.SideBottom, Align: style.End, Offset: gap})
 	return sel.Trigger.OnChange(func() { *value = selected.Peek() })
 }

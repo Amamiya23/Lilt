@@ -317,6 +317,34 @@ func TestSettingsSelectMotion(t *testing.T) {
 	}
 }
 
+// The long font menu used to open upward into the window buttons.
+func TestSettingsSelectAvoidsTitleBar(t *testing.T) {
+	if runtime.GOOS == "darwin" {
+		t.Skip("settings use a separate native window")
+	}
+	options := make([]string, 30)
+	for i := range options {
+		options[i] = fmt.Sprintf("Font %d", i)
+	}
+	value := options[0]
+	tt := ui.NewTester(func() {
+		ui.Row().Style(style.Justify(style.End), style.Padding(390, 24, 0, 0)).Children(func() {
+			settingSelect(&value, options).Label("选择歌词字体")
+		})
+	}, 680, 720)
+	tt.Frame()
+	if err := tt.Click("选择歌词字体"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(400 * time.Millisecond)
+	trigger, _ := tt.Find("选择歌词字体")
+	list, ok := tt.AccessByRole(ui.RoleList, "")
+	b := list.Bounds
+	if !ok || b.Y < buttonsHeight || b.H <= 0 || b.Y+b.H > trigger.Y || b.X+b.W != trigger.X+trigger.W {
+		t.Fatalf("menu %v, trigger %v, title bar height %d", b, trigger, buttonsHeight)
+	}
+}
+
 // Save open settings menus in both themes for visual inspection.
 func TestSettingsSelectFrames(t *testing.T) {
 	if os.Getenv("NM_FRAMES") == "" {
