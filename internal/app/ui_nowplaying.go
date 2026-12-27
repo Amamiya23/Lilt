@@ -973,7 +973,7 @@ func (a *app) lyricsPaneIn(tr *qqmusic.Track, w, h float32, coverTop func() floa
 					return linesStyle{
 						font: a.originalLyricsFont(lang, font), translationFont: font, lang: lang,
 						size: size, translationSize: 17 * size / lyricsFontSizeDefault,
-						weight: 700, translationWeight: 400, lineHeight: 1.25,
+						weight: 700, translationWeight: 500, lineHeight: 1.25,
 					}
 				}, nil, nil, browseActive)
 			})
