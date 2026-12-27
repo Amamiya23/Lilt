@@ -47,8 +47,11 @@ type sharedDevice struct {
 	lease                      *device.Lease // nil for Frames, which own the native objects
 	// refs counts the renderers holding the device, and idle those of
 	// them that trimmed and drew nothing since (Renderer.TrimIdle), under
-	// devices' lock.
-	refs, idle int
+	// devices' lock. own marks a dedicated device not registered in devices,
+	// and foreign marks the shared device for windows reparented into
+	// another process (such as Explorer's taskbar).
+	refs, idle   int
+	own, foreign bool
 
 	vs, ps, layout                             uintptr
 	blend, holeBlend, overBlend, overHoleBlend uintptr
@@ -60,9 +63,13 @@ type sharedDevice struct {
 
 // devices holds the device new renderers share, nil before the first or
 // after the last renderer released it, or when it was found removed.
+// foreign is a separate shared device for windows reparented into another
+// process so their DirectComposition presents do not stall the main
+// immediate context.
 var devices struct {
 	sync.Mutex
 	current *sharedDevice
+	foreign *sharedDevice
 }
 
 // errDeviceReplaced is Render's error for a renderer whose device another
@@ -246,6 +253,42 @@ func ownDevice() (*sharedDevice, error) {
 		return nil, err
 	}
 	d.refs = 1
+	d.own = true
+	return d, nil
+}
+
+// acquireForeignDevice returns a shared device dedicated to windows whose
+// top-level root belongs to another process (e.g. a taskbar child inside
+// Explorer), keeping their DirectComposition submits off the main device's
+// immediate context.
+func acquireForeignDevice() (*sharedDevice, error) {
+	devices.Lock()
+	defer devices.Unlock()
+	d := devices.foreign
+	if d != nil && deviceRemoved(d) {
+		devices.foreign, d = nil, nil
+	}
+	if d != nil && d.warp {
+		if dev, ctx, err := device.NewOnGPU(); err == nil {
+			if n, err := newSharedDevice(dev, ctx, false, nil); err == nil {
+				n.foreign = true
+				devices.foreign, d = n, n
+			}
+		}
+	}
+	if d == nil {
+		dev, ctx, warp, err := device.New()
+		if err != nil {
+			return nil, err
+		}
+		d, err = newSharedDevice(dev, ctx, warp, nil)
+		if err != nil {
+			return nil, err
+		}
+		d.foreign = true
+		devices.foreign = d
+	}
+	d.refs++
 	return d, nil
 }
 
@@ -258,6 +301,9 @@ func releaseDevice(d *sharedDevice) {
 	}
 	if devices.current == d {
 		devices.current = nil
+	}
+	if devices.foreign == d {
+		devices.foreign = nil
 	}
 	d.free()
 }
@@ -293,8 +339,14 @@ func (d *sharedDevice) trim() {
 
 // replaced reports whether renderers made now share another device than d.
 func (d *sharedDevice) replaced() bool {
+	if d.own {
+		return false
+	}
 	devices.Lock()
 	defer devices.Unlock()
+	if d.foreign {
+		return devices.foreign != d
+	}
 	return devices.current != d || d.lease.Replaced()
 }
 

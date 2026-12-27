@@ -38,6 +38,8 @@ var (
 	procSetTimer                    = user32.NewProc("SetTimer")
 	procKillTimer                   = user32.NewProc("KillTimer")
 	procInvalidateRect              = user32.NewProc("InvalidateRect")
+	procGetAncestor                 = user32.NewProc("GetAncestor")
+	procGetWindowThreadProcessId    = user32.NewProc("GetWindowThreadProcessId")
 )
 
 var procDCompositionCreateDevice = syscall.NewLazyDLL(device.SystemDir() + `\dcomp.dll`).NewProc("DCompositionCreateDevice")
@@ -512,18 +514,43 @@ func New(hwnd uintptr) (*Renderer, error) { return newRenderer(hwnd, false, fals
 // through DirectComposition, premultiplied by their alpha, over what is
 // behind the window's content: in a window without a redirection bitmap
 // (WS_EX_NOREDIRECTIONBITMAP), its system backdrop, as Mica.
-func NewComposed(hwnd uintptr) (*Renderer, error) { return newRenderer(hwnd, true, false) }
+func NewComposed(hwnd uintptr) (*Renderer, error) {
+	return newRendererWith(hwnd, true, isForeignRoot(hwnd), false)
+}
+
+// isForeignRoot reports whether hwnd is parented under a top-level window
+// owned by another process (such as Explorer's taskbar).
+func isForeignRoot(hwnd uintptr) bool {
+	if hwnd == 0 {
+		return false
+	}
+	const gaRoot = 2
+	root, _, _ := procGetAncestor.Call(hwnd, gaRoot)
+	if root == 0 {
+		return false
+	}
+	var pid uint32
+	procGetWindowThreadProcessId.Call(root, uintptr(unsafe.Pointer(&pid)))
+	return pid != 0 && int(pid) != os.Getpid()
+}
 
 // newRenderer creates a renderer of hwnd, on the device renderers share,
 // or on one of its own when own (ownDevice).
 func newRenderer(hwnd uintptr, composed, own bool) (*Renderer, error) {
+	return newRendererWith(hwnd, composed, false, own)
+}
+
+func newRendererWith(hwnd uintptr, composed, foreign, own bool) (*Renderer, error) {
 	if hwnd == 0 {
 		return nil, errors.New("d3d11: no window")
 	}
 	r := &Renderer{hwnd: hwnd, composed: composed, uncapped: pacing.Uncapped, images: map[uint64]*texture{}}
 	acquire := acquireDevice
-	if own {
+	switch {
+	case own:
 		acquire = ownDevice
+	case foreign:
+		acquire = acquireForeignDevice
 	}
 	d, err := acquire()
 	if err != nil {

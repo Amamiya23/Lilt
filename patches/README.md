@@ -23,7 +23,7 @@ go run ./scripts/vendor-patches apply   # 重建整个 vendor，应用补丁并�
 | `mygo-v1.0.0-beta.15-linux-layer-drag.patch` | 以 GTK 4 提供的显示器逻辑坐标约束面板拖动，并在显示器几何变化后通知应用。 |
 | `mygo-v1.0.0-beta.15-window-state-settle.patch` | 允许桌面歌词在移动或调宽停稳后保存窗口状态。 |
 | `mygo-v1.0.0-beta.15-desktop-audio.patch` | 保留原采样率、可选预热、尾音排空及重开、ALSA 回退、暂停旧曲隔离、终止性 Shutdown、WSOLA 输出率步进，以及桌面高负载抗卡顿（Windows WASAPI MMCSS 实时线程优先级、事件驱动默认设备变更检测、免 `Gosched` 写入、无锁 `Position`/`Playing` 与 2 秒高优先级解码缓冲）。 |
-| `mygo-v1.0.0-beta.15-render-resource-lifetime.patch` | 跨开关复用闲置遮罩，为固定坐标裁剪保留可复用尺寸，让 D3D11、GL、Metal 和 Vulkan 清理退场的临时纹理及离屏层，并在 Windows D3D11 闲置或遮挡时回收离屏纹理、画布、临时模糊目标、闲置 CPU 遮罩并调用 `IDXGIDevice3::Trim`；闲置清理保留最新帧图片纹理以避免恢复窗口时同步重解码。 |
+| `mygo-v1.0.0-beta.15-render-resource-lifetime.patch` | 跨开关复用闲置遮罩，为固定坐标裁剪保留可复用尺寸，让 D3D11、GL、Metal 和 Vulkan 清理退场的临时纹理及离屏层，在 Windows D3D11 闲置或遮挡时回收离屏纹理、画布、临时模糊目标、闲置 CPU 遮罩并调用 `IDXGIDevice3::Trim`（保留最新帧图片纹理以避免恢复窗口时同步重解码），并为跨进程父窗口（如 Explorer 任务栏嵌入子窗口）的 DirectComposition 渲染器分配独立共享硬件 D3D11 设备以避免跨进程 `Present` 阻塞主窗口立即上下文。 |
 | `mygo-v1.0.0-beta.15-virtual-list-glide.patch` | 虚拟列表平滑定位以当前锚点行和典型行高计算位移，避免较高的表头行拉偏平均估算而导致滚动停在目标之外再跳回。 |
 | `mygo-v1.0.0-beta.15-windows-menu-min-width.patch` | Windows 11 自绘 Fluent 弹出菜单遵循 WinUI `FlyoutThemeMinWidth`（96 DIP），避免中文等短标签右键菜单缩成极窄长条（上游 PR [#4424](https://github.com/egoist/mygo/pull/4424)）。 |
 
@@ -187,6 +187,7 @@ Linux 歌词锁定直接调用 MyGo v0.8.3 的 `Window.SetIgnoreMouseEvents`，
 - 固定坐标、无图片或渐变遮罩的裁剪保留纹理尺寸供收起及下次展开复用；viewport 缩小时夹紧，精确形状缓存命中也检查 viewport。变换、透视及图片/渐变遮罩保留上游的四分之一收缩规则。
 - 生成的遮罩标记为 `Image.Transient`。D3D11、GL、Metal 和 Vulkan 四个 GPU 后端在完成构建、绘制或提交后释放退场的瞬态纹理和离屏资源。跳过重建的无变化帧保留当前资源，再次出现时可由 CPU 像素或 Canvas 场景恢复。
 - Windows D3D11 补充闲置与遮挡回收：上游 `TrimIdle` 释放图片、画布、临时模糊/背景抓屏目标、构建器与扩散状态并调用 `IDXGIDevice3::Trim`，本地变体保留最新帧图片纹理，避免恢复窗口时同步重解码封面；`SetOccluded(true)` 在最小化或隐藏至托盘时额外释放画布、字形 atlas GPU 副本与 diff 状态（同样保留当前帧图片）；常规 `sweep` 将离屏可恢复图片纹理限制在 32 MiB 以内。
+- Windows D3D11 跨进程嵌入窗口设备隔离：`NewComposed` 通过 `GetAncestor(hwnd, GA_ROOT)` 与 `GetWindowThreadProcessId` 检测顶层宿主进程，对挂载在外部进程下的子窗口（如嵌入 Explorer 任务栏的歌词/封面窗口）使用独立共享硬件设备 `acquireForeignDevice`，避免跨进程 DirectComposition `Present` 与主窗口共用 `ID3D11DeviceContext` 导致主窗口动画 `Flush` 阻塞。
 - 保留每 Builder 32 MiB 活跃期闲置 CPU 遮罩预算和普通图片原缓存策略，不新增 GPU 等待、不强制 GC、不修改动画或封面清晰度。瞬态遮罩间歇性退场后重现需要重新上传纹理。
 
 以下命令分别检查共享遮罩逻辑和 Windows D3D11 资源回收。
