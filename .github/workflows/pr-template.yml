@@ -1,0 +1,31 @@
+name: PR template
+
+on:
+  pull_request_target:
+    types: [opened, edited, reopened, synchronize, ready_for_review]
+  push:
+    branches: [main]
+    paths:
+      - .github/pull_request_template.md
+      - .github/scripts/*check_pr_template.py
+      - .github/workflows/pr-template.yml
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: PR template check
+    runs-on: ubuntu-latest
+    steps:
+      # Only use the trusted base revision, never code from the PR.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: .github
+      - name: Test template validation
+        run: python3 -m unittest discover -s .github/scripts -p test_check_pr_template.py
+      - name: Validate PR description
+        if: github.event_name == 'pull_request_target'
+        run: python3 .github/scripts/check_pr_template.py
