@@ -97,6 +97,9 @@ type node struct {
 	// glyphs take subpixels (Painter.opaque): what it painted is copied
 	// only on one again.
 	lcd bool
+	// holes is how many holes of web views were painted before it
+	// (Painter.holes), 255 for more.
+	holes uint8
 	// live says the node has a Pose or an Opacity of its own beyond its
 	// style's (Element.Pose, live.go): it paints what its motion state
 	// shows (paintStyle).
@@ -166,192 +169,69 @@ const (
 	paintKids
 )
 
-// nodeExt is what some nodes have: handlers, names and the state of
-// widgets.
+// nodeExt is the compact hot side-record for interactive, labelled, layered or
+// stateful nodes (128 bytes, ptrdata 88 bytes). Cold/rare groups live in lazy
+// sub-structs (scroll, acc, more) so common elements such as Button, Row and
+// layered-style boxes pay only 128 bytes instead of 704+.
 type nodeExt struct {
 	// layers are the layers of the app's style, a node's Style calls,
-	// where it has more than one (appLayers); appPing holds two hashOwn
-	// slots that mergeLayers ping-pongs between; layersQueued says a binding
-	// set one, which merge as the flush ends (queueLayer).
-	layers       []uint64
-	appPing      [2]uint32
-	layersQueued bool
+	// where it has more than one (appLayers).
+	layers []uint64
+	label  string
+	// onClick runs as the node is clicked, or activated from the keyboard.
+	onClick func()
+	// widget is the state of a widget, as a text input's editor.
+	widget any
+	// scroll holds scroll container and virtual layout state, allocated lazily.
+	scroll *scrollExt
+	// acc holds cold accessibility, ARIA, range, tooltip and placeholder state,
+	// allocated lazily.
+	acc *accessExt
+	// more holds rare handlers, draw callbacks, effects, motion, focus, inline
+	// text, themes and layout metadata, allocated lazily.
+	more *moreExt
 
-	// run is what a run of a RichText holds besides its text (kindRun).
-	run *runExt
+	// --- Non-pointer scalar fields (not scanned by GC) ---
 
-	label string
+	// appPing holds two hashOwn slots that mergeLayers ping-pongs between.
+	appPing [2]uint32
 	// labelBy counts the node's Label calls: a binding of one sets the
 	// label only while no later call has named the node.
 	labelBy uint32
-	// placeholderBy counts the node's Placeholder calls, as labelBy
-	// counts its Label calls: a binding of one shows its placeholder only
-	// while no later call has set another (#4146).
-	placeholderBy uint32
+	// states are the states a node tells beyond its flags (selected, expanded).
+	states platform.AccessStates
+	role   platform.AccessRole
+	// dir is the direction given to it (Element.Direction): 0 for that
+	// of its parent, 1 left to right, 2 right to left.
+	dir uint8
+	// layersQueued says a binding set one, which merge as the flush ends
+	// (queueLayer).
+	layersQueued bool
 	// named says the app gave label (Label, or a Field around the
 	// element), which a text input's placeholder then leaves.
 	named bool
-	role  platform.AccessRole
-	value string
-	// onClick runs as the node is clicked, or activated from the
-	// keyboard; onKey takes keys while it has the focus; onHover hears the
-	// pointer enter and leave it; onPointer hears presses, moves and
-	// releases on it; onPress hears a press on it begin and end.
-	onClick func()
-	onKey   func(KeyEvent) bool
-	// choose runs before onClick as the node is clicked: what choosing it
-	// does as an option of a combobox.
-	choose    func()
-	onHover   func(bool)
-	onPointer func(PointerEvent)
-	onPress   func(bool)
 	// fingerPans says onPointer only selects text, as a Selectable text's
 	// or container's does, chooses a list/table/grid row on press, or opens
 	// a menu button's menu as a mouse presses it: a finger pans over it
 	// rather than following it (touch.go), as before 1.0. Any other handler
 	// given it (OnPointer, Draggable) clears it.
 	fingerPans bool
-	// onMove hears the pointer move over it, not pressed.
-	onMove   func(x, y float32)
-	onFocus  func(bool)
-	onScroll func(dx, dy float32) bool
-	// onMenu opens the node's context menu at a point of the window;
-	// menuPress runs as a click opens one on the node or inside it, as a
-	// row of a collection is then chosen.
-	onMenu    func(at Point, keys bool)
-	menuPress func(target nodeID)
-	draw      func(p *Painter, r Rect)
-	drawOver  func(p *Painter, r Rect)
-	// scroll is the offset of a scroll container, content the size of what
-	// it scrolls.
-	scrollX, scrollY   float32
-	contentW, contentH float32
-	// scrollRTL says it scrolls sideways from the right, as laid out
-	// right to left last.
-	scrollRTL bool
-	// followEnd says it keeps its end in view as what it holds grows or
-	// it shrinks, while it shows its end (Element.FollowEnd); endY is as
-	// far as it scrolled down as last laid out, its end then.
-	followEnd bool
-	endY      float32
-	// appScroll says onScroll is the app's (OnScroll), in place of a
-	// list's own wheel, which the notches of a wheel then do not glide.
-	appScroll bool
-	// under is how far it goes on under the window's inset at the
-	// bottom, past where layout ended it (extendUnderBottom).
-	under float32
-	// underTop is how far it goes on under the window's inset at the
-	// top, past where layout started it (extendUnderTop).
-	underTop float32
 	// over says its toolbar hid the node, as it did not fit, or the
 	// lines of the text it is in cut it (inline.go), with flagHidden:
 	// they show it again, unless the app hid it since.
 	over bool
-	// bars is how its scroll bars show (scrollbar.go), nil as the theme
-	// says.
-	bars *barConf
-	// snap is where it rests, if it snaps (Element.ScrollSnap, snap.go).
-	snap *snapState
-	// rules are the lines drawn for it (Element.Dividers, Element.Debug,
-	// rules.go).
-	rules *nodeRules
-	// overX and overY move what it holds past its ends, as a finger pulls
-	// it there and it springs back (touch.go): its own offset, which
-	// clamping to its content leaves alone, and a virtual container's too.
-	overX, overY float32
-	// touch is what it does with fingers beyond presses (touch.go); fx
-	// the effect it paints through (Element.Effect, effect.go).
-	touch *touchExt
-	fx    any // *effectState, whose type apps without effects lack
-	// fading is the layer it paints into, faded with what is inside it
-	// (group.go), while that overlaps.
-	fading *effectState
-	// scales are the scales its text and its layer rasterized at, once
-	// a transform scaled them (rasterscale.go).
-	scales *scaleWatches
-	// mask masks it and what is inside it (Element.Mask, mask.go).
-	mask masker // *maskState
-	// owner is a Show's, For's or Dynamic's, whose nodes go with it.
-	owner *reactive.Owner
-	// widget is the state of a widget, as a text input's editor.
-	widget any
-	// scope is the selection of a Selectable container whose widget is
-	// another's, as a list's (a plain container's is its widget).
-	scope *selScope
-	// dir is the direction given to it (Element.Direction): 0 for that
-	// of its parent, 1 left to right, 2 right to left.
-	dir uint8
-	// checked and the range of a slider, for assistive technology.
-	min, max, now float64
-	// desc describes the node to assistive technology, as its tooltip;
 	// tipCut shows the node's text as its tooltip while it is cut
 	// (Element.TooltipTruncated).
-	desc   string
 	tipCut bool
-	// textCut is how its text is cut and spaced beyond its style
-	// (Element.TruncateMiddle, TruncateStart, PreserveSpaces).
-	textCut uint8
-	// flow indexes the children of a large monotonic flex container or
-	// group for O(log N) hit testing and paint culling (flowindex.go).
-	flow *flowIndex
-	// drawInk is what its Draw and DrawOver functions painted last,
-	// relative to its corner, and drawnInk tells that they painted it
-	// (paint_ink.go).
-	drawInk  Rect
-	drawnInk bool
-	// virt lays out the children of a flagVirtual node.
-	virt virtualLayout
-	// What assistive technology reads of a row of a collection: its
-	// place in its set and the set's size, its level in a tree; and the
-	// states a node tells beyond its flags (selected, expanded).
-	posInSet, setSize, level int
-	states                   platform.AccessStates
-	// motion is what the node's transitions show while they move
-	// (transition.go).
-	motion *motionState
-	// content is the element's ContentTransition (content.go).
-	content contentNode
-	// onTabIn runs as Tab or Shift+Tab (back) moves the focus to the
-	// node, as a web view's page then takes the keyboard; accessIn adds
-	// the nodes assistive technology finds in it beyond its children, as
-	// a web view's page, under the node at parent.
-	onTabIn  func(back bool)
-	accessIn func(t *platform.AccessTree, parent int)
-	// focus wakes what read whether the node has the focus, shows it or
-	// holds it (Element.Focused, FocusVisible, FocusWithin) as that
-	// changes: made as a binding or a memo first reads it (readFocus).
-	focus *reactive.Signal[int]
 	// keepFocus leaves the focus where it is for a press on the node, as
 	// on a token's remove button beside the field's input, which is no
 	// stop of Tab. keepFocusIn leaves it for a press on the node or on
 	// what is inside it (Element.KeepFocus). keepOpen leaves a menu open
 	// as the node, its item, is chosen (Element.KeepOpen).
 	keepFocus, keepFocusIn, keepOpen bool
-	// access tells assistive technology more of the node, after what the
-	// engine tells (Element.Access).
-	access func(n *platform.AccessNode)
-	// rel tells what names, describes and invalidates the node
-	// (Element.LabelledBy, Description, DescribedBy, Invalid,
-	// ErrorMessage: an *accessRel, which apps without them do not link).
-	rel accessDescriber
-	// props tells the states and properties the app gave it for
-	// assistive technology (Element.Expanded, Busy, Value and the others:
-	// an *accessProps, which apps without them do not link).
-	props propsTeller
-	// gone runs as the node leaves the window, for what the platform
-	// holds of it (a web view's place).
-	gone func()
-	// material fills the node in place of its background
-	// (Element.Material); paintStates says that what it paints read its
-	// hover or press (Painter.Hovered), which then repaint it.
-	material    Material
+	// paintStates says that what it paints read its hover or press
+	// (Painter.Hovered), which then repaint it.
 	paintStates bool
-	// rove marks a group whose members, the elements inside it that take
-	// the focus as they come and go, are one stop of Tab, and stop is the
-	// member Tab stops at: Tab passes the others, which take the focus
-	// from a press or the arrows, as ARIA's roving tab index (skipsTab).
-	rove roveKind
-	stop nodeID
 	// ignore lets the pointer and the keyboard through the node and what
 	// is inside it (IgnoreInput); accessHidden leaves them out of what
 	// assistive technology reads (AccessHidden), accessDisabled tells it
@@ -368,46 +248,232 @@ type nodeExt struct {
 	// pointerOnly says its presses are a gesture of the pointer alone,
 	// which assistive technology has no press of (Scrub).
 	control, pointerOnly bool
-	// lang is the language of the texts inside it (Lang).
-	lang string
-	// controls are the elements it controls, for assistive technology
-	// (Controls).
-	controls []Element
-	// inline is what a text holding elements lays out with (inline.go).
-	inline *inlineText
-	// childExit is where the children leaving go in place of their Exit
-	// (Element.ChildExit).
-	childExit func() cstyle
 	// noTab says Tab passes over the node, which takes the focus
-	// otherwise (TabStop(false)); group is how its arrows move the focus
-	// among the elements inside it, which are one stop of Tab
-	// (FocusGroup).
+	// otherwise (TabStop(false)).
 	noTab bool
-	group Orientation
-	// in is what fewer nodes do with input: hit tests, presses outside,
-	// focus leaving, observing, an *inputExt (inputmore.go) behind an
-	// interface, so that apps without them link none of it.
-	in inputTaker
-	// ring is how its focus ring shows (FocusRing, FocusRingOffset,
-	// FocusRingColor); undimmed keeps its opacity while it is disabled
-	// (DimDisabled(false)).
-	ring     *ringOpts
+	// undimmed keeps its opacity while it is disabled (DimDisabled(false)).
 	undimmed bool
-	// theme is the theme it and what is inside it show in (Themed).
-	theme *Theme
 	// zmode says its children painted in z order last (zorder.go).
 	zmode bool
 	// baseline says the node's baseline is its parent's, whatever its
 	// parent aligns by: a check box's label, beside its box.
 	baseline bool
-	// ownBaseline, when hasBaseline, is where the element's baseline is
-	// below its top (Element.Baseline).
-	ownBaseline float32
-	hasBaseline bool
+}
+
+// scrollExt holds scroll container and virtual layout state (lazily allocated).
+type scrollExt struct {
+	// bars is how its scroll bars show (scrollbar.go), nil as the theme
+	// says.
+	bars *barConf
+	// snap is where it rests, if it snaps (Element.ScrollSnap, snap.go).
+	snap     *snapState
+	onScroll func(dx, dy float32) bool
+	// virt lays out the children of a flagVirtual node.
+	virt virtualLayout
+
+	// scroll is the offset of a scroll container, content the size of what
+	// it scrolls.
+	scrollX, scrollY   float32
+	contentW, contentH float32
+	// endX is as far as it scrolled sideways from the right last; endY is
+	// as far as it scrolled down as last laid out, its end then.
+	endX, endY float32
+	// under is how far it goes on under the window's inset at the
+	// bottom, past where layout ended it (extendUnderBottom).
+	under float32
+	// underTop is how far it goes on under the window's inset at the
+	// top, past where layout started it (extendUnderTop).
+	underTop float32
+	// overX and overY move what it holds past its ends, as a finger pulls
+	// it there and it springs back (touch.go): its own offset, which
+	// clamping to its content leaves alone, and a virtual container's too.
+	overX, overY float32
+	// scrollsX and scrollsY say which ways it scrolled as laid out last.
+	scrollsX, scrollsY bool
+	// scrollRTL says it scrolls sideways from the right, as laid out
+	// right to left last.
+	scrollRTL bool
+	// followEnd says it keeps its end in view as what it holds grows or
+	// it shrinks, while it shows its end (Element.FollowEnd).
+	followEnd bool
+	// appScroll says onScroll is the app's (OnScroll), in place of a
+	// list's own wheel, which the notches of a wheel then do not glide.
+	appScroll bool
+}
+
+// accessExt holds cold accessibility, ARIA, range, tooltip and placeholder
+// state (lazily allocated).
+type accessExt struct {
+	value string
+	// desc describes the node to assistive technology, as its tooltip.
+	desc string
+	// lang is the language of the texts inside it (Lang).
+	lang string
+	// controls are the elements it controls, for assistive technology
+	// (Controls).
+	controls []Element
+	// accessIn adds the nodes assistive technology finds in it beyond its
+	// children, as a web view's page, under the node at parent.
+	accessIn func(t *platform.AccessTree, parent int)
+	// access tells assistive technology more of the node, after what the
+	// engine tells (Element.Access).
+	access func(n *platform.AccessNode)
+	// rel tells what names, describes and invalidates the node
+	// (Element.LabelledBy, Description, DescribedBy, Invalid,
+	// ErrorMessage: an *accessRel, which apps without them do not link).
+	rel accessDescriber
+	// props tells the states and properties the app gave it for
+	// assistive technology (Element.Expanded, Busy, Value and the others:
+	// an *accessProps, which apps without them do not link).
+	props propsTeller
 	// setPlaceholder shows a placeholder in a field of MyGo's own whose
 	// element is not the text input itself (Element.Placeholder): a
 	// TokenField, a MultiSelect, a ShortcutRecorder.
 	setPlaceholder func(string)
+
+	// checked and the range of a slider, for assistive technology.
+	min, max, now float64
+	// What assistive technology reads of a row of a collection: its
+	// place in its set and the set's size, its level in a tree.
+	posInSet, setSize, level int
+	// placeholderBy counts the node's Placeholder calls, as labelBy
+	// counts its Label calls.
+	placeholderBy uint32
+}
+
+// moreExt holds secondary handlers, custom draw, visual effects, motion,
+// focus, inline text, themes and rare layout metadata (lazily allocated).
+type moreExt struct {
+	// run is what a run of a RichText holds besides its text (kindRun).
+	run   *runExt
+	onKey func(KeyEvent) bool
+	// choose runs before onClick as the node is clicked: what choosing it
+	// does as an option of a combobox.
+	choose    func()
+	onHover   func(bool)
+	onPointer func(PointerEvent)
+	onPress   func(bool)
+	// onMove hears the pointer move over it, not pressed.
+	onMove  func(x, y float32)
+	onFocus func(bool)
+	// onMenu opens the node's context menu at a point of the window;
+	// menuPress runs as a click opens one on the node or inside it, as a
+	// row of a collection is then chosen.
+	onMenu    func(at Point, keys bool)
+	menuPress func(target nodeID)
+	draw      func(p *Painter, r Rect)
+	drawOver  func(p *Painter, r Rect)
+	// rules are the lines drawn for it (Element.Dividers, Element.Debug,
+	// rules.go).
+	rules *nodeRules
+	// touch is what it does with fingers beyond presses (touch.go); fx
+	// the effect it paints through (Element.Effect, effect.go).
+	touch *touchExt
+	fx    any // *effectState, whose type apps without effects lack
+	// fading is the layer it paints into, faded with what is inside it
+	// (group.go), while that overlaps.
+	fading *effectState
+	// scales are the scales its text and its layer rasterized at, once
+	// a transform scaled them (rasterscale.go).
+	scales *scaleWatches
+	// mask masks it and what is inside it (Element.Mask, mask.go).
+	mask masker // *maskState
+	// owner is a Show's, For's or Dynamic's, whose nodes go with it.
+	owner *reactive.Owner
+	// scope is the selection of a Selectable container whose widget is
+	// another's, as a list's (a plain container's is its widget).
+	scope *selScope
+	// flow indexes the children of a large monotonic flex container or
+	// group for O(log N) hit testing and paint culling (flowindex.go).
+	flow *flowIndex
+	// motion is what the node's transitions show while they move
+	// (transition.go).
+	motion *motionState
+	// content is the element's ContentTransition (content.go).
+	content contentNode
+	// onTabIn runs as Tab or Shift+Tab (back) moves the focus to the
+	// node, as a web view's page then takes the keyboard.
+	onTabIn func(back bool)
+	// focus wakes what read whether the node has the focus, shows it or
+	// holds it (Element.Focused, FocusVisible, FocusWithin) as that
+	// changes: made as a binding or a memo first reads it (readFocus).
+	focus *reactive.Signal[int]
+	// gone runs as the node leaves the window, for what the platform
+	// holds of it (a web view's place).
+	gone func()
+	// material fills the node in place of its background
+	// (Element.Material).
+	material Material
+	// inline is what a text holding elements lays out with (inline.go).
+	inline *inlineText
+	// childExit is where the children leaving go in place of their Exit
+	// (Element.ChildExit).
+	childExit func() cstyle
+	// in is what fewer nodes do with input: hit tests, presses outside,
+	// focus leaving, observing, an *inputExt (inputmore.go) behind an
+	// interface, so that apps without them link none of it.
+	in inputTaker
+	// ring is how its focus ring shows (FocusRing, FocusRingOffset,
+	// FocusRingColor).
+	ring *ringOpts
+	// theme is the theme it and what is inside it show in (Themed).
+	theme *Theme
+
+	// drawInk is what its Draw and DrawOver functions painted last,
+	// relative to its corner (paint_ink.go).
+	drawInk Rect
+	// ownBaseline, when hasBaseline, is where the element's baseline is
+	// below its top (Element.Baseline).
+	ownBaseline float32
+	// stop is the member of a roving tab index group that Tab stops at.
+	stop nodeID
+	// textCut is how its text is cut and spaced beyond its style
+	// (Element.TruncateMiddle, TruncateStart, PreserveSpaces).
+	textCut uint8
+	// rove marks a group whose members, the elements inside it that take
+	// the focus as they come and go, are one stop of Tab (skipsTab).
+	rove roveKind
+	// group is how its arrows move the focus among the elements inside it,
+	// which are one stop of Tab (FocusGroup).
+	group Orientation
+	// drawnInk tells that Draw and DrawOver painted drawInk (paint_ink.go).
+	drawnInk bool
+	// hasBaseline says ownBaseline is set (Element.Baseline).
+	hasBaseline bool
+}
+
+// Read-only zero sentinels for nodeExt's lazy sub-structs. Every nodeExt starts
+// pointing to these sentinels so reads across ui/ dereference x.scroll.field,
+// x.acc.field and x.more.field directly with no nil check and no getter call.
+// Writes MUST go through scrollOf, accOf or moreOf (or guard against != &empty*).
+var (
+	emptyScroll scrollExt
+	emptyAcc    accessExt
+	emptyMore   moreExt
+)
+
+//go:noinline
+func (x *nodeExt) scrollOf() *scrollExt {
+	if x.scroll == &emptyScroll {
+		x.scroll = &scrollExt{}
+	}
+	return x.scroll
+}
+
+//go:noinline
+func (x *nodeExt) accOf() *accessExt {
+	if x.acc == &emptyAcc {
+		x.acc = &accessExt{}
+	}
+	return x.acc
+}
+
+//go:noinline
+func (x *nodeExt) moreOf() *moreExt {
+	if x.more == &emptyMore {
+		x.more = &moreExt{}
+	}
+	return x.more
 }
 
 // propsTeller is what an element tells assistive technology of what the
@@ -484,6 +550,7 @@ func (e *engine) alloc(k kind) nodeID {
 	e.nodes[id] = node{gen: gen, kind: k, dirty: dirtyLayout | dirtyPaint | dirtyText}
 	e.inks[id] = inkCache{}
 	e.stats.Made++
+	e.treeGen++
 	return id
 }
 
@@ -497,10 +564,22 @@ func (e *engine) overHidden(id nodeID) bool {
 	return x != nil && x.over
 }
 
+// maxFreeExt bounds the pooled 128-byte nodeExt records kept per engine so
+// steady virtual list scrolling and jumps recycle them with at most 4 KB of
+// retention while active; idle windows and closed engines release freeExt
+// completely.
+const maxFreeExt = 32
+
 func (e *engine) x(id nodeID) *nodeExt {
 	x := e.ext[id]
 	if x == nil {
-		x = &nodeExt{}
+		if n := len(e.freeExt); n > 0 {
+			x = e.freeExt[n-1]
+			e.freeExt[n-1] = nil
+			e.freeExt = e.freeExt[:n-1]
+		} else {
+			x = &nodeExt{scroll: &emptyScroll, acc: &emptyAcc, more: &emptyMore}
+		}
 		e.ext[id] = x
 	}
 	return x
@@ -679,12 +758,12 @@ func (e *engine) retire(id nodeID) {
 	if e.groups != nil {
 		e.groups.retired(e, id)
 	}
-	if x := e.ext[id]; x != nil {
-		if x.owner != nil {
-			x.owner.Dispose()
+	if x := e.ext[id]; x != nil && x.more != &emptyMore {
+		if x.more.owner != nil {
+			x.more.owner.Dispose()
 		}
-		if x.gone != nil {
-			x.gone()
+		if x.more.gone != nil {
+			x.more.gone()
 		}
 	}
 	if e.focused == id {
@@ -697,8 +776,8 @@ func (e *engine) retire(id nodeID) {
 			// of them, which is rare.
 			e.handle(func() {
 				for f, x := range e.ext {
-					if x != nil && x.focus != nil && e.n(nodeID(f)).flags&flagRemoved == 0 {
-						x.focus.Notify()
+					if x != nil && x.more.focus != nil && e.n(nodeID(f)).flags&flagRemoved == 0 {
+						x.more.focus.Notify()
 					}
 				}
 			})
@@ -727,6 +806,7 @@ func (e *engine) retire(id nodeID) {
 		e.barDrag = barDrag{}
 	}
 	e.retired = append(e.retired, id)
+	e.treeGen++
 	if !e.inFrame && !e.tidyChecked {
 		// The first node retired outside a frame since the last
 		// recycle asks once whether the window shows: none comes to
@@ -772,6 +852,8 @@ func (e *engine) tidy() {
 	}
 	e.tidyAsked = false
 	e.recycle()
+	clear(e.freeExt)
+	e.freeExt = nil
 }
 
 // recycle frees the nodes retired.
@@ -784,6 +866,7 @@ func (e *engine) recycle() {
 	hasClips := len(e.clips) > 0
 	hasAltH := len(e.altHeight) > 0
 	hasKeys := len(e.keys) > 0
+	hasDirSigs := len(e.dirSigs) > 0
 	if need := len(e.free) + len(e.retired); need > cap(e.free) {
 		f := make([]nodeID, len(e.free), max(cap(e.free)*2, need))
 		copy(f, e.free)
@@ -812,10 +895,20 @@ func (e *engine) recycle() {
 		if hasKeys {
 			delete(e.keys, id)
 		}
-		if x := e.ext[id]; x != nil {
-			letGoOfLayers(x)
+		if hasDirSigs {
+			delete(e.dirSigs, id)
 		}
-		e.ext[id] = nil
+		if x := e.ext[id]; x != nil {
+			if x.dir != 0 {
+				e.dirs--
+			}
+			letGoOfLayers(x)
+			if len(e.freeExt) < maxFreeExt {
+				*x = nodeExt{scroll: &emptyScroll, acc: &emptyAcc, more: &emptyMore}
+				e.freeExt = append(e.freeExt, x)
+			}
+			e.ext[id] = nil
+		}
 		e.free = append(e.free, id)
 	}
 	e.retired = e.retired[:0]
@@ -873,7 +966,7 @@ func (e *engine) mark(id nodeID, bits uint32) {
 	// cannot change: queue id directly and stop layout dirty propagation here.
 	if lay != 0 && n.parent != 0 && n.tight && !n.deferred && n.laid && e.insets.Bottom == 0 &&
 		n.flags&(flagVirtual|flagHidden|flagExiting|flagMoving|flagEntering|flagCollapsing) == 0 {
-		if x := e.ext[id]; x == nil || (x.widget == nil && x.snap == nil) {
+		if x := e.ext[id]; x == nil || (x.widget == nil && x.scroll.snap == nil) {
 			if wasLay == 0 {
 				e.tightDirty = append(e.tightDirty, id)
 			}
@@ -1147,16 +1240,16 @@ func (e *engine) restyle(id nodeID) {
 			// out last: hit testing looks for it there.
 			e.overflowUp(id)
 		}
-	} else if x := e.ext[id]; x == nil || x.motion == nil || x.motion.drag == nil && (x.motion.live == nil || !x.motion.live.posed) {
+	} else if x := e.ext[id]; x == nil || x.more.motion == nil || x.more.motion.drag == nil && (x.more.motion.live == nil || !x.more.motion.live.posed) {
 		n.flags &^= flagPosed
 	}
 	if b.Invisible && !a.Invisible && e.focused != 0 && e.within(e.focused, id) {
 		// Invisible, it takes the focus no more, as Hidden.
 		e.setFocus(0, false)
 	}
-	if a.Cursor != b.Cursor && n.state&stateHover != 0 {
+	if a.Cursor != b.Cursor && (n.state&stateHover != 0 || e.within(e.hovered, id)) {
 		// The pointer shows the cursor it set, or no more: as a drag
-		// grabs, under the pointer that does not move.
+		// grabs, or a control disables, under the pointer that does not move.
 		e.updateCursor()
 	}
 	d := e.styles.diff(was, r)
@@ -1179,16 +1272,18 @@ func (e *engine) restyle(id nodeID) {
 	if d&(dirtyInherit|dirtyText) != 0 {
 		e.bumpTextStyle()
 	}
+	// A text has none inside it to inherit but the elements in its lines.
+	inherited := n.kind != kindText || n.first != 0
 	if d&dirtyInherit != 0 && d&dirtyText == 0 {
 		// Only colors and lines the texts inside inherit: they paint
 		// again, and lay out nothing.
 		e.recolor(id)
-		if n.kind != kindText {
+		if inherited {
 			e.markTree(id, dirtyPaint)
 			e.mark(id, d&^dirtyInherit)
 			return
 		}
-	} else if d&dirtyInherit != 0 && n.kind != kindText {
+	} else if d&dirtyInherit != 0 && inherited {
 		e.markTree(id, dirtyText|dirtyLayout|dirtyPaint|d&dirtyAccess)
 		return
 	}
@@ -1243,8 +1338,8 @@ func (e *engine) repose(id nodeID) {
 func (e *engine) overflowUp(id nodeID) {
 	for p := e.n(id).parent; p != 0; p = e.n(p).parent {
 		e.n(p).flags |= flagOverflows
-		if x := e.ext[p]; x != nil && x.flow != nil {
-			x.flow.valid = false
+		if x := e.ext[p]; x != nil && x.more.flow != nil {
+			x.more.flow.valid = false
 		}
 	}
 }
@@ -1253,7 +1348,7 @@ func (e *engine) overflowUp(id nodeID) {
 // keeps what it renders while only how the layer shows changes.
 func (e *engine) layered(id nodeID) bool {
 	xe := e.ext[id]
-	return xe != nil && (xe.fx != nil && layerDrawn(xe.fx) || xe.fading != nil && xe.fading.drawn)
+	return xe != nil && (xe.more.fx != nil && layerDrawn(xe.more.fx) || xe.more.fading != nil && xe.more.fading.drawn)
 }
 
 // recolor updates the color the texts in id's subtree keep with their
@@ -1294,9 +1389,10 @@ func (e *engine) setState(id nodeID, states uint8, on bool) {
 		// A group's dependents follow its states.
 		e.groups.changed(e, id, was, s)
 	}
-	if x := e.ext[id]; x != nil && x.onPress != nil && states&statePressed != 0 {
+	if x := e.ext[id]; x != nil && x.more.onPress != nil && states&statePressed != 0 {
 		down := on
-		e.handle(func() { x.onPress(down) })
+		fn := x.more.onPress
+		e.handle(func() { fn(down) })
 	}
 }
 
@@ -1310,7 +1406,7 @@ func (e *engine) hides(id nodeID) bool {
 	n := e.n(id)
 	if n.kind == kindRun {
 		x := e.ext[id]
-		return x != nil && x.run != nil && x.run.off
+		return x != nil && x.more.run != nil && x.more.run.off
 	}
 	return n.flags&flagHidden != 0
 }
@@ -1339,8 +1435,8 @@ func (e *engine) absRect(id nodeID) Rect {
 		x += pn.x
 		y += pn.y
 		if xe := e.ext[p]; xe != nil {
-			x -= xe.scrollX + xe.overX
-			y -= xe.scrollY + xe.overY
+			x -= xe.scroll.scrollX + xe.scroll.overX
+			y -= xe.scroll.scrollY + xe.scroll.overY
 		}
 	}
 	if len(e.stickies) > 0 {

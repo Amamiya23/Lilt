@@ -125,7 +125,7 @@ func slider(c *Context, value *Signal[float64], lo, hi, step float64) Element {
 	Effect(func() {
 		v := value.Get()
 		x := e.x(id)
-		x.min, x.max, x.now = lo, hi, v
+		x.accOf().min, x.accOf().max, x.accOf().now = lo, hi, v
 		el.Repaint()
 		e.mark(id, dirtyAccess)
 	})
@@ -406,7 +406,7 @@ func RangeSlider(low, high *Signal[float64], lo, hi, step float64) Element {
 				Effect(func() {
 					now := v.Get()
 					x := e.x(kid)
-					x.min, x.max, x.now = lo, hi, now
+					x.accOf().min, x.accOf().max, x.accOf().now = lo, hi, now
 					e.mark(kid, dirtyAccess)
 					el.Repaint()
 				})

@@ -1477,6 +1477,9 @@ func (w *window) SetResizable(v bool) {
 		bits |= wsMaximizeBox
 	}
 	w.setStyle(bits, v)
+	if v {
+		w.newEdges()
+	}
 	w.fitStyle()
 	if w.captionless() && w.shadow && w.opts.Flyout == nil {
 		// Without borders, the window needs its frame extended for its

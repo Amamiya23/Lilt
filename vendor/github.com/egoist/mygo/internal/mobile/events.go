@@ -263,6 +263,13 @@ func (b *Backend) handle(msg []byte) []byte {
 		var e wire.NotificationClickedEvent
 		e.Decode(&r)
 		b.h.NotificationClicked(e.NotificationID)
+	case wire.EventNotificationAction:
+		var e wire.NotificationActionEvent
+		e.Decode(&r)
+		b.h.NotificationAction(e.NotificationID, e.Action)
+		if e.Req != 0 {
+			b.call(&wire.NotificationActionDone{Req: e.Req}, nil)
+		}
 	default:
 		if !b.handleNavigation(op, &r) {
 			b.handleSurface(op, &r, &w)

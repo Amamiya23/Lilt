@@ -53,7 +53,7 @@ func TextAreaBufferBase(buf *TextBuffer) *TextAreaElement {
 		panic("ui: TextAreaBufferBase of a nil TextBuffer")
 	}
 	c := here()
-	el := c.add(kindBox).baseStyle(style.Cursor(style.CursorText)).Role(RoleTextField)
+	el := c.add(kindBox).baseStyle(style.Cursor(style.CursorText), style.Disabled(style.Cursor(style.CursorDefault))).Role(RoleTextField)
 	ed := newTextEdit(c.e, el.id, nil, buf, true)
 	editMenu(el, ed)
 	return &TextAreaElement{Element: el, ed: ed}

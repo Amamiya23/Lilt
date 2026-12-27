@@ -35,6 +35,7 @@ var codeStyle = &lazyStyle{make: func() style.Attr {
 		style.BorderColor(style.Palette.Border),
 		style.Hover(style.BorderColor(style.Palette.BorderStrong)),
 		style.Invalid(style.BorderColor(style.Palette.Danger)),
+		style.Disabled(style.Cursor(style.CursorDefault)),
 	)
 }}
 
@@ -106,8 +107,8 @@ func OneTimeCodeInput(value *Signal[string]) *OneTimeCodeElement {
 	ed.traits.Capitalize = CapitalizeNone
 	ed.code = &codeHooks{accept: o.accept, edited: o.edited, box: o.box, index: o.index, measure: o.measure}
 	x := e.x(el.id)
-	x.draw = o.draw
-	x.onTabIn = func(bool) {
+	x.moreOf().draw = o.draw
+	x.moreOf().onTabIn = func(bool) {
 		// At the end, as the code goes on from there.
 		ed.setSelection(ed.n(), ed.n())
 	}
@@ -225,7 +226,7 @@ func (o *codeInput) resized() {
 // named tells what the code is while it is empty, which names it while
 // the app does not, and shows it while the app gave no placeholder.
 func (o *codeInput) named() {
-	if o.e.x(o.id).placeholderBy != 0 {
+	if o.e.x(o.id).acc.placeholderBy != 0 {
 		return
 	}
 	texts := l10n.In(o.locale)

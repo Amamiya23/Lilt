@@ -132,7 +132,10 @@ func (w *window) newControlsBar(side int) (bar, controls ptr) {
 	gtkWidgetAddCSSClass(bar, cs("titlebar"))
 	if h := w.opts.TitleBarHeight; h > 0 {
 		gtkWidgetAddCSSClass(bar, cs("mygo-sized"))
-		gtkWidgetSetSizeRequest(bar, -1, int32(h))
+		gtkWidgetAddCSSClass(bar, cs(controlsClassForHeight(h)))
+		applyControlsHeightCSS(h)
+		width, height := controlsSizeRequest(h)
+		gtkWidgetSetSizeRequest(bar, width, height)
 	}
 	const alignStart, alignEnd = 1, 2
 	align := int32(alignEnd)

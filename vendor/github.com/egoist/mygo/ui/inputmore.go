@@ -70,10 +70,10 @@ type inputTaker interface {
 // inputOf returns the inputExt of id, made on first use.
 func (e *engine) inputOf(id nodeID) *inputExt {
 	x := e.x(id)
-	in, _ := x.in.(*inputExt)
+	in, _ := x.more.in.(*inputExt)
 	if in == nil {
 		in = &inputExt{}
-		x.in = in
+		x.moreOf().in = in
 	}
 	return in
 }
@@ -81,7 +81,7 @@ func (e *engine) inputOf(id nodeID) *inputExt {
 // inputExtOf returns the inputExt of id, nil for none.
 func (e *engine) inputExtOf(id nodeID) *inputExt {
 	if x := e.ext[id]; x != nil {
-		in, _ := x.in.(*inputExt)
+		in, _ := x.more.in.(*inputExt)
 		return in
 	}
 	return nil

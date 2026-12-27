@@ -78,7 +78,7 @@ func (f *TranslationFolder) Fold(s *Scene) *Scene {
 func (f *TranslationFolder) fold(s *Scene) *Scene {
 	first := -1
 	for i := range s.Ops {
-		if f.folds(s, &s.Ops[i]) {
+		if s.Ops[i].Transform.Set && f.folds(s, &s.Ops[i]) {
 			first = i
 			break
 		}
@@ -92,7 +92,7 @@ func (f *TranslationFolder) fold(s *Scene) *Scene {
 	copied := false
 	for i := first; i < len(f.ops); i++ {
 		op := &f.ops[i]
-		if !f.folds(s, op) {
+		if !op.Transform.Set || !f.folds(s, op) {
 			continue
 		}
 		x, y := op.Transform.X, op.Transform.Y

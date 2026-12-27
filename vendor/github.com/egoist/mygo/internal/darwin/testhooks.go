@@ -709,6 +709,30 @@ func TestPopoverAppearance(handle uintptr) (chrome, window, content string) {
 	return name(w.popover, "appearance"), name(w.win, "effectiveAppearance"), name(w.view, "effectiveAppearance")
 }
 
+// TestHideTrayItems moves the windows of the app's tray icons off the top of
+// their screens, as a menu bar that hides itself does, and returns what puts
+// them back, or nil when an icon is in no menu bar.
+func TestHideTrayItems() (restore func()) {
+	at := map[id]NSPoint{}
+	restore = func() {
+		for win, p := range at {
+			msgSetPoint(win, sel("setFrameOrigin:"), p)
+		}
+	}
+	for button := range theBackend.trays {
+		win := send(button, "window")
+		screen := send(win, "screen")
+		if win == 0 || screen == 0 {
+			restore()
+			return nil
+		}
+		p, s := msgRect(win, sel("frame")).Origin, msgRect(screen, sel("frame"))
+		at[win] = p
+		msgSetPoint(win, sel("setFrameOrigin:"), NSPoint{X: p.X, Y: s.Origin.Y + s.Size.Height})
+	}
+	return restore
+}
+
 // TestPopover returns the NSPopover a popover flyout shows in, 0 for none.
 func TestPopover(handle uintptr) uintptr {
 	if w := theBackend.byNSWindow[id(handle)]; w != nil {

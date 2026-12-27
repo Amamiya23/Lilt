@@ -33,9 +33,15 @@ type engine struct {
 	inks []inkCache
 	// paints counts the frames painted, by which masks made lately are
 	// kept (mask.go).
-	paints  uint64
-	free    []nodeID
-	retired []nodeID
+	paints uint64
+	// treeGen counts node allocations and retirements, so windowHost can
+	// tell when the tree stopped changing even while small repaints keep
+	// presenting frames.
+	treeGen    uint64
+	free       []nodeID
+	retired    []nodeID
+	freeExt    []*nodeExt
+	forScratch forScratch
 	// tidyAsked tells that the host was asked to tidy (engine.tidy);
 	// tidyChecked, that a node was retired outside a frame since the
 	// last recycle, which asked whether the window shows.
@@ -75,6 +81,9 @@ type engine struct {
 	// themed says a Themed was made, whose elements show in a theme of
 	// their own (themeOf).
 	themed bool
+	// langs says an element was given a language (Element.Lang), which the
+	// layers opened from inside it take.
+	langs bool
 	// follows is the default theme the window follows the desktop's
 	// preferences with, made from from for prefs.
 	follows struct {
@@ -93,8 +102,9 @@ type engine struct {
 	// it after touchend: the keyboard does not hide, moving what it held
 	// up from under the finger, before the tap clicks what it pressed.
 	liftFocus struct {
-		on       bool
-		id, from nodeID
+		on           bool
+		id, from     nodeID
+		gen, fromGen uint32
 	}
 	// lastTouch says the last pointer event was a finger's: a finger
 	// hovers nothing, and only a mouse or a trackpad, as on a tablet,
@@ -215,9 +225,9 @@ type engine struct {
 	// paths is what painting paths reuses, once one is (path.go).
 	paths *pathState
 	// opaqueUnder and holes are the painter's, kept from one paint to the next
-	// (Painter.under).
-	opaqueUnder []opaqueBox
-	holes       []Rect
+	// (Painter.under), and lastHoles the holes of the last scene.
+	opaqueUnder      []opaqueBox
+	holes, lastHoles []Rect
 
 	// The scenes: cur is built from prev, reusing what did not change.
 	cur, prev *scene.Scene
@@ -280,6 +290,11 @@ type engine struct {
 	// pressTaken says a gesture took the press, which then clicks
 	// nothing (Draggable).
 	pressTaken bool
+	// dragAround, set by the first DragAxis, has a mouse's press that
+	// moves go to what drags that way around the element pressed;
+	// pressSettled says the press moved past the slop, which decides it.
+	dragAround   func(Point)
+	pressSettled bool
 	// pressButton is the button pressing what is pressed, which its
 	// moves tell (PointerEvent.Button), and pressMods the modifier keys
 	// held as it went down, which its click is made with.
@@ -448,6 +463,9 @@ type engine struct {
 	// loops run the window's frame loops (OnFrame, frameclock.go): nil
 	// until the first starts, in apps without, which do not link them.
 	loops frameRunner
+	// extended are the scroll containers that go on under the window's
+	// insets, past where layout put their edges (insets.go).
+	extended []movingRef
 	// relive shows a node's paint-time Pose and Opacity (live.go) over
 	// its resolved style st, as that changes: nil in apps without, which
 	// do not link that code.
@@ -491,7 +509,8 @@ type engine struct {
 	escape func() bool
 	// web is the window's web views and views of the platform, a
 	// *webViews (webview.go); drop its drop targets, a *drops (drop.go);
-	// touches its fingers, a *touches (touches.go); glass its system's
+	// fileHover its passive file drag observers, a *fileHoverState
+	// (file_hover.go); touches its fingers, a *touches (touches.go); glass its system's
 	// glass, a *glasses (nativeglass.go); bar the room its controls take, a
 	// *Signal[TitleBar], and winCtl and maxBtn what a title bar drawn by
 	// the view does, a *windowControls and a *maximizeButton
@@ -500,7 +519,11 @@ type engine struct {
 	// type, whose descriptors would come into every app. gesture follows
 	// presses beyond what elements do with them, as dragging values and
 	// data out of elements (dragdrop.go), and paints over the frame.
-	web, drop, touches, glass, bar, winCtl, maxBtn, material any
+	web, drop, fileHover, touches, glass, bar, winCtl, maxBtn, material any
+	// refileHover rechecks passive file drag hover after layout, clipping,
+	// disabled or zoom changes (file_hover.go): nil until OnFileDragHover,
+	// so apps without it link none of it.
+	refileHover func() bool
 	// matches are the elements with a Match, a *matchTable (match.go);
 	// inViews those telling whether they show, an *inViews (inview.go),
 	// truncs whether their text is cut, a *truncations (truncated.go),
@@ -561,8 +584,11 @@ type engine struct {
 	scaleSig windowSignal[float32]
 	// themeSig, prefsSig, zoomSig, localeSig, modsSig and dirSig are what
 	// the Context's getters of them read, so that a binding reading one
-	// follows its changes (tracked.go): nil until one is read.
+	// follows its changes (tracked.go): nil until one is read. dirSigs
+	// tracks per-node direction reads made under an element, so an
+	// Element.Direction change wakes only what is inside it.
 	themeSig, prefsSig, zoomSig, localeSig, modsSig, dirSig changeSig
+	dirSigs                                                 map[nodeID]changeSig
 
 	// insp is the window's inspector, in windows whose developer tools
 	// are on (inspector.go): nil elsewhere, and in builds without it
@@ -696,6 +722,7 @@ type engine struct {
 // with them: a feature sets it (Element.Drag), so that apps without it
 // link none of its methods.
 type pointerGesture interface {
+	styleHolder
 	// press tells of a press of button at p, before the element under it
 	// has it.
 	press(p Point, button int)
@@ -712,8 +739,10 @@ type pointerGesture interface {
 	// the gesture drags now.
 	lifts(id nodeID) bool
 	dragging() bool
-	// paint paints over the frame.
+	// paint paints over the frame, and beforePaint tells of a frame about
+	// to paint.
 	paint(p *Painter)
+	beforePaint()
 }
 
 // toucher is what fingers do on a touch screen (touch.go).
@@ -1180,6 +1209,12 @@ func (e *engine) frame(now time.Time) {
 		e.rehover()
 		e.layout()
 	}
+	if e.refileHover != nil && e.refileHover() {
+		if e.closing {
+			return
+		}
+		e.layout()
+	}
 	e.paint()
 	if e.closing {
 		return
@@ -1571,23 +1606,7 @@ func (c *Context) SetThemes(light, dark *Theme) {
 		e.themes = [2]*Theme{light, dark}
 	}
 	e.themeSet = false
-	if _, ok := e.host.(*windowHost); ok {
-		e.systemTheme()
-		return
-	}
-	// Elsewhere, as in a Tester, the appearance is what SetDark recorded
-	// of the system's, or the current theme's while nothing was recorded.
-	if e.systemDarkSet {
-		e.applySystemTheme(e.systemDark)
-		return
-	}
-	switch {
-	case e.themes[0] == nil:
-	case e.theme.Dark:
-		e.setTheme(e.themes[1])
-	default:
-		e.setTheme(e.themes[0])
-	}
+	e.systemTheme()
 }
 
 // Post runs fn on the main thread soon: the way to change signals from
@@ -1630,6 +1649,28 @@ func (c *Context) add(k kind) Element {
 		e.insp.made(id)
 	}
 	return Element{c: c, id: id, gen: e.n(id).gen}
+}
+
+// inState holds the Context and reactive body state saved by enterIn and
+// restored by exitIn on hot row-mount paths to avoid closure allocations.
+type inState struct {
+	parent, before nodeID
+	depth          int
+	body           reactive.Body
+}
+
+func (c *Context) enterIn(id, before nodeID) inState {
+	s := inState{parent: c.parent, before: c.before}
+	c.parent, c.before = id, before
+	s.depth = push(c)
+	s.body = reactive.EnterBody()
+	return s
+}
+
+func (c *Context) exitIn(s inState) {
+	c.parent, c.before = s.parent, s.before
+	pop(s.depth)
+	reactive.ExitBody(s.body)
 }
 
 // in runs fn with new elements going into id, before before.
@@ -1729,22 +1770,69 @@ func (el Element) Children(fn func()) Element {
 // lookups. The last call names it: a value an earlier call gave as a
 // function or a signal no longer does as it changes, as a Button's own
 // text, which names it, once the app calls Label.
+func (e *engine) setLabel(id nodeID, by uint32, s string) {
+	if x := e.x(id); x.labelBy == by {
+		x.label, x.named = s, s != ""
+		e.mark(id, dirtyAccess)
+	}
+}
+
 func (el Element) Label[V StringValue](v V) Element {
 	if id := el.node(); id != 0 {
 		e := el.c.e
 		x := e.x(id)
 		x.labelBy++
 		by := x.labelBy
+		if s, ok := any(v).(string); ok {
+			if sayAgain != nil {
+				if say := sayAgain(s); say != nil {
+					reactive.Bind(say, func(s string) {
+						if el.node() != 0 {
+							e.setLabel(id, by, s)
+						}
+					})
+					return el
+				}
+			}
+			x.label, x.named = s, s != ""
+			e.mark(id, dirtyAccess)
+			return el
+		}
 		bindString(v, func(s string) {
 			if el.node() != 0 {
-				if x := e.x(id); x.labelBy == by {
-					x.label, x.named = s, s != ""
-					e.mark(id, dirtyAccess)
-				}
+				e.setLabel(id, by, s)
 			}
 		})
 	}
 	return el
+}
+
+func (el Element) setDisabled(id nodeID, on bool) {
+	e := el.c.e
+	n := e.n(id)
+	if on {
+		n.flags |= flagDisabled
+		if e.within(e.focused, id) {
+			e.setFocus(e.focusOutside(id), false)
+		}
+		if e.within(e.pressed, id) {
+			e.cancelPress(e.pointer)
+		}
+	} else {
+		n.flags &^= flagDisabled
+	}
+	// Its state, and that of what is inside it, as before 1.0's
+	// IsDisabled; its dimming, its own.
+	e.inheritDisabled(id)
+	e.restyle(id)
+	e.disabledRead(id)
+	// What it draws may read it, and what reads the frames, as a
+	// selection holding its text, looks again; a run's paragraph
+	// takes clicks on its words, or not.
+	e.mark(id, dirtyPaint|dirtyAccess)
+	if n.kind == kindRun && e.inline != nil {
+		e.inline.runChanged(id)
+	}
 }
 
 // Disabled turns the element off while v is true, with what is inside
@@ -1756,80 +1844,66 @@ func (el Element) Label[V StringValue](v V) Element {
 // DisableAutoDimming.
 func (el Element) Disabled[V BoolValue](v V) Element {
 	if id := el.node(); id != 0 {
-		e := el.c.e
+		if on, ok := any(v).(bool); ok {
+			el.setDisabled(id, on)
+			return el
+		}
 		bindBool(v, func(on bool) {
-			if el.node() == 0 {
-				return
-			}
-			n := e.n(id)
-			if on {
-				n.flags |= flagDisabled
-				if e.within(e.focused, id) {
-					e.setFocus(e.focusOutside(id), false)
-				}
-				if e.within(e.pressed, id) {
-					e.cancelPress(e.pointer)
-				}
-			} else {
-				n.flags &^= flagDisabled
-			}
-			// Its state, and that of what is inside it, as before 1.0's
-			// IsDisabled; its dimming, its own.
-			e.inheritDisabled(id)
-			e.restyle(id)
-			e.disabledRead(id)
-			// What it draws may read it, and what reads the frames, as a
-			// selection holding its text, looks again; a run's paragraph
-			// takes clicks on its words, or not.
-			e.mark(id, dirtyPaint|dirtyAccess)
-			if n.kind == kindRun && e.inline != nil {
-				e.inline.runChanged(id)
+			if el.node() != 0 {
+				el.setDisabled(id, on)
 			}
 		})
 	}
 	return el
 }
 
+func (el Element) setHidden(id nodeID, on bool) {
+	e := el.c.e
+	n := e.n(id)
+	if n.kind == kindRun {
+		// A run leaves its paragraph's words.
+		if r := e.x(id).runOf(); r.off != on {
+			r.off = on
+			e.inline.runChanged(id)
+		}
+		return
+	}
+	over := e.overHidden(id)
+	if (n.flags&flagHidden != 0) == on && !over {
+		return
+	}
+	if over {
+		// Hidden by the app now, not by its toolbar.
+		e.ext[id].over = false
+	}
+	if on {
+		n.flags |= flagHidden
+		if e.focused != 0 && e.within(e.focused, id) {
+			// As the web's display: none, the focus goes.
+			e.setFocus(e.focusOutside(id), false)
+		}
+	} else {
+		n.flags &^= flagHidden
+	}
+	e.moved++
+	e.mark(n.parent, dirtyLayout|dirtyPaint|dirtyAccess)
+	e.mark(id, dirtyLayout|dirtyPaint)
+	// The layers opened from inside it, with it.
+	e.syncLayers()
+}
+
 // Hidden takes the element out of the window while v is true: it takes
 // no room, shows nothing and takes no input, and keeps what is in it.
 func (el Element) Hidden[V BoolValue](v V) Element {
 	if id := el.node(); id != 0 {
-		e := el.c.e
+		if on, ok := any(v).(bool); ok {
+			el.setHidden(id, on)
+			return el
+		}
 		bindBool(v, func(on bool) {
-			if el.node() == 0 {
-				return
+			if el.node() != 0 {
+				el.setHidden(id, on)
 			}
-			n := e.n(id)
-			if n.kind == kindRun {
-				// A run leaves its paragraph's words.
-				if r := e.x(id).runOf(); r.off != on {
-					r.off = on
-					e.inline.runChanged(id)
-				}
-				return
-			}
-			over := e.overHidden(id)
-			if (n.flags&flagHidden != 0) == on && !over {
-				return
-			}
-			if over {
-				// Hidden by the app now, not by its toolbar.
-				e.ext[id].over = false
-			}
-			if on {
-				n.flags |= flagHidden
-				if e.focused != 0 && e.within(e.focused, id) {
-					// As the web's display: none, the focus goes.
-					e.setFocus(e.focusOutside(id), false)
-				}
-			} else {
-				n.flags &^= flagHidden
-			}
-			e.moved++
-			e.mark(n.parent, dirtyLayout|dirtyPaint|dirtyAccess)
-			e.mark(id, dirtyLayout|dirtyPaint)
-			// The layers opened from inside it, with it.
-			e.syncLayers()
 		})
 	}
 	return el
@@ -1840,6 +1914,11 @@ func (el Element) Hidden[V BoolValue](v V) Element {
 func (el Element) Checked[V BoolValue](v V) Element {
 	if id := el.node(); id != 0 {
 		e := el.c.e
+		if on, ok := any(v).(bool); ok {
+			e.setState(id, stateChecked, on)
+			e.mark(id, dirtyAccess)
+			return el
+		}
 		bindBool(v, func(on bool) {
 			if el.node() != 0 {
 				e.setState(id, stateChecked, on)
@@ -1885,11 +1964,13 @@ func (el Element) OnClick(fn func()) Element {
 }
 
 // OnHover runs fn with true as the pointer enters the element and false
-// as it leaves.
+// as it leaves. It adds to any hover handler already on the element, in
+// order, so widgets that track hover keep working.
 func (el Element) OnHover(fn func(in bool)) Element {
-	if id := el.node(); id != 0 {
+	if id := el.node(); id != 0 && fn != nil {
 		e := el.c.e
-		e.x(id).onHover = fn
+		m := e.x(id).moreOf()
+		m.onHover = chainBool(m.onHover, fn)
 		e.n(id).flags |= flagHovers
 	}
 	return el
@@ -1898,12 +1979,14 @@ func (el Element) OnHover(fn func(in bool)) Element {
 // OnPress runs fn with true as a press of the primary button or a finger
 // on the element begins, or Space held on it with the focus, and false as
 // it ends, released or taken by a drag or a scroll: a scrubber holding
-// its media still while the pointer holds it.
+// its media still while the pointer holds it. It adds to any press
+// handler already on the element, in order.
 //
 //	ui.Slider(at, 0, 1).OnPress(func(down bool) { held = down })
 func (el Element) OnPress(fn func(down bool)) Element {
-	if id := el.node(); id != 0 {
-		el.c.e.x(id).onPress = fn
+	if id := el.node(); id != 0 && fn != nil {
+		m := el.c.e.x(id).moreOf()
+		m.onPress = chainBool(m.onPress, fn)
 		el.c.e.n(id).flags |= flagClickable
 	}
 	return el
@@ -1919,7 +2002,7 @@ func (el Element) OnPress(fn func(down bool)) Element {
 func (el Element) OnPointer(fn func(PointerEvent)) Element {
 	if id := el.node(); id != 0 {
 		x := el.c.e.x(id)
-		x.onPointer, x.fingerPans = beforePointer(fn, x.onPointer), false
+		x.moreOf().onPointer, x.fingerPans = beforePointer(fn, x.more.onPointer), false
 		el.c.e.n(id).flags |= flagClickable
 	}
 	return el
@@ -1951,13 +2034,43 @@ func beforeKey(fn, then func(KeyEvent) bool) func(KeyEvent) bool {
 	return func(k KeyEvent) bool { return fn(k) || then(k) }
 }
 
+// chainBool returns a handler running first, then next, if any.
+func chainBool(first, next func(bool)) func(bool) {
+	if first == nil {
+		return next
+	}
+	if next == nil {
+		return first
+	}
+	return func(v bool) {
+		first(v)
+		next(v)
+	}
+}
+
+// chainMove returns a pointer-move handler running first, then next, if any.
+func chainMove(first, next func(float32, float32)) func(float32, float32) {
+	if first == nil {
+		return next
+	}
+	if next == nil {
+		return first
+	}
+	return func(x, y float32) {
+		first(x, y)
+		next(x, y)
+	}
+}
+
 // OnPointerMove runs fn as the pointer moves over the element, or over
 // what is inside it, without a press, with where it is in the element's
 // box: a chart choosing the point nearest the pointer. OnHover tells when
-// it leaves.
+// it leaves. It adds to any pointer-move handler already on the element,
+// in order.
 func (el Element) OnPointerMove(fn func(x, y float32)) Element {
-	if id := el.node(); id != 0 {
-		el.c.e.x(id).onMove = fn
+	if id := el.node(); id != 0 && fn != nil {
+		m := el.c.e.x(id).moreOf()
+		m.onMove = chainMove(m.onMove, fn)
 		el.c.e.n(id).flags |= flagHovers
 	}
 	return el
@@ -1975,7 +2088,7 @@ func (el Element) OnPointerMove(fn func(x, y float32)) Element {
 func (el Element) OnKey(fn func(KeyEvent) bool) Element {
 	if id := el.node(); id != 0 {
 		x := el.c.e.x(id)
-		x.onKey = beforeKey(fn, x.onKey)
+		x.moreOf().onKey = beforeKey(fn, x.more.onKey)
 	}
 	return el
 }
@@ -2000,10 +2113,12 @@ func (el Element) OnShortcut(mods Modifiers, key Key, fn func()) Element {
 }
 
 // OnFocus runs fn with true as the element takes the focus and false as
-// it loses it.
+// it loses it. It adds to any focus handler already on the element, in
+// order, so widgets that track focus keep working.
 func (el Element) OnFocus(fn func(bool)) Element {
-	if id := el.node(); id != 0 {
-		el.c.e.x(id).onFocus = fn
+	if id := el.node(); id != 0 && fn != nil {
+		m := el.c.e.x(id).moreOf()
+		m.onFocus = chainBool(m.onFocus, fn)
 	}
 	return el
 }
@@ -2018,10 +2133,10 @@ func (el Element) Baseline(y float32) Element {
 	if id := el.node(); id != 0 {
 		e := el.c.e
 		x := e.x(id)
-		if x.hasBaseline && x.ownBaseline == y {
+		if x.more.hasBaseline && x.more.ownBaseline == y {
 			return el
 		}
-		x.ownBaseline, x.hasBaseline = y, true
+		x.moreOf().ownBaseline, x.moreOf().hasBaseline = y, true
 		if p := e.n(id).parent; p != 0 {
 			e.relayout(p)
 		}
@@ -2061,7 +2176,7 @@ func (el Element) Role(r AccessRole) Element {
 // element's box, as a frame over a picture or a badge over an icon.
 func (el Element) DrawOver(fn func(p *Painter, r Rect)) Element {
 	if id := el.node(); id != 0 {
-		el.c.e.x(id).drawOver = fn
+		el.c.e.x(id).moreOf().drawOver = fn
 		el.c.e.mark(id, dirtyPaint)
 	}
 	return el
@@ -2072,7 +2187,7 @@ func (el Element) DrawOver(fn func(p *Painter, r Rect)) Element {
 // what it read changes, call Repaint.
 func (el Element) Draw(fn func(p *Painter, r Rect)) Element {
 	if id := el.node(); id != 0 {
-		el.c.e.x(id).draw = fn
+		el.c.e.x(id).moreOf().draw = fn
 		el.c.e.mark(id, dirtyPaint)
 	}
 	return el
@@ -2183,6 +2298,12 @@ func (el Element) Focus(options ...FocusOptions) {
 	}
 	if id := el.node(); id != 0 {
 		e := el.c.e
+		if e.n(id).kind == kindRun {
+			if e.inline != nil {
+				e.inline.focusRun(id, options)
+			}
+			return
+		}
 		if e.heldIn(id) {
 			// Unseen until its siblings left: it takes it as it shows.
 			e.focusAfter = &heldFocus{el, e.n(id).gen, options}

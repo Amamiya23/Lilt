@@ -95,14 +95,9 @@ const (
 )
 
 // node is what every signal, memo and effect has: as a source, its version
-// and subscribers; as a reader, its dependencies.
+// and subscribers; as a reader, its dependencies. Pointer fields are
+// grouped first so GC stops scanning after ptrdata (80 bytes of 128).
 type node struct {
-	kind   kind
-	flags  flags
-	status status
-	// version changes whenever the value a source gives changes.
-	version uint64
-
 	// subs and subsTail list the links of readers of the node.
 	subs, subsTail *link
 	// deps lists the links to the sources the node read in its last run,
@@ -114,47 +109,52 @@ type node struct {
 	// an effect. Nil for signals. An interface rather than a method
 	// value, which would allocate.
 	self computer
-	// owner is what a memo or effect belongs to; depth is its depth in the
-	// tree of owners, which orders a flush (-1 runs before all).
+	// owner is what a memo or effect belongs to.
 	owner *Owner
-	depth int32
 	// inner owns what a memo or effect makes while it runs, made as it
 	// first makes something: most never do.
 	inner *Owner
+	// nextQ links the queue the node waits in.
+	nextQ *node
+	// unwatched runs as the last reader of a signal stops reading it, as
+	// a selector's entry then goes.
+	unwatched func()
+
+	// version changes whenever the value a source gives changes.
+	version uint64
 	// run identifies the node's current or last run, which the links it
 	// read through record.
 	run uint64
-
-	// nextQ links the queue the node waits in, and queuedVersion is the
-	// version a memo had as it was queued: its readers are told if it
-	// differs when its turn comes.
-	nextQ         *node
+	// queuedVersion is the version a memo had as it was queued: its
+	// readers are told if it differs when its turn comes.
 	queuedVersion uint64
 	// checked is the epoch a memo last made sure it was up to date at.
 	checked uint64
+	// depth is its depth in the tree of owners, which orders a flush
+	// (-1 runs before all).
+	depth int32
 	// flushID and reruns count the runs of an effect in one flush, to
 	// stop effects that keep waking each other.
 	flushID uint32
 	reruns  uint32
-
-	// unwatched runs as the last reader of a signal stops reading it, as
-	// a selector's entry then goes.
-	unwatched func()
+	kind    kind
+	flags   flags
+	status  status
 }
 
 // computer is a memo or an effect.
 type computer interface{ compute() bool }
 
-// link is one edge from a reader to a source it read.
+// link is one edge from a reader to a source it read. Pointer fields are
+// grouped first so GC stops scanning after the pointers.
 type link struct {
-	src, obs *node
+	src, obs         *node
+	prevSub, nextSub *link // in src.subs
+	nextDep          *link // in obs.deps
 	// version is the version of src that obs last saw.
 	version uint64
 	// run is the run of obs that last read src through this link.
 	run uint64
-
-	prevSub, nextSub *link // in src.subs
-	nextDep          *link // in obs.deps
 }
 
 // runtime is the graph's state. There is one, used from the UI's
@@ -193,8 +193,10 @@ type runtime struct {
 	heads, tails []*node
 	low, count   int
 
-	freeLinks *link
-	stats     Stats
+	freeLinks  *link
+	freeLinksN int
+	freeSlabs  [][]link
+	stats      Stats
 	// errs are the errors of the nodes that hold one (errored); caught
 	// is the one a memo's run stopped at last.
 	errs   map[*node]*AsyncError
@@ -271,6 +273,21 @@ func CheckWrite() {
 	}
 }
 
+// UsedOffMain, when set, is called as a signal, memo, async, set or store
+// is written, or read with Get outside any memo or effect, or a memo read
+// with Peek, which may compute it. It reports whether that is on another
+// goroutine than the main one, and tells of it then: the graph is the main
+// one's, unguarded, and what another does to it breaks it, to panic later
+// in a use that did nothing wrong. A read while a memo or effect runs, the
+// hot path, is not asked about: a goroutine that keeps reading meets the
+// other sooner or later. ui sets it in development builds.
+var UsedOffMain func(write bool) bool
+
+// offMain asks UsedOffMain about a use of the graph.
+func offMain(write bool) bool {
+	return DisposedMemoDiagnostics && UsedOffMain != nil && UsedOffMain(write)
+}
+
 // Tracking reports whether a memo or effect is running whose reads it
 // follows: a getter that reads a signal for them alone, and is read as a
 // snapshot elsewhere, reads it only then, which reports no untracked read.
@@ -280,6 +297,9 @@ func Tracking() bool { return rt.observer != nil }
 func track(src *node) {
 	obs := rt.observer
 	if obs == nil {
+		if offMain(false) {
+			return
+		}
 		if (rt.owner != nil || rt.ownerNode != nil) && !rt.untracked && UntrackedRead != nil {
 			UntrackedRead()
 		}
@@ -311,7 +331,7 @@ func track(src *node) {
 	if t := src.subsTail; t != nil && t.obs == obs && t.run == obs.run {
 		return
 	}
-	l := rt.newLink()
+	l := rt.newLink(obs)
 	l.src, l.obs, l.version, l.run = src, obs, src.version, obs.run
 	l.nextDep = next
 	if obs.depsTail == nil {
@@ -329,19 +349,119 @@ func track(src *node) {
 	src.subsTail = l
 }
 
-func (r *runtime) newLink() *link {
+// linkPool grows slabs adaptively (16 -> 64 -> 256 links) so small roots
+// (such as Counter or dialogs) allocate under 1 KB while large mounts still
+// amortize in 256-link slabs. maxFreeSlabs and maxFreeLinks tightly cap idle
+// retention; Trim releases both completely when windows idle or close.
+const (
+	linkSlabFirst  = 16
+	linkSlabSecond = 64
+	linkSlabSize   = 256
+	maxFreeSlabs   = 16
+	maxFreeLinks   = 64
+)
+
+// Trim releases cached empty link slabs and unowned links back to the Go
+// runtime when windows settle idle or close. Active roots keep their own
+// linkPool intact.
+func Trim() {
+	clear(rt.freeSlabs)
+	rt.freeSlabs = nil
+	rt.freeLinks = nil
+	rt.freeLinksN = 0
+}
+
+// linkPool holds contiguous link slabs owned by one top-level root Owner.
+// Links created for observers under that root return to its pool on
+// unsubscribe, so an unclosed root (such as a Tester) is never kept alive
+// by a global freelist. Once the root is disposed and live reaches zero,
+// full-sized slabs are cleared and donated to rt.freeSlabs for future roots.
+type linkPool struct {
+	free     *link
+	slabs    [][]link
+	cur      []link
+	live     int
+	disposed bool
+}
+
+func (r *runtime) newLink(obs *node) *link {
 	r.stats.Links++
+	if obs.owner != nil {
+		root := obs.owner.Root()
+		p := root.linkPool()
+		if p == nil {
+			p = &linkPool{disposed: root.isDisposed()}
+			root.getExtra().links = p
+		}
+		p.live++
+		if l := p.free; l != nil {
+			p.free = l.nextDep
+			l.nextDep = nil
+			return l
+		}
+		if len(p.cur) > 0 {
+			l := &p.cur[0]
+			p.cur = p.cur[1:]
+			return l
+		}
+		var slab []link
+		if len(p.slabs) >= 2 && len(r.freeSlabs) > 0 {
+			n := len(r.freeSlabs) - 1
+			slab = r.freeSlabs[n]
+			r.freeSlabs[n] = nil
+			r.freeSlabs = r.freeSlabs[:n]
+		} else {
+			sz := linkSlabSize
+			if len(p.slabs) == 0 {
+				sz = linkSlabFirst
+			} else if len(p.slabs) == 1 {
+				sz = linkSlabSecond
+			}
+			slab = make([]link, sz)
+		}
+		p.slabs = append(p.slabs, slab)
+		p.cur = slab[1:]
+		return &slab[0]
+	}
 	if l := r.freeLinks; l != nil {
 		r.freeLinks = l.nextDep
-		*l = link{}
+		r.freeLinksN--
+		l.nextDep = nil
 		return l
 	}
 	return &link{}
 }
 
+// releaseLinkPool marks o's linkPool as disposed and, once every link
+// allocated from it has been unsubscribed, clears its full-sized slabs and
+// returns them to r.freeSlabs.
+func (r *runtime) releaseLinkPool(o *Owner) {
+	p := o.linkPool()
+	if p == nil {
+		return
+	}
+	p.disposed = true
+	if p.live != 0 {
+		return
+	}
+	o.extra.links = nil
+	for _, slab := range p.slabs {
+		if len(slab) == linkSlabSize && len(r.freeSlabs) < maxFreeSlabs {
+			clear(slab)
+			r.freeSlabs = append(r.freeSlabs, slab)
+		}
+	}
+	p.free = nil
+	p.cur = nil
+	p.slabs = nil
+	if o.isDisposed() {
+		o.trimExtra()
+	}
+}
+
 // unsubscribe takes l out of its source's subscribers and frees it.
 func (r *runtime) unsubscribe(l *link) {
-	src := l.src
+	src, obs := l.src, l.obs
 	if l.prevSub == nil {
 		src.subs = l.nextSub
 	} else {
@@ -352,8 +472,25 @@ func (r *runtime) unsubscribe(l *link) {
 	} else {
 		l.nextSub.prevSub = l.prevSub
 	}
-	*l = link{nextDep: r.freeLinks}
-	r.freeLinks = l
+	if obs.owner != nil {
+		root := obs.owner.Root()
+		if p := root.linkPool(); p != nil {
+			*l = link{nextDep: p.free}
+			p.free = l
+			p.live--
+			if p.live == 0 && p.disposed {
+				r.releaseLinkPool(root)
+			}
+		} else {
+			*l = link{}
+		}
+	} else if r.freeLinksN < maxFreeLinks {
+		*l = link{nextDep: r.freeLinks}
+		r.freeLinks = l
+		r.freeLinksN++
+	} else {
+		*l = link{}
+	}
 	if src.subs == nil && src.unwatched != nil {
 		src.unwatched()
 	}
@@ -376,7 +513,7 @@ type saved struct {
 func begin(obs *node) saved {
 	s := saved{observer: rt.observer, owner: rt.owner, ownerNode: rt.ownerNode, scope: -1}
 	if EnterScope != nil && obs.owner != nil && obs.owner.scope != nil {
-		s.scope = EnterScope(obs.owner.scope)
+		s.scope = EnterScope(obs.owner.scope.v)
 	}
 	if rt.out != nil {
 		s.out = markOutside()
@@ -566,6 +703,7 @@ func refreshCaught(m *node) {
 
 // changed is called after a signal's value changed.
 func changed(src *node) {
+	offMain(true)
 	src.version++
 	rt.epoch++
 	for l := src.subs; l != nil; l = l.nextSub {

@@ -135,14 +135,18 @@ func webIcon(c *Config) ([]byte, error) {
 	return os.ReadFile(c.path(c.Icon))
 }
 
-// compileWeb compiles the app for browsers into out.
-func compileWeb(ctx context.Context, c *Config, t *task, out string, debug bool, overlay string) error {
-	ldflags := "-s -w"
+// webLDFlags returns the -ldflags for compiling the app for browsers.
+func webLDFlags(c *Config, debug bool) string {
+	ldflags := "-s -w" + packageFlags(c, "js")
 	if !debug {
 		ldflags += " -X github.com/egoist/mygo.production=1"
 	}
-	ldflags += extraLDFlags()
-	flags := []string{"-trimpath", "-ldflags", ldflags}
+	return ldflags + extraLDFlags()
+}
+
+// compileWeb compiles the app for browsers into out.
+func compileWeb(ctx context.Context, c *Config, t *task, out string, debug bool, overlay string) error {
+	flags := []string{"-trimpath", "-ldflags", webLDFlags(c, debug)}
 	flags = append(flags, productionTags(debug)...)
 	if overlay != "" {
 		flags = append(flags, "-overlay", overlay)
@@ -465,9 +469,11 @@ func runWebDev(ctx context.Context, c *Config, port int, open bool, locale strin
 		case <-ctx.Done():
 			return nil
 		case paths := <-changes:
+			began := time.Now()
 			d.build(ctx, wasm, changeSummary(c.root, paths))
 			if c2, err := loadConfig(c.root); err == nil {
 				if in, err := listBuildInputs(c2); err == nil {
+					in.built = began
 					w.set(in)
 				}
 			}

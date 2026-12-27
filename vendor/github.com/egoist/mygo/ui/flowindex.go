@@ -1,5 +1,7 @@
 package ui
 
+import "github.com/egoist/mygo/style"
+
 // flowIndexMin is the minimum number of children before a container or
 // group builds a monotonic spatial index for O(log N) hit-testing and
 // paint culling.
@@ -33,8 +35,8 @@ type flowIndex struct {
 }
 
 func (e *engine) invalidateNodeFlow(id nodeID) {
-	if x := e.ext[id]; x != nil && x.flow != nil {
-		x.flow.valid = false
+	if x := e.ext[id]; x != nil && x.more.flow != nil {
+		x.more.flow.valid = false
 	}
 }
 
@@ -94,7 +96,7 @@ func (e *engine) updateFlowIndex(id nodeID, row, eligible bool) {
 	}
 	if count >= flowIndexMin {
 		e.buildFlowIndex(id, row, count)
-		if x := e.ext[id]; x != nil && x.flow != nil && x.flow.valid {
+		if x := e.ext[id]; x != nil && x.more.flow != nil && x.more.flow.valid {
 			if hasGroup {
 				for c := e.n(id).first; c != 0; c = e.n(c).next {
 					if e.n(c).kind == kindGroup {
@@ -132,8 +134,8 @@ func (e *engine) updateFlowIndex(id nodeID, row, eligible bool) {
 func (e *engine) buildFlowIndex(id nodeID, row bool, capHint int) {
 	n := e.n(id)
 	var fi *flowIndex
-	if x := e.ext[id]; x != nil && x.flow != nil {
-		fi = x.flow
+	if x := e.ext[id]; x != nil && x.more.flow != nil {
+		fi = x.more.flow
 		fi.spans = fi.spans[:0]
 		fi.valid = false
 	}
@@ -178,7 +180,7 @@ func (e *engine) buildFlowIndex(id nodeID, row bool, capHint int) {
 		if tm.flags&lmOutOfFlow != 0 || tm.extra&lmeStickyOrZ != 0 {
 			return
 		}
-		if tx := e.ext[target]; tx != nil && (tx.draw != nil || tx.drawOver != nil || tx.fx != nil || tx.rules != nil && tx.rules.debug) {
+		if tx := e.ext[target]; tx != nil && (tx.more.draw != nil || tx.more.drawOver != nil || tx.more.fx != nil || tx.more.rules != nil && tx.more.rules.debug) {
 			return
 		}
 		var s, end, cs0, cs1 float32
@@ -220,7 +222,7 @@ func (e *engine) buildFlowIndex(id nodeID, row bool, capHint int) {
 	}
 	if fi == nil {
 		fi = &flowIndex{}
-		e.x(id).flow = fi
+		e.x(id).moreOf().flow = fi
 	}
 	fi.spans = spans
 	fi.row = row
@@ -249,6 +251,8 @@ func (fi *flowIndex) inkRect() Rect {
 }
 
 // flowRange returns the half-open slice [a, b) of fi.spans intersecting [lo, hi).
+//
+//go:noinline
 func flowRange(spans []flowSpan, lo, hi float32) (a, b int) {
 	// First index with spans[i].end > lo.
 	l, r := 0, len(spans)
@@ -278,8 +282,13 @@ func flowRange(spans []flowSpan, lo, hi float32) (a, b int) {
 // position. Its content is still dirty: tryFastArrange checks the height
 // at the old width and falls back to flex if the text now wraps.
 func (e *engine) reuseForSlot(id nodeID, fi *flowIndex, order []nodeID, at int) {
+	e.reuseForSlotAt(id, fi, order[at], at)
+}
+
+// reuseForSlotAt keeps the old slot for a single replaced row group newGroup at at.
+func (e *engine) reuseForSlotAt(id nodeID, fi *flowIndex, newGroup nodeID, at int) {
 	group := e.n(id)
-	if group.parent == 0 || group.dirtyKid != order[at] {
+	if group.parent == 0 || group.dirtyKid != newGroup {
 		return
 	}
 	parent := e.n(group.parent)
@@ -289,7 +298,7 @@ func (e *engine) reuseForSlot(id nodeID, fi *flowIndex, order []nodeID, at int) 
 	if sx, sy := e.style(group.parent).scrolls(); sx || !sy {
 		return
 	}
-	old, row := e.n(fi.spans[at].id), e.n(order[at])
+	old, row := e.n(fi.spans[at].id), e.n(newGroup)
 	if old.first == 0 || old.first != old.last || row.first == 0 || row.first != row.last || row.flags != 0 {
 		return
 	}
@@ -301,6 +310,183 @@ func (e *engine) reuseForSlot(id nodeID, fi *flowIndex, order []nodeID, at int) 
 	group.dirty &^= dirtyLayout
 	row.dirty = row.dirty&^dirtyLayout | dirtyLayout<<16
 	row.dirtyKid = row.first
-	fi.spans[at].id = order[at]
+	fi.spans[at].id = newGroup
+	fi.valid = true
+}
+
+// clearForLayoutDirty clears layout dirty bits propagated from group id through
+// its clean tight scroll parent and any clean single-dirty-child ancestors.
+func (e *engine) clearForLayoutDirty(id, parentID nodeID) {
+	g := e.n(id)
+	g.dirty &^= dirtyLayout | dirtyLayout<<16
+	g.dirtyKid = 0
+	p := e.n(parentID)
+	if p.dirty&dirtyLayout == 0 && (p.dirtyKid == id || p.dirtyKid == 0) {
+		p.dirty &^= dirtyLayout << 16
+		p.dirtyKid = 0
+		child := parentID
+		for q := p.parent; q != 0; q = e.nodes[q].parent {
+			qn := &e.nodes[q]
+			if qn.dirty&dirtyLayout != 0 || (qn.dirtyKid != child && qn.dirtyKid != 0) {
+				break
+			}
+			qn.dirty &^= dirtyLayout << 16
+			qn.dirtyKid = 0
+			child = q
+		}
+	}
+}
+
+// scrollForParent verifies that group id's parent is a clean, tight, vertical
+// scroll column whose only child is id and whose flowIndex spans match its
+// recorded content height.
+func (e *engine) scrollForParent(id nodeID, fi *flowIndex) (nodeID, *scrollExt, *layMeta, bool) {
+	if fi == nil || fi.row || len(fi.spans) == 0 || e.motion != nil || e.themed ||
+		e.insets.Top != 0 || e.insets.Bottom != 0 || e.rtl || e.dirs != 0 {
+		return 0, nil, nil, false
+	}
+	group := e.n(id)
+	if group.flags != 0 {
+		return 0, nil, nil, false
+	}
+	pid := group.parent
+	if pid == 0 {
+		return 0, nil, nil, false
+	}
+	parent := e.n(pid)
+	if parent.first != id || parent.last != id || !parent.laid || parent.deferred ||
+		parent.flags&(flagVirtual|flagHidden) != 0 ||
+		parent.dirty&dirtyLayout != 0 || (parent.dirtyKid != id && parent.dirtyKid != 0) {
+		return 0, nil, nil, false
+	}
+	px := e.ext[pid]
+	if px == nil || px.widget != nil || px.scroll == &emptyScroll {
+		return 0, nil, nil, false
+	}
+	ps := px.scroll
+	if ps.scrollsX || !ps.scrollsY || ps.followEnd || ps.scrollRTL || ps.snap != nil {
+		return 0, nil, nil, false
+	}
+	pm := e.meta(pid)
+	const badParent = lmRow | lmGrid | lmStacked | lmWrap | lmReverse | lmScrollX | lmBaseline | lmHasAlignContent | lmHasMinMaxW | lmHasMinMaxH | lmIntrinsicW | lmIntrinsicH
+	if pm.flags&badParent != 0 || (pm.justify != 0 && pm.justify != style.Start) || (pm.align != 0 && pm.align != style.Stretch) {
+		return 0, nil, nil, false
+	}
+	// Parent's outer box must not depend on its content when rows are appended/popped.
+	if !parent.tight {
+		fixedParent := parent.parent == e.root || (parent.parent != 0 && e.n(parent.parent).tight)
+		fixedH := pm.flags&lmFixedH != 0 || (fixedParent && pm.flags&lmPctH != 0)
+		fixedW := pm.flags&lmFixedW != 0 || (fixedParent && pm.flags&lmPctW != 0) ||
+			(parent.parent == e.root && pm.flags&(lmHasAlignSelf|lmHasAutoMargin) == 0)
+		if !fixedH || !fixedW {
+			return 0, nil, nil, false
+		}
+	}
+	if ps.contentW > parent.w || pm.padL+pm.padR > parent.w ||
+		fi.spans[0].start != pm.padT || ps.contentH != fi.spans[len(fi.spans)-1].end+pm.padB {
+		return 0, nil, nil, false
+	}
+	return pid, ps, pm, true
+}
+
+// appendForSlots incrementally lays out newly appended single-text rows at the
+// tail of an indexed For group inside a vertical ScrollView, keeping fi valid
+// without re-laying out unchanged preceding rows.
+func (e *engine) appendForSlots(id nodeID, fi *flowIndex, added []nodeID) {
+	if len(added) == 0 {
+		return
+	}
+	pid, ps, pm, ok := e.scrollForParent(id, fi)
+	if !ok {
+		return
+	}
+	const badChild = lmOutOfFlow | lmRelative | lmScrollX | lmScrollY | lmHasMargin | lmHasGrow | lmHasBasis |
+		lmFixedW | lmFixedH | lmPctW | lmPctH | lmIntrinsicW | lmIntrinsicH |
+		lmHasMinMaxW | lmHasMinMaxH | lmHasAspect | lmHasCollapse | lmHasAlignSelf | lmHasOrder
+	parent := e.n(pid)
+	iw := max(parent.w-pm.padL-pm.padR, 0)
+	prevLast := fi.spans[len(fi.spans)-1].id
+	for _, g := range added {
+		gn := e.n(g)
+		if gn.parent != id || gn.prev != prevLast || gn.first == 0 || gn.first != gn.last || gn.flags != 0 {
+			return
+		}
+		prevLast = g
+		c := gn.first
+		cn := e.n(c)
+		if cn.kind != kindText || cn.first != 0 || cn.flags != 0 || cn.lifted || e.ext[c] != nil {
+			return
+		}
+		cm := e.meta(c)
+		if cm.flags&badChild != 0 || cm.extra&(lmeStickyOrZ|lmeHasInk) != 0 || cm.padL+cm.padR > iw {
+			return
+		}
+	}
+	if e.n(id).last != prevLast {
+		return
+	}
+	y := fi.spans[len(fi.spans)-1].end
+	for _, g := range added {
+		y += pm.gapY
+		c := e.n(g).first
+		cm := e.meta(c)
+		w := max(iw, cm.padL+cm.padR)
+		innerW := max(iw-cm.padL-cm.padR, 1)
+		ch := e.textHeight(c, innerW) + cm.padT + cm.padB
+		cn := e.n(c)
+		cn.x, cn.y, cn.w, cn.h = pm.padL, y, w, ch
+		cn.laid, cn.deferred = true, false
+		cn.dirty &^= dirtyLayout | dirtyLayout<<16 | dirtyText
+		gn := e.n(g)
+		gn.dirty &^= dirtyLayout | dirtyLayout<<16
+		gn.dirtyKid = 0
+		fi.spans = append(fi.spans, flowSpan{id: g, start: y, end: y + ch})
+		if pm.padL < fi.crossMin {
+			fi.crossMin = pm.padL
+		}
+		if pm.padL+w > fi.crossMax {
+			fi.crossMax = pm.padL + w
+		}
+		y += ch
+	}
+	ps.contentH = y + pm.padB
+	if ps.contentH > parent.h || fi.crossMax > parent.w {
+		parent.flags |= flagOverflows
+	}
+	e.moved++
+	e.stats.Arranged += len(added)
+	e.clampScroll(pid)
+	e.clearForLayoutDirty(id, pid)
+	fi.valid = true
+}
+
+// popForSlots incrementally truncates tail spans removed from an indexed For
+// group inside a vertical ScrollView, keeping fi valid without full re-layout.
+func (e *engine) popForSlots(id nodeID, fi *flowIndex, keep int) {
+	if keep < flowIndexMin || fi == nil || keep >= len(fi.spans) {
+		return
+	}
+	pid, ps, pm, ok := e.scrollForParent(id, fi)
+	if !ok {
+		return
+	}
+	if e.n(id).last != fi.spans[keep-1].id {
+		return
+	}
+	fi.spans = fi.spans[:keep]
+	if fi.visB > keep {
+		fi.visB = keep
+	}
+	if fi.visA > keep {
+		fi.visA = keep
+	}
+	ps.contentH = fi.spans[keep-1].end + pm.padB
+	parent := e.n(pid)
+	if ps.contentH <= parent.h && !ps.scrollsX && ps.contentW <= parent.w {
+		parent.flags &^= flagOverflows
+	}
+	e.moved++
+	e.clampScroll(pid)
+	e.clearForLayoutDirty(id, pid)
 	fi.valid = true
 }

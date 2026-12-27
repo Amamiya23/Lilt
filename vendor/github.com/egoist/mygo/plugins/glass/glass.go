@@ -32,6 +32,8 @@ type Glass struct {
 	Style Style
 	// Tint colors the glass, by its alpha, as for a prominent button: an
 	// opaque tint lets a little of the glass show, as AppKit's does.
+	// Updating Tint on an interactive pane keeps its press and hover
+	// animations in progress while Native and Interactive stay the same.
 	Tint style.Color
 	// Interactive makes the glass grow a little while the element, or
 	// what is inside it, is pressed, and light its rim while the pointer
@@ -62,6 +64,14 @@ type Glass struct {
 // el, and asks for the system's glass for a Native one: Element.Material
 // calls it.
 func (g Glass) AttachMaterial(el ui.Element) ui.Material {
+	g.attachNative(el)
+	if !g.Interactive {
+		return g
+	}
+	return &interactive{Glass: g}
+}
+
+func (g Glass) attachNative(el ui.Element) {
 	if g.Native {
 		style := 0
 		if g.Style == Clear {
@@ -69,10 +79,6 @@ func (g Glass) AttachMaterial(el ui.Element) ui.Material {
 		}
 		el.NativeGlass(ui.NativeGlassSpec{Style: style, Tint: g.Tint})
 	}
-	if !g.Interactive {
-		return g
-	}
-	return &interactive{Glass: g}
 }
 
 // Style is the material of Glass.
@@ -113,6 +119,29 @@ type interactive struct {
 	pressAt ui.Point
 	// touchDown is whether a finger or pen is pressing the glass.
 	touchDown bool
+}
+
+// UpdateMaterial keeps this element's press and hover tweens while
+// updating its appearance. A change of renderer starts a new attachment.
+func (g *interactive) UpdateMaterial(el ui.Element, next ui.Material) bool {
+	var glass Glass
+	switch v := next.(type) {
+	case Glass:
+		glass = v
+	case *Glass:
+		if v == nil {
+			return false
+		}
+		glass = *v
+	default:
+		return false
+	}
+	if !glass.Interactive || glass.Native != g.Native {
+		return false
+	}
+	glass.attachNative(el)
+	g.Glass = glass
+	return true
 }
 
 // PaintMaterial paints the glass grown by how far it is pressed: as

@@ -1068,7 +1068,8 @@ func webKit() error {
 		errWebKit = loadWebKit()
 		webKitLoaded.Store(errWebKit == nil)
 	})
-	if errWebKit == nil && theBackend != nil && theBackend.IsMainThread() {
+	if errWebKit == nil && theBackend != nil && libGIO != 0 && theBackend.IsMainThread() {
+		flatpakAppOnce.Do(ensureFlatpakApp)
 		cookiesOnce.Do(persistCookies)
 		schemeOnce.Do(colorSchemeToWebKit)
 	}

@@ -136,7 +136,8 @@ func restoredState() []byte {
 //
 // A view's state of signals (ui.Signal) is kept as the values they hold, read back
 // into the signals v has as it is ready, before the views read them; a nil signal
-// stays nil.
+// stays nil. MyGo's own types that implement json.Marshaler and json.Unmarshaler,
+// such as ui.Router, are kept through them in place; a nil pointer stays nil.
 //
 // It keeps data. Functions, channels, interfaces, the standard library's structs
 // but time.Time, and pointers to other packages' types stay as the program makes

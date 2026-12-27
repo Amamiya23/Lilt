@@ -3,6 +3,7 @@ package gl
 import (
 	"errors"
 	"fmt"
+	"os"
 
 	"github.com/ebitengine/purego"
 )
@@ -85,15 +86,26 @@ func loadEGL() error {
 // same configuration, rather than a new context whose programs compile
 // again (#2055).
 //
-// Where EGL keeps the surface's buffer across a swap, Preserved tells so:
-// a frame then need draw only what changed since the last
-// (Renderer.Partial), as a focus moving on a TV, whose GPU takes tens of
-// milliseconds to draw the whole screen.
+// Where MYGO_PARTIAL=1 opts in and EGL keeps the surface's buffer across
+// a swap, Preserved tells so: a frame then need draw only what changed
+// since the last (Renderer.Partial), as a focus moving on a TV whose GPU
+// takes tens of milliseconds to draw the whole screen. Preserved swaps
+// are off by default on Android because some drivers (Adreno 730, #4426)
+// advertise EGL_SWAP_BEHAVIOR_PRESERVED_BIT and report
+// EGL_BUFFER_PRESERVED without keeping the buffer across swaps.
 type Window struct {
 	display, config, context, surface uintptr
 	// preservable is whether the configuration's surfaces can keep their
 	// buffer across a swap, preserved whether the surface's does.
 	preservable, preserved bool
+}
+
+// wantPreserved reports whether Android windows should request an EGL
+// surface that preserves its buffer across swaps. Read at window creation
+// rather than package init so it sees values from Android's syncEnviron
+// and main().
+func wantPreserved() bool {
+	return !noPartial && os.Getenv("MYGO_PARTIAL") == "1"
 }
 
 // NewWindow makes a context and a surface for an ANativeWindow, the
@@ -109,12 +121,15 @@ func NewWindow(native uintptr) (*Window, error) {
 	if w.display == 0 || eglInitialize(w.display, nil, nil) == 0 {
 		return nil, fmt.Errorf("gl: EGL has no display (%#x)", eglGetError())
 	}
-	// A configuration whose surfaces can keep their buffer across a swap,
-	// else any.
-	attribs := []int32{eglRenderableType, eglOpenGLES3Bit, eglSurfaceType, eglWindowBit | eglSwapBehaviorPreservedBit,
+	// Request a preserved-buffer configuration only when opted in via
+	// MYGO_PARTIAL=1; otherwise pick a plain window configuration (#4426).
+	attribs := []int32{eglRenderableType, eglOpenGLES3Bit, eglSurfaceType, eglWindowBit,
 		eglRedSize, 8, eglGreenSize, 8, eglBlueSize, 8, eglAlphaSize, 8, eglNone}
 	var n int32
-	w.preservable = !noPartial && eglChooseConfig(w.display, &attribs[0], &w.config, 1, &n) != 0 && n > 0
+	if wantPreserved() {
+		attribs[3] = eglWindowBit | eglSwapBehaviorPreservedBit
+		w.preservable = eglChooseConfig(w.display, &attribs[0], &w.config, 1, &n) != 0 && n > 0
+	}
 	if !w.preservable {
 		attribs[3] = eglWindowBit
 		if eglChooseConfig(w.display, &attribs[0], &w.config, 1, &n) == 0 || n == 0 {
@@ -147,12 +162,12 @@ func (w *Window) Attach(native uintptr) error {
 	if w.surface = eglCreateWindowSurface(w.display, w.config, native, nil); w.surface == 0 {
 		return fmt.Errorf("gl: EGL cannot make a window's surface (%#x)", eglGetError())
 	}
+	w.preserved = w.preservable && eglSurfaceAttrib(w.display, w.surface, eglSwapBehavior, eglBufferPreserved) != 0
 	if !w.MakeCurrent() {
 		err := fmt.Errorf("gl: EGL cannot make the context current (%#x)", eglGetError())
 		w.Detach()
 		return err
 	}
-	w.preserved = w.preservable && eglSurfaceAttrib(w.display, w.surface, eglSwapBehavior, eglBufferPreserved) != 0
 	return nil
 }
 

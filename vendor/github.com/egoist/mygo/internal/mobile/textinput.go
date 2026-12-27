@@ -150,9 +150,22 @@ func (s *surface) deleteAround(before, after int) {
 	}
 }
 
+// unmark keeps the marked text as text of the document, no longer marked.
+func (s *surface) unmark() {
+	if c := s.text.Client; c != nil {
+		c.UnmarkText()
+	} else if text := s.marked; text != "" {
+		s.typed(text)
+	}
+}
+
 func (s *surface) command(cmd string) {
 	switch cmd {
 	case "newline":
+		// The word being typed is text to Android's keyboards, which ask
+		// for the return key's action without ending it (LatinIME): what
+		// the key submits has it.
+		s.unmark()
 		s.key(platform.KeyEnter)
 	case "tab":
 		s.key(platform.KeyTab)
@@ -227,14 +240,7 @@ func (b *Backend) textEvent(op uint64, r *wire.Reader, w *wire.Writer) {
 		e.Decode(r)
 		s := sf(e.ID)
 		if s != nil {
-			if c := s.text.Client; c != nil {
-				c.UnmarkText()
-			} else if s.marked != "" {
-				text := s.marked
-				s.marked = ""
-				s.send(platform.SurfaceEvent{Kind: platform.TextComposition})
-				s.typed(text)
-			}
+			s.unmark()
 		}
 		state(s)
 	case wire.EventTextDelete:

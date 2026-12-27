@@ -60,7 +60,7 @@ func (p *Painter) EffectColor(c style.Color) (srgb, wide [4]float32) {
 func (p *Painter) EffectBackdrop(r Rect, blur float32, inset Point) EffectBackdrop {
 	rect := p.snap(r)
 	m := p.xf
-	bk := scene.BackdropOf(m.Bounds(rect), blur, p.s.Width, p.s.Height)
+	bk := p.s.BackdropOf(m.Bounds(rect), blur, p.s.Width, p.s.Height)
 	w, h := bk.Size()
 	cx, cy := rect.X+inset.X, rect.Y+inset.Y
 	a, b, c, d, x, y := float32(1), float32(0), float32(0), float32(1), float32(0), float32(0)
@@ -339,6 +339,10 @@ type effectState struct {
 	// atlases are the generations of the glyph atlases its glyphs are
 	// in: atlases that made room since moved them, or left them out.
 	atlases [2]uint64
+	// fleeting says it drew masks that last for its frame alone
+	// (System.TransientUses): it renders again in the next, as renderers
+	// may draw it from its scene later, having freed its texture.
+	fleeting bool
 }
 
 // maxEffectLayer bounds the side of an effect's layer, in pixels.
@@ -370,7 +374,7 @@ func (el Element) Effect(fx ElementEffect) Element {
 	if id := el.node(); id != 0 {
 		e := el.c.e
 		if fx == nil {
-			if st, ok := e.x(id).fx.(*effectState); ok {
+			if st, ok := e.x(id).more.fx.(*effectState); ok {
 				st.fx = nil
 				e.dropLayer(id, st)
 			}
@@ -478,7 +482,7 @@ func (el Element) Blur[V FloatValue](sigma V) Element {
 // paints layers.
 func (e *engine) layer(id nodeID) *effectState {
 	x := e.x(id)
-	if st, ok := x.fx.(*effectState); ok {
+	if st, ok := x.more.fx.(*effectState); ok {
 		return st
 	}
 	enableEffects()
@@ -489,7 +493,7 @@ func (e *engine) layer(id nodeID) *effectState {
 	layerReach = effectReach
 	layerLetGo = effectLetGo
 	st := &effectState{}
-	x.fx = st
+	x.moreOf().fx = st
 	return st
 }
 
@@ -512,10 +516,10 @@ func (e *engine) setSlideLayer(id nodeID, on, freeze bool) {
 		return
 	}
 	if x := e.ext[id]; x != nil {
-		if st, ok := x.fx.(*effectState); ok && st.slide {
+		if st, ok := x.more.fx.(*effectState); ok && st.slide {
 			st.slide, st.freeze, st.apart = false, false, false
 			e.dropLayer(id, st)
-			if x.fx == nil && st.img != nil {
+			if x.more.fx == nil && st.img != nil {
 				// Its texture freed once frames stop drawing it, rather
 				// than once Go collects it, as each slide makes its own.
 				st.img.Transient = true
@@ -528,7 +532,7 @@ func (e *engine) setSlideLayer(id nodeID, on, freeze bool) {
 // dropLayer forgets id's layer once nothing asks for it.
 func (e *engine) dropLayer(id nodeID, st *effectState) {
 	if st.fx == nil && !st.cache && !st.slide && st.blur == 0 {
-		e.x(id).fx = nil
+		e.x(id).moreOf().fx = nil
 		if st.drawn {
 			// What is inside painted into the layer, whose scene its
 			// ranges are of: it paints anew in the window's.
@@ -619,7 +623,7 @@ func (p *Painter) paintLayer(id nodeID, st *effectState, x, y float32) (inLayer 
 	look.Pose, look.Transforms, look.Opacity, look.Blur = style.Transform{}, nil, style.Fraction{}, 0
 	ring := e.focused == id && e.focusVisible
 	atlases := [2]uint64{e.text.MaskAtlas.Generation(), e.text.ColorAtlas.Generation()}
-	redraw := !st.drawn || st.atlases != atlases || st.bmp.w != w || st.bmp.h != h || st.x0 != fx || st.y0 != fy || st.scale != s ||
+	redraw := !st.drawn || st.fleeting || st.atlases != atlases || st.bmp.w != w || st.bmp.h != h || st.x0 != fx || st.y0 != fy || st.scale != s ||
 		!st.look.equal(&look) || st.ring != ring || st.theme != e.theme
 	if !redraw && !st.freeze {
 		redraw = st.stale || n.dirty&(dirtyPaint|dirtyPaint<<16) != 0
@@ -655,6 +659,7 @@ func (p *Painter) paintLayer(id nodeID, st *effectState, x, y float32) (inLayer 
 		// The content moved to the layer's corner, untransformed, so that
 		// it paints the pixels it paints in the window, and nothing
 		// beyond its part of the layer.
+		uses := e.text.TransientUses()
 		sp := &Painter{e: e, s: ls, prev: ls, scale: s, opacity: 1, clip: unbounded, layerOf: id, copying: p.copying, copies: p.copies}
 		content := func() { sp.self(id, x-x0/s, y-y0/s, [3]int32{}, [3]int32{}, false) }
 		if part {
@@ -672,7 +677,7 @@ func (p *Painter) paintLayer(id nodeID, st *effectState, x, y float32) (inLayer 
 			e.forgetPaint(id)
 			return false
 		}
-		st.stale = false
+		st.stale, st.fleeting = false, e.text.TransientUses() != uses
 		st.img.Changed()
 		p.s.Canvases = append(p.s.Canvases, st.img)
 		st.x0, st.y0, st.scale, st.look, st.ring, st.theme, st.drawn = fx, fy, s, look, ring, e.theme, true
@@ -807,7 +812,7 @@ func (e *engine) reach(id nodeID, layer bool) float32 {
 	}
 	blur := max(st.Blur, 0)
 	if x := e.ext[id]; x != nil {
-		if fx, ok := x.fx.(*effectState); ok {
+		if fx, ok := x.more.fx.(*effectState); ok {
 			if fx.fx != nil {
 				m := fx.fx.EffectMargin()
 				r = max(r, m.X, m.Y)

@@ -190,8 +190,8 @@ func (e *engine) recordMatches(t *matchTable) {
 			t.recs[tr.Match] = rec
 		}
 		var shot any
-		if x := e.ext[r.id]; x != nil && x.content != nil && x.content.morphs() {
-			shot = x.content.shot(e, r.id, rec.text)
+		if x := e.ext[r.id]; x != nil && x.more.content != nil && x.more.content.morphs() {
+			shot = x.more.content.shot(e, r.id, rec.text)
 		}
 		*rec = matchRec{id: r.id, gen: r.gen, box: e.matchBox(r.id), look: *e.paintStyle(r.id), frame: e.stats.Frames, fly: tr.Fly, text: shot}
 	}
@@ -213,7 +213,7 @@ func (e *engine) recordMatches(t *matchTable) {
 func (e *engine) shownRect(id nodeID) Rect {
 	r := e.absRect(id)
 	if e.n(id).flags&flagMoving != 0 {
-		m := e.ext[id].motion
+		m := e.ext[id].more.motion
 		if ms, _ := m.match.(*matchState); ms != nil && ms.lead != nil && e.alive(ms.leadRef.id, ms.leadRef.gen) {
 			return e.shownRect(ms.leadRef.id)
 		}
@@ -333,7 +333,7 @@ func (e *engine) flight(r movingRef) *matchState {
 	if !e.alive(r.id, r.gen) || e.n(r.id).flags&flagMoving == 0 {
 		return nil
 	}
-	ms, _ := e.ext[r.id].motion.match.(*matchState)
+	ms, _ := e.ext[r.id].more.motion.match.(*matchState)
 	if ms == nil || !ms.fly || ms.lead != nil {
 		return nil
 	}
@@ -375,8 +375,8 @@ func (e *engine) goWith(f, lead nodeID, ms *matchState) {
 	fn.lifted = true
 	// The elements left around it, held, stay while it goes.
 	for a := fn.parent; a != 0; a = e.n(a).parent {
-		if x := e.ext[a]; x != nil && x.motion != nil {
-			if hs, _ := x.motion.match.(*matchState); hs != nil && hs.hold {
+		if x := e.ext[a]; x != nil && x.more.motion != nil {
+			if hs, _ := x.more.motion.match.(*matchState); hs != nil && hs.hold {
 				hs.holds = append(hs.holds, fs)
 			}
 		}
@@ -446,7 +446,7 @@ func (e *engine) dropHeld(t *matchTable) {
 		if !e.alive(r.id, r.gen) {
 			continue
 		}
-		ms, _ := e.ext[r.id].motion.match.(*matchState)
+		ms, _ := e.ext[r.id].more.motion.match.(*matchState)
 		if ms != nil && ms.hold && len(ms.holds) == 0 {
 			e.remove(r.id)
 		}
@@ -546,7 +546,7 @@ func (e *engine) matchStart(id nodeID, m *motionState, tr *Transition, w, h floa
 		// A text with a Morph: its characters move from the other's,
 		// which fade no more as it fades in, and which the other shows
 		// no more.
-		if x := e.ext[id]; x != nil && x.content != nil && x.content.matchFrom(e, id, ms.from.text) {
+		if x := e.ext[id]; x != nil && x.more.content != nil && x.more.content.matchFrom(e, id, ms.from.text) {
 			morphs = true
 			// Its characters move with its box, as its Match says.
 			ct := &track{}
@@ -561,7 +561,7 @@ func (e *engine) matchStart(id nodeID, m *motionState, tr *Transition, w, h floa
 				if e.alive(ms.src.id, ms.src.gen) {
 					e.n(ms.src.id).lifted = false
 					e.n(ms.src.id).painted = false
-					e.ext[ms.src.id].motion.show(e.style(ms.src.id))
+					e.ext[ms.src.id].more.motion.show(e.style(ms.src.id))
 					e.markTree(ms.src.id, dirtyPaint)
 				}
 			}
@@ -642,8 +642,8 @@ func (t *matchTable) lifted(e *engine, root nodeID) []nodeID {
 func (e *engine) liftedFrom(id nodeID) (float32, float32) {
 	r, n := e.absRect(id), e.n(id)
 	ox, oy := r.X-n.x, r.Y-n.y
-	if x := e.ext[id]; x != nil && x.motion != nil {
-		if ms, _ := x.motion.match.(*matchState); ms != nil && ms.lead != nil && e.alive(ms.leadRef.id, ms.leadRef.gen) {
+	if x := e.ext[id]; x != nil && x.more.motion != nil {
+		if ms, _ := x.more.motion.match.(*matchState); ms != nil && ms.lead != nil && e.alive(ms.leadRef.id, ms.leadRef.gen) {
 			// Going with another, it sits on the pixels as that one does at
 			// rest, so that their text crossfades glyph on glyph: its
 			// matrix (followMatrix) takes it the rest of the way.
@@ -683,7 +683,7 @@ func (t *matchTable) paintLifted(p *Painter, root nodeID) {
 			if an.flags&flagExiting == 0 || an.lifted {
 				continue
 			}
-			if x := e.ext[a]; x != nil && x.motion != nil && x.motion.match != nil {
+			if x := e.ext[a]; x != nil && x.more.motion != nil && x.more.motion.match != nil {
 				continue // held, or going with another
 			}
 			if o, ok := e.paintStyle(a).Opacity.Value(); ok {

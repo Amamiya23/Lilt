@@ -89,7 +89,7 @@ index 0000000..3233d84
 +	}
 +}
 diff --git a/audio/audio.go b/audio/audio.go
-index 027c3f9..5e5beec 100644
+index 5a137f0..3426724 100644
 --- a/audio/audio.go
 +++ b/audio/audio.go
 @@ -33,12 +33,16 @@ import (
@@ -115,7 +115,7 @@ index 027c3f9..5e5beec 100644
  
  // mu guards the voices playing and the state of every player.
  var mu sync.Mutex
-@@ -212,7 +216,7 @@ func (s *Sound) Duration() time.Duration {
+@@ -220,7 +224,7 @@ func (s *Sound) Duration() time.Duration {
  
  // NewPlayer returns a paused player of the sound.
  func (s *Sound) NewPlayer() *Player {
@@ -124,7 +124,7 @@ index 027c3f9..5e5beec 100644
  	return newPlayer(src, s.rate, s.channels, int64(len(s.samples)/s.channels))
  }
  
-@@ -225,10 +229,10 @@ func (s *Sound) Play() *Player {
+@@ -233,10 +237,10 @@ func (s *Sound) Play() *Player {
  }
  
  // OpenStream returns a paused player decoding r as it plays, for music and
@@ -139,7 +139,7 @@ index 027c3f9..5e5beec 100644
  func OpenStream(r io.ReadSeeker) (*Player, error) {
  	var reader *streamReader
  	if c, ok := r.(io.ReadSeekCloser); ok {
-@@ -276,12 +280,12 @@ func (d closingDecoder) Close() error {
+@@ -284,12 +288,12 @@ func (d closingDecoder) Close() error {
  }
  
  // NewPlayer returns a paused player decoding d as it plays, about a second
@@ -156,7 +156,7 @@ index 027c3f9..5e5beec 100644
  	// A player dropped while paused would leave its decoder waiting; one
  	// dropped while playing plays to its end, as a sound's do.
  	runtime.AddCleanup(p, func(v *voice) {
-@@ -326,14 +330,15 @@ func (p *Player) Play() {
+@@ -334,14 +338,15 @@ func (p *Player) Play() {
  	mu.Lock()
  	defer mu.Unlock()
  	v := p.v
@@ -174,7 +174,7 @@ index 027c3f9..5e5beec 100644
  	if !v.active {
  		// A sound starting at its start starts at once; one resuming in
  		// the middle fades in, as one pausing fades out, without a click.
-@@ -344,6 +349,32 @@ func (p *Player) Play() {
+@@ -352,6 +357,32 @@ func (p *Player) Play() {
  		voices = append(voices, v)
  		wakeOutput()
  	}
@@ -207,7 +207,7 @@ index 027c3f9..5e5beec 100644
  }
  
  // Pause pauses the player where it is.
-@@ -351,7 +382,7 @@ func (p *Player) Pause() {
+@@ -359,7 +390,7 @@ func (p *Player) Pause() {
  	mu.Lock()
  	defer mu.Unlock()
  	v := p.v
@@ -216,7 +216,7 @@ index 027c3f9..5e5beec 100644
  }
  
  // Stop pauses the player and moves it to the start.
-@@ -362,8 +393,9 @@ func (p *Player) Stop() {
+@@ -370,8 +401,9 @@ func (p *Player) Stop() {
  	if v.closed {
  		return
  	}
@@ -227,7 +227,7 @@ index 027c3f9..5e5beec 100644
  	v.src.seek(0, false)
  	v.reset(0)
  }
-@@ -371,9 +403,7 @@ func (p *Player) Stop() {
+@@ -379,9 +411,7 @@ func (p *Player) Stop() {
  // Playing reports whether the player plays: false once paused, stopped,
  // closed, or at its end.
  func (p *Player) Playing() bool {
@@ -238,7 +238,7 @@ index 027c3f9..5e5beec 100644
  }
  
  // endListener is a function OnEnd registered.
-@@ -385,7 +415,8 @@ type endListener struct {
+@@ -393,7 +423,8 @@ type endListener struct {
  // OnEnd calls fn on a goroutine of its own each time the player plays to
  // its end, including when a stream decoder reports an error. A looping
  // player never ends. Check Err in fn to distinguish an error from a clean
@@ -248,7 +248,7 @@ index 027c3f9..5e5beec 100644
  func (p *Player) OnEnd(fn func()) (off func()) {
  	mu.Lock()
  	defer mu.Unlock()
-@@ -427,12 +458,13 @@ func (p *Player) Seek(t time.Duration) {
+@@ -435,12 +466,13 @@ func (p *Player) Seek(t time.Duration) {
  	}
  	ramp := v.active
  	tailL, tailR := v.lastL, v.lastR
@@ -263,7 +263,7 @@ index 027c3f9..5e5beec 100644
  	}
  }
  
-@@ -440,12 +472,12 @@ func (p *Player) Seek(t time.Duration) {
+@@ -448,12 +480,12 @@ func (p *Player) Seek(t time.Duration) {
  // the output mixes ahead of it (SetLatency), and the player goes on for
  // as long after a pause, but it is where Seek moved it at once.
  func (p *Player) Position() time.Duration {
@@ -279,7 +279,7 @@ index 027c3f9..5e5beec 100644
  func (p *Player) Duration() time.Duration {
  	if p.v.length < 0 {
  		return 0
-@@ -540,8 +572,8 @@ func (p *Player) PreservesPitch() bool {
+@@ -548,8 +580,8 @@ func (p *Player) PreservesPitch() bool {
  // the system's output at the rate the player plays at, and opens it again
  // when the rate changes, which drops what it held. An app that plays
  // music and effects marks the music primary, so that the output takes the
@@ -290,7 +290,7 @@ index 027c3f9..5e5beec 100644
  func (p *Player) SetPrimary(on bool) *Player {
  	mu.Lock()
  	defer mu.Unlock()
-@@ -554,6 +586,9 @@ func (p *Player) SetPrimary(on bool) *Player {
+@@ -562,6 +594,9 @@ func (p *Player) SetPrimary(on bool) *Player {
  	} else {
  		p.v.primary = false
  	}
@@ -300,7 +300,7 @@ index 027c3f9..5e5beec 100644
  	return p
  }
  
-@@ -574,6 +609,7 @@ func (p *Player) SetLoop(loop bool) *Player {
+@@ -582,6 +617,7 @@ func (p *Player) SetLoop(loop bool) *Player {
  	if !p.v.closed {
  		p.v.loop = loop
  		p.v.src.setLoop(loop, p.v.loopStart, p.v.loopEnd)
@@ -308,7 +308,7 @@ index 027c3f9..5e5beec 100644
  	}
  	return p
  }
-@@ -605,6 +641,7 @@ func (p *Player) SetLoopFrames(start, end int64) *Player {
+@@ -613,6 +649,7 @@ func (p *Player) SetLoopFrames(start, end int64) *Player {
  	}
  	v.loopStart, v.loopEnd, v.loop = s, e, true
  	v.src.setLoop(true, s, e)
@@ -316,7 +316,7 @@ index 027c3f9..5e5beec 100644
  	return p
  }
  
-@@ -620,7 +657,7 @@ func (p *Player) Loop() bool {
+@@ -628,7 +665,7 @@ func (p *Player) Loop() bool {
  func (p *Player) Close() {
  	mu.Lock()
  	defer mu.Unlock()

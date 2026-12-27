@@ -260,6 +260,10 @@ func newTester(setup func(h *testHost), view func(), width, height float32, o Te
 		// tests before drew (testerTexts).
 		useTesterText(e)
 	}
+	if o.FontRendering != (FontRendering{}) {
+		r := o.FontRendering
+		e.text.SetFontRendering(r.Antialias, r.Hinting, r.Subpixels, r.HintMetrics)
+	}
 	if h.fingers {
 		e.enableTouch()
 	}
@@ -526,7 +530,8 @@ func (t *Tester) walkLabeled(s string, fn func(nodeID) bool) {
 		if n.flags&(flagHidden|flagExiting) != 0 && !e.runShown(id) {
 			return false
 		}
-		if x := e.ext[id]; x != nil && x.label == s || (n.kind == kindText || n.kind == kindRun) && e.texts[id] == s {
+		if x := e.ext[id]; x != nil && x.label == s || (n.kind == kindText || n.kind == kindRun) && e.texts[id] == s ||
+			n.kind == kindRun && x != nil && x.more.run != nil && x.more.run.spans && runSpansMatch(x.more.run.list, s) {
 			if fn(id) {
 				return true
 			}
@@ -545,6 +550,19 @@ func (t *Tester) walkLabeled(s string, fn func(nodeID) bool) {
 		}
 	}
 	walk(e.root)
+}
+
+func runSpansMatch(spans []Span, want string) bool {
+	if len(spans) == 0 {
+		return want == ""
+	}
+	for _, sp := range spans {
+		if !strings.HasPrefix(want, sp.Text) {
+			return false
+		}
+		want = want[len(sp.Text):]
+	}
+	return want == ""
 }
 
 // Find returns the box of the element labeled or showing s, in the
@@ -684,7 +702,7 @@ func (e *engine) menuOwner(id nodeID) nodeID {
 		if e.n(id).flags&flagDisabled != 0 {
 			return 0
 		}
-		if x := e.ext[id]; x != nil && x.onMenu != nil {
+		if x := e.ext[id]; x != nil && x.more.onMenu != nil {
 			return id
 		}
 	}

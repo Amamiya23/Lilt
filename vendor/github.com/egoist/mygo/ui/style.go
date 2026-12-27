@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"unsafe"
 
+	"github.com/egoist/mygo/internal/reactive"
 	sa "github.com/egoist/mygo/internal/styleattr"
 	"github.com/egoist/mygo/style"
 )
@@ -466,8 +467,9 @@ type styleTable struct {
 	gens []uint16
 	free []uint32
 	// grown counts the styles made since the last sweep, which sweeps
-	// once it passes next.
+	// once it passes next; sweeps counts completed sweeps.
 	grown, next int
+	sweeps      uint64
 	// resolved maps a style id, states and a direction (resolveKey) to the id of the
 	// style with its states' styles merged over it, its logical sides
 	// made physical.
@@ -858,9 +860,8 @@ func (e *engine) sweepStyles() {
 	})
 }
 
-// A styleHolder is a node's widget or view that keeps ids of styles its
-// elements may not hold meanwhile, as a list keeps its rows' for the rows
-// it makes later: it passes each to keep.
+// A styleHolder keeps style IDs that elements may not hold, such as a
+// list's row styles or a drag preview's look. It passes each to keep.
 type styleHolder interface {
 	eachStyleID(t *styleTable)
 }
@@ -881,10 +882,13 @@ func (t *styleTable) keep(id *uint32) {
 
 // eachStyleID passes each id of a style the window holds to keep, but
 // the inspector's: its elements' and their layers', and those of the
-// widgets and views that keep their own (styleHolder). A sweep keeps
-// them, and compaction moves them (compactStyles).
+// widgets, views and gestures that keep their own (styleHolder). A sweep
+// keeps them, and compaction moves them (compactStyles).
 func (e *engine) eachStyleID() {
 	t := &e.styles
+	if e.gesture != nil {
+		e.gesture.eachStyleID(t)
+	}
 	for i := range e.nodes {
 		n := &e.nodes[i]
 		t.keep(&n.base)
@@ -905,7 +909,7 @@ func (e *engine) eachStyleID() {
 		if h, ok := x.widget.(styleHolder); ok {
 			h.eachStyleID(t)
 		}
-		if h, ok := x.virt.(styleHolder); ok {
+		if h, ok := x.scroll.virt.(styleHolder); ok {
 			h.eachStyleID(t)
 		}
 	}
@@ -922,18 +926,23 @@ func (e *engine) eachStyleID() {
 // of the window keeps an id in a variable across a callback of the app's
 // otherwise, which a nested run loop could have idle run under.) Kept
 // from resting so, as by a modal's run loop, it waits for the next idle.
-func (e *engine) restStyles() {
+// It reports whether it ran.
+func (e *engine) restStyles() bool {
 	if e.inFrame || e.handling > 0 || e.replacing != 0 || len(e.layersDue) != 0 {
 		if t, ok := e.host.(tidyHost); ok {
 			t.tidyLater()
 		}
-		return
+		return false
 	}
+	e.forScratch = forScratch{}
+	reactive.Trim()
+	clear(e.freeExt)
+	e.freeExt = nil
 	t := &e.styles
 	e.sweepStyles()
 	packed, moved := e.compactStyles()
 	if !packed {
-		return
+		return true
 	}
 	if moved {
 		// It frees the slots the styles moved from.
@@ -943,6 +952,13 @@ func (e *engine) restStyles() {
 	end := len(t.list) - len(t.free)
 	t.free = slices.DeleteFunc(t.free, func(slot uint32) bool { return int(slot) >= end })
 	t.cut(end)
+	return true
+}
+
+// compactable reports whether the table has enough free slots for
+// compactStyles to pack and cut it.
+func (t *styleTable) compactable() bool {
+	return len(t.list) > 256 && 2*len(t.free) > len(t.list)
 }
 
 // compactStyles moves the styles held in slots above the table's lowest
@@ -1094,6 +1110,7 @@ func (t *styleTable) sweep(held func(t *styleTable)) {
 		t.ids[h] = uint32(slot) | uint32(t.gens[slot])<<styleSlotBits + 1
 	}
 	t.grown, t.next = 0, max(styleSweepAt, n)
+	t.sweeps++
 }
 
 // styleWord is the size of the words a Style is made of, a pointer's:

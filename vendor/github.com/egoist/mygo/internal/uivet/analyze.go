@@ -966,6 +966,8 @@ func (a *analysis) checkCall(call *ast.CallExpr) {
 				a.report(call.Pos(), "%s reads a signal in a view's body, which runs once: it is read once and never followed; give the property the signal or a function (or use Show, For, Dynamic or Effect), or read it once on purpose with Peek", a.src(call))
 			case roleDraw:
 				a.report(call.Pos(), "%s reads a signal in a Draw function, which does not follow it: read it with Peek and repaint with Element.Repaint from an Effect that reads it", a.src(call))
+			case roleGoroutine:
+				a.report(call.Pos(), "%s reads a signal in a goroutine: signals belong to the main thread, and a read there breaks what follows them; read it before the goroutine starts, or in c.Post", a.src(call))
 			}
 		}
 		if write {
@@ -999,8 +1001,14 @@ func (a *analysis) checkCall(call *ast.CallExpr) {
 	}
 	if fn.Pkg() != nil && fn.Pkg().Path() == "fmt" && fmtReads[fn.Name()] {
 		for _, arg := range call.Args {
-			if reactiveValue(a.info.TypeOf(arg)) && a.context(call, true) == roleBuild {
+			if !reactiveValue(a.info.TypeOf(arg)) {
+				continue
+			}
+			switch a.context(call, true) {
+			case roleBuild:
 				a.report(arg.Pos(), "fmt.%s formats signal %s in a view's body, which runs once: it is read once and never followed; use ui.Textf or a function giving the text", fn.Name(), a.src(arg))
+			case roleGoroutine:
+				a.report(arg.Pos(), "fmt.%s formats signal %s in a goroutine, which reads it there: signals belong to the main thread; read it before the goroutine starts, or in c.Post", fn.Name(), a.src(arg))
 			}
 		}
 		return

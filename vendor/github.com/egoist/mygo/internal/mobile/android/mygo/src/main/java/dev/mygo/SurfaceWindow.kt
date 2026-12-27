@@ -505,6 +505,10 @@ class SurfaceWindow(context: Context, id: Long) : HostWindow(context, id) {
             holder.addCallback(this)
             isFocusable = true
             isFocusableInTouchMode = true
+            // Native UI rings what has the focus itself: Android's own
+            // highlight would gray the whole window, which has the focus
+            // from the start, wherever a remote or a keyboard is used.
+            defaultFocusHighlightEnabled = false
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
         }
 
@@ -586,7 +590,7 @@ class SurfaceWindow(context: Context, id: Long) : HostWindow(context, id) {
             }
             val (tiltX, tiltY) = if (kind == "pen") stylusTilt(e, 0) else 0L to 0L
             val pressure = if (kind == "pen") e.getPressure(0).toDouble() else 0.0
-            Go.send(Event.touch(wid, 0, phase, kind, e.x / d, e.y / d, pressure, 0, e.eventTime / 1000.0, tiltX, tiltY, 0))
+            Go.send(Event.touch(wid, 0, phase, kind, e.x / d, e.y / d, pressure, 0, e.eventTime / 1000.0, tiltX, tiltY, 0, mods(e.metaState)))
             return true
         }
 
@@ -612,9 +616,13 @@ class SurfaceWindow(context: Context, id: Long) : HostWindow(context, id) {
             }
             fun send(i: Int, phase: String, history: Int = -1) {
                 val (tiltX, tiltY) = if (kind(i) == "pen") stylusTilt(e, i, history) else 0L to 0L
-                val time = if (history < 0) e.eventTime else e.getHistoricalEventTime(history)
-                Go.send(Event.touch(wid, e.getPointerId(i).toLong(), phase, kind(i), e.getX(i) / d, e.getY(i) / d,
-                    e.getPressure(i).toDouble(), e.buttonState.toLong().coerceAtLeast(1), time / 1000.0, tiltX, tiltY, 0))
+                val past = history >= 0
+                val x = if (past) e.getHistoricalX(i, history) else e.getX(i)
+                val y = if (past) e.getHistoricalY(i, history) else e.getY(i)
+                val pressure = if (past) e.getHistoricalPressure(i, history) else e.getPressure(i)
+                val time = if (past) e.getHistoricalEventTime(history) else e.eventTime
+                Go.send(Event.touch(wid, e.getPointerId(i).toLong(), phase, kind(i), x / d, y / d,
+                    pressure.toDouble(), e.buttonState.toLong().coerceAtLeast(1), time / 1000.0, tiltX, tiltY, 0, mods(e.metaState)))
             }
             // The moves the system batched into this one since the last
             // frame, each at its own time, as VelocityTracker takes them:
@@ -641,20 +649,25 @@ class SurfaceWindow(context: Context, id: Long) : HostWindow(context, id) {
                 val d = density
                 val line = 48.0
                 Go.send(Event.scroll(wid, e.x / d, e.y / d, -e.getAxisValue(MotionEvent.AXIS_HSCROLL) * line,
-                    -e.getAxisValue(MotionEvent.AXIS_VSCROLL) * line, false, ""))
+                    -e.getAxisValue(MotionEvent.AXIS_VSCROLL) * line, false, "", mods(e.metaState)))
                 return true
             }
             return super.onGenericMotionEvent(e)
         }
 
+        /** The modifier keys held, as Go's platform.Modifiers. */
+        private fun mods(meta: Int): Long =
+            (if (meta and KeyEvent.META_SHIFT_ON != 0) 1L else 0L) or (if (meta and KeyEvent.META_CTRL_ON != 0) 2L else 0L) or
+                (if (meta and KeyEvent.META_ALT_ON != 0) 4L else 0L) or (if (meta and KeyEvent.META_META_ON != 0) 8L else 0L)
+
         private fun key(code: Int, e: KeyEvent, down: Boolean): Boolean {
             val keyChar = e.getUnicodeChar(e.metaState and (KeyEvent.META_CTRL_MASK or KeyEvent.META_META_MASK).inv())
-            val name = keyNames[code] ?: keyChar.takeIf { it > 0 }?.let { String(Character.toChars(it)) } ?: return false
-            var mods = 0L
-            if (e.isShiftPressed) mods = mods or 1
-            if (e.isCtrlPressed) mods = mods or 2
-            if (e.isAltPressed) mods = mods or 4
-            if (e.isMetaPressed) mods = mods or 8
+            val name = when {
+                code in KeyEvent.KEYCODE_F1..KeyEvent.KEYCODE_F12 -> "F${code - KeyEvent.KEYCODE_F1 + 1}"
+                // Told by its place alone, as on the desktop.
+                KeyEvent.isModifierKey(code) -> ""
+                else -> keyNames[code] ?: keyChar.takeIf { it > 0 }?.let { String(Character.toChars(it)) } ?: return false
+            }
             val text = if (e.unicodeChar > 0) String(Character.toChars(e.unicodeChar)) else ""
             // Keys typing text type it, which the content takes as text,
             // whatever Go answered: its text inputs take a printable key
@@ -668,7 +681,7 @@ class SurfaceWindow(context: Context, id: Long) : HostWindow(context, id) {
             // at a key with the cursor after it, so the key, typed in the
             // middle of the word, came at its end.
             if (types && input.markStart >= 0) edit(Event.textSelect(wid, input.selStart, input.selEnd))
-            val r = Go.ask(Event.key(wid, down, name, text, mods, e.repeatCount > 0)) ?: return false
+            val r = Go.ask(Event.key(wid, down, name, text, mods(e.metaState), e.repeatCount > 0, e.scanCode.toLong())) ?: return false
             val handled = KeyReply(r).handled
             if (types) {
                 edit(Event.textReplace(wid, false, 0, 0, text))
@@ -1107,9 +1120,9 @@ class SurfaceWindow(context: Context, id: Long) : HostWindow(context, id) {
             screenBox.offset(loc[0], loc[1])
             info.setBoundsInScreen(screenBox)
             info.isEnabled = n.states and 2 == 0L
-            info.isChecked = n.states and 4 != 0L
-            info.isCheckable = n.role in longArrayOf(4, 5, 6, 31, 41, 42)
-            info.isSelected = n.states and 16 != 0L
+            info.isCheckable = n.isCheckable
+            info.isChecked = n.isChecked
+            info.isSelected = n.isSelected
             compat.isHeading = n.role == 43L
             info.isVisibleToUser = n.states and 1024 == 0L && !parentBox.isEmpty
             val focusable = n.states and 1 != 0L
@@ -1240,6 +1253,22 @@ class Node(
             10L -> "android.widget.ImageView"
             else -> "android.view.View"
         }
+
+    val isCheckable: Boolean
+        get() = when (role) {
+            4L, 5L, 6L, 31L, 41L, 42L -> true
+            else -> false
+        }
+
+    val isChecked: Boolean
+        get() = isCheckable && states and 4L != 0L
+
+    // Go encodes the choice among tabs, tree items, rows, list items and cells
+    // in AccessChecked (4) rather than AccessSelected (16) (ui.platformChoice,
+    // mobile.BottomBar): report it as selected on non-checkable roles so
+    // TalkBack announces it.
+    val isSelected: Boolean
+        get() = states and 16L != 0L || (!isCheckable && states and 4L != 0L)
 
     companion object {
         // Android's AccessibilityNodeInfo action IDs, as constants so unit tests

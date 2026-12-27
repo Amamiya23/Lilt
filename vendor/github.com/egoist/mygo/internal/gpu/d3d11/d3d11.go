@@ -282,6 +282,7 @@ type swapChainDesc1 struct {
 }
 
 type texture struct {
+	bgra     bool // uploaded directly from a video plane
 	tex, srv uintptr
 	rtv      uintptr // of a texture drawn into
 	// chroma is the texture of the chroma of a frame of video in NV12,
@@ -994,12 +995,16 @@ func (r *Renderer) imageView(img *scene.Image) uintptr {
 		}
 		return 0
 	}
+	if s := img.Surface; s != nil && s.Native == 0 && s.Format == scene.SurfaceBGRA && s.Planes[0].Pix != nil &&
+		img.W <= r.maxTexture && img.H <= r.maxTexture {
+		return r.bgraView(img, s.Planes[0])
+	}
 	if s := img.Surface; s != nil && (s.Native != 0 || s.Format == scene.SurfaceNV12 &&
 		s.Planes[1].Pix != nil && img.W <= r.maxTexture && img.H <= r.maxTexture) {
 		return r.surfaceView(img, s)
 	}
 	t := r.images[img.ID()]
-	if t != nil && t.chroma != nil {
+	if t != nil && (t.chroma != nil || t.bgra) {
 		// It showed a frame of video in planes, and no longer does.
 		freeTexture(t)
 		delete(r.images, img.ID())
@@ -1430,7 +1435,12 @@ func (r *Renderer) drawBuilt(s *scene.Scene, b *gpu.Builder, rtv uintptr, part *
 	mask, scissor := ^uintptr(0), gpu.Scissor{} // what no batch has, to bind the first's
 	for i := range b.Batches {
 		bt := &b.Batches[i]
-		if bt.Count == 0 || !meets(b.Within(i, bt.Scissor), areas) {
+		within := bt.Scissor
+		if part != nil {
+			// Where its instances draw (gpu.Builder.BoundBatches).
+			within = b.Within(i, within)
+		}
+		if bt.Count == 0 || !meets(within, areas) {
 			continue
 		}
 		wantVS, want, wantBlend := r.pipeline(bt)
@@ -1476,7 +1486,7 @@ func (r *Renderer) drawBuilt(s *scene.Scene, b *gpu.Builder, rtv uintptr, part *
 		// Drawn once in each rectangle of the part it meets, which are
 		// apart from each other.
 		for _, a := range areas {
-			sc := bt.Scissor.Intersect(a) // a D3D11_RECT
+			sc := within.Intersect(a) // a D3D11_RECT
 			if sc.Empty() {
 				continue
 			}
@@ -2371,13 +2381,13 @@ func (r *Renderer) SetOccluded(on bool) {
 // since, which no frame can draw again. Frames of video in planes have no
 // source.
 func (t *texture) collected() bool {
-	return t.chroma == nil && t.source.Value() == nil
+	return !t.bgra && t.chroma == nil && t.source.Value() == nil
 }
 
 // restorable reports whether t is an RGBA image texture whose CPU pixels or
 // restore hook can re-upload it if needed again.
 func (t *texture) restorable() bool {
-	if t.chroma != nil {
+	if t.bgra || t.chroma != nil {
 		return false
 	}
 	img := t.source.Value()

@@ -195,7 +195,7 @@ func (el Element) AccessChildren(fn func(add func(c AccessChild))) Element {
 		return el
 	}
 	e := el.c.e
-	e.x(id).accessIn = func(t *platform.AccessTree, parent int) {
+	e.x(id).accOf().accessIn = func(t *platform.AccessTree, parent int) {
 		if parent < 0 {
 			return
 		}

@@ -212,14 +212,15 @@ func newTextEdit(e *engine, id nodeID, value *Signal[string], buf *TextBuffer, m
 	ed.anchor = ed.caret
 	x := e.x(id)
 	x.widget = ed
-	x.onScroll = ed.scrollBy
+	x.scrollOf().onScroll = ed.scrollBy
 	e.n(id).flags |= flagTextInput | flagFocusable | flagClickable
-	x.onKey = ed.key
-	x.onPointer, x.fingerPans = ed.pointer, false
-	x.draw = ed.draw
+	m := x.moreOf()
+	m.onKey = ed.key
+	m.onPointer, x.fingerPans = ed.pointer, false
+	m.draw = ed.draw
 	// Tab into a field selects its text, as the platforms' fields do: the
 	// keys typed then replace it.
-	x.onTabIn = func(bool) { ed.Command("selectAll", true) }
+	m.onTabIn = func(bool) { ed.Command("selectAll", true) }
 	e.takeCommands()
 	e.watchActive()
 	if buf != nil {
@@ -244,7 +245,12 @@ func newTextEdit(e *engine, id nodeID, value *Signal[string], buf *TextBuffer, m
 	}
 	Effect(func() {
 		s := value.Get()
-		x.value = s
+		if !e.alive(id, ed.gen) {
+			return
+		}
+		if x := e.x(id); s != "" || x.acc != &emptyAcc {
+			x.accOf().value = s
+		}
 		if s == ed.text {
 			return
 		}
