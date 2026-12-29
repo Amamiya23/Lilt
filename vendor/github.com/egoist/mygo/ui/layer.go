@@ -763,13 +763,21 @@ func (e *engine) escapeLayer() bool {
 // the paragraph's links), and those of the other layers above after them
 // all.
 func (e *engine) focusOrder() []nodeID {
-	var order []nodeID
-	from, start := e.root, 0
+	order, _, _, _ := e.focusOrderSpan(0)
+	return order
+}
+
+// focusOrderSpan returns the nodes the Tab key goes through, in order
+// (as focusOrder), and when skip != 0 excludes skip itself and returns
+// the [start, end) range of order occupied by skip's descendants and
+// whether skip was visited in the active focus scope.
+func (e *engine) focusOrderSpan(skip nodeID) (order []nodeID, start, end int, found bool) {
+	from, layerStart := e.root, 0
 	if m := e.topModal(); m >= 0 {
-		from, start = e.layers[m].root, m+1
+		from, layerStart = e.layers[m].root, m+1
 	}
 	var anchored map[nodeID][]nodeID
-	for _, l := range e.layers[start:] {
+	for _, l := range e.layers[layerStart:] {
 		if l.anchor != 0 && l.flags&(layerNoInput|layerNoTab) == 0 {
 			if anchored == nil {
 				anchored = map[nodeID][]nodeID{}
@@ -794,21 +802,27 @@ func (e *engine) focusOrder() []nodeID {
 		if e.style(id).Invisible {
 			return
 		}
-		if n.flags&(flagFocusable|flagTextInput) != 0 && e.shown(id) && (id == e.focused || e.skipTab == nil || !e.skipTab(id)) {
+		if skip != 0 && id == skip {
+			start, found = len(order), true
+		}
+		if id != skip && n.flags&(flagFocusable|flagTextInput) != 0 && e.shown(id) && (id == e.focused || e.skipTab == nil || !e.skipTab(id)) {
 			order = append(order, id)
 		}
 		e.eachChildInOrder(id, walk)
 		for _, r := range anchored[id] {
 			walk(r)
 		}
+		if skip != 0 && id == skip {
+			end = len(order)
+		}
 	}
 	walk(from)
-	for _, l := range e.layers[start:] {
+	for _, l := range e.layers[layerStart:] {
 		if l.anchor == 0 && l.flags&(layerNoInput|layerNoTab) == 0 {
 			walk(l.root)
 		}
 	}
-	return order
+	return order, start, end, found
 }
 
 // pinnedHeader is a list whose header pinned at the top is linked after

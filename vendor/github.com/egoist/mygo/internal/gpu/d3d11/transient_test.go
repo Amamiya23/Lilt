@@ -174,7 +174,7 @@ func transientResources() (mask, cover, layer, kept *scene.Image) {
 func transientResourceScene(images ...*scene.Image) *scene.Scene {
 	s := &scene.Scene{Width: 64, Height: 64}
 	for i, img := range images {
-		s.Ops = append(s.Ops, scene.Op{Kind: scene.OpImage, Image: img, Rect: scene.Rect{X: float32(i * 12), W: 8, H: 8}, Src: scene.Rect{W: 8, H: 8}})
+		s.Ops = append(s.Ops, scene.Op{Kind: scene.OpImage, ImageIdx: s.AddImage(img), Rect: scene.Rect{X: float32(i * 12), W: 8, H: 8}, Src: scene.Rect{W: 8, H: 8}})
 	}
 	return s
 }

@@ -1,6 +1,7 @@
 package dev.mygo
 
 import android.view.View
+import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -142,5 +143,22 @@ class AccessibilityTest {
         assertFalse(buttonChecked.isCheckable)
         assertFalse(buttonChecked.isChecked)
         assertTrue(buttonChecked.isSelected)
+    }
+
+    @Test fun contentChangedEventMarksSubtreeWhenEnabled() {
+        val sent = mutableListOf<Pair<Int, Int>>()
+        notifyAccessibilityContentChanged(enabled = true) { eventType, changeTypes ->
+            sent.add(eventType to changeTypes)
+        }
+        assertEquals(
+            listOf(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED to AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE),
+            sent,
+        )
+    }
+
+    @Test fun contentChangedEventSkippedWhenDisabled() {
+        var called = false
+        notifyAccessibilityContentChanged(enabled = false) { _, _ -> called = true }
+        assertFalse(called)
     }
 }

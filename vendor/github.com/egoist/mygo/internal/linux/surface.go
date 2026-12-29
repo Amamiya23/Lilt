@@ -274,6 +274,7 @@ type surface struct {
 	// points numbers the fingers, for the views that follow each.
 	points touchPoints
 
+	focused   bool // the focus controller has entered the area
 	textInput bool
 	caret     platform.RectF
 	input     platform.TextInputState
@@ -627,6 +628,21 @@ func (s *surface) PresentDamage(pix []byte, stride, width, height int, damage []
 	s.show(gdkMemoryBuilderBuild(b), width, height)
 }
 
+// DisplayBackend reports the windowing system GTK opened ("wayland" or
+// "x11"), so the Vulkan renderer enables the same surface instance
+// extension as GTK and Mesa's device-select layer orders the GPUs
+// identically for both.
+func (s *surface) DisplayBackend() string {
+	switch {
+	case s.w.b.onWayland:
+		return "wayland"
+	case s.w.b.onX11:
+		return "x11"
+	default:
+		return ""
+	}
+}
+
 // DMABUFFormats returns the formats and modifiers of DMA-BUFs GTK shows:
 // those its renderer imports, and the linear ones it maps.
 func (s *surface) DMABUFFormats() []platform.DMABUFFormat {
@@ -835,6 +851,26 @@ func (s *surface) SetCursor(c platform.Cursor) {
 	gtkWidgetSetCursor(s.w.contentWidget(), cur)
 }
 
+func (s *surface) focusIn() {
+	// GTK can send enter before gtk_widget_has_focus becomes true.
+	// SurfaceFocus can call SetTextInput to reactivate an editor
+	// that lost the input method on blur.
+	s.focused = true
+	if s.imFocused() {
+		gtkIMContextFocusIn(s.im)
+	}
+	s.send(platform.SurfaceEvent{Kind: platform.SurfaceFocus})
+}
+
+func (s *surface) focusOut() {
+	s.focused = false
+	if s.imFocused() {
+		gtkIMContextFocusOut(s.im)
+	}
+	s.down.clear()
+	s.send(platform.SurfaceEvent{Kind: platform.SurfaceBlur})
+}
+
 func (s *surface) SetTextInput(t platform.TextInputState) {
 	active, caret := t.Active, t.Caret
 	if s.textInput && (!active || s.input.Client != t.Client || t.NoInputMethod) {
@@ -849,11 +885,11 @@ func (s *surface) SetTextInput(t platform.TextInputState) {
 	// then takes the keyboard as text input, and delivers a held key's
 	// auto-repeat as a release and a press each, where it comes as presses
 	// with no release between otherwise (keysDown tells a repeat by that).
-	if was, want := s.imFocused(), active && !t.NoInputMethod; want != was {
-		if !want {
-			gtkIMContextFocusOut(s.im)
-		} else if gtkWidgetHasFocus(s.area) {
+	if was, want := s.imFocused(), active && !t.NoInputMethod; s.focused && want != was {
+		if want {
 			gtkIMContextFocusIn(s.im)
+		} else {
+			gtkIMContextFocusOut(s.im)
 		}
 	}
 	s.input = t
@@ -924,8 +960,10 @@ func (s *surface) event(event ptr) bool {
 		if typ == gdkButtonPress {
 			// A press stops the coasting, as it does in GTK's views.
 			s.kinetic.stop()
-		}
-		if typ == gdkButtonPress && s.w.edgeEvent(event, typ) {
+			if s.w.edgeEvent(event, typ) {
+				return true
+			}
+		} else if s.w.edgeRelease(event) {
 			return true
 		}
 		return s.buttonEvent(typ, event)
@@ -954,6 +992,8 @@ func (s *surface) event(event ptr) bool {
 		s.pinchEvent(event)
 		return true
 	case gdkGrabBroken:
+		s.w.dragPending = false
+		s.w.endLayerMove()
 		s.grabBroken()
 	}
 	return false
@@ -1738,23 +1778,12 @@ func initSurfaceCallbacks() {
 	})
 	cbSurfaceFocusIn = purego.NewCallback(func(controller, data ptr) {
 		if s := b().surfaceOf(data); s != nil {
-			s.handleInput(func() {
-				// The input context takes the focus with a text input
-				// only (SetTextInput).
-				if s.imFocused() {
-					gtkIMContextFocusIn(s.im)
-				}
-				s.send(platform.SurfaceEvent{Kind: platform.SurfaceFocus})
-			})
+			s.handleInput(s.focusIn)
 		}
 	})
 	cbSurfaceFocusOut = purego.NewCallback(func(controller, data ptr) {
 		if s := b().surfaceOf(data); s != nil {
-			s.handleInput(func() {
-				gtkIMContextFocusOut(s.im)
-				s.down.clear()
-				s.send(platform.SurfaceEvent{Kind: platform.SurfaceBlur})
-			})
+			s.handleInput(s.focusOut)
 		}
 	})
 	cbIMCommit = purego.NewCallback(func(im, str, data ptr) {

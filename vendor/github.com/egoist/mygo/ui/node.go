@@ -3,6 +3,7 @@ package ui
 import (
 	"github.com/egoist/mygo/internal/platform"
 	"github.com/egoist/mygo/internal/reactive"
+	sa "github.com/egoist/mygo/internal/styleattr"
 	"github.com/egoist/mygo/internal/text"
 	"github.com/egoist/mygo/style"
 )
@@ -108,13 +109,34 @@ type node struct {
 
 // What dirtyKid holds in place of a child's id, above every id.
 const (
-	// dirtyKidSome marks a node with several children to lay out, each for
-	// what is in it (mark): nothing says their places changed.
+	// dirtyKidSome marks a node with several children to lay out (tracked in
+	// engine.dirtyLists, up to maxDirtyKids), each for what is in it (mark):
+	// nothing says their places changed.
 	dirtyKidSome = ^nodeID(0) - 1
 	// dirtyKidMany marks a node whose children all lay out again, as one's
 	// place among them may have changed (reslot).
 	dirtyKidMany = ^nodeID(0)
+	// paintDirtyMany marks that multiple nodes or an unknown set became
+	// paint-dirty since the last paint, disqualifying single-node paint patch.
+	paintDirtyMany = ^nodeID(0)
+	maxDirtyKids   = 16
 )
+
+// dirtyKidList records up to maxDirtyKids distinct layout-dirty direct
+// children of parent when parent's dirtyKid == dirtyKidSome.
+type dirtyKidList struct {
+	parent nodeID
+	n      uint8
+	kids   [maxDirtyKids]nodeID
+}
+
+func (e *engine) notePaintDirty(id nodeID) {
+	if e.paintDirty == 0 {
+		e.paintDirty = id
+	} else if e.paintDirty != id {
+		e.paintDirty = paintDirtyMany
+	}
+}
 
 // Flags of a node.
 const (
@@ -333,6 +355,8 @@ type accessExt struct {
 
 	// checked and the range of a slider, for assistive technology.
 	min, max, now float64
+	// setRange sets an absolute value from assistive technology.
+	setRange func(float64)
 	// What assistive technology reads of a row of a collection: its
 	// place in its set and the set's size, its level in a tree.
 	posInSet, setSize, level int
@@ -565,10 +589,10 @@ func (e *engine) overHidden(id nodeID) bool {
 }
 
 // maxFreeExt bounds the pooled 128-byte nodeExt records kept per engine so
-// steady virtual list scrolling and jumps recycle them with at most 4 KB of
+// steady virtual list scrolling and jumps recycle them with at most 8 KB of
 // retention while active; idle windows and closed engines release freeExt
 // completely.
-const maxFreeExt = 32
+const maxFreeExt = 64
 
 func (e *engine) x(id nodeID) *nodeExt {
 	x := e.ext[id]
@@ -587,10 +611,22 @@ func (e *engine) x(id nodeID) *nodeExt {
 
 // nodeKey returns the key given to id, or nil for none.
 func (e *engine) nodeKey(id nodeID) any {
-	if len(e.keys) == 0 {
+	if id == 0 {
 		return nil
 	}
-	return e.keys[id]
+	if len(e.keys) > 0 {
+		if k := e.keys[id]; k != nil {
+			return k
+		}
+	}
+	if p := e.n(id).parent; p != 0 && e.n(p).flags&flagVirtual != 0 {
+		if px := e.ext[p]; px != nil {
+			if h, ok := px.scroll.virt.(virtualRowHost); ok {
+				return h.rowKey(id)
+			}
+		}
+	}
+	return nil
 }
 
 // setNodeKey sets id's key, clearing it when k is nil.
@@ -609,6 +645,7 @@ func (e *engine) setNodeKey(id nodeID, k any) {
 
 // insert links id into parent before before (0 for at the end).
 func (e *engine) insert(parent, id, before nodeID) {
+	e.hitDirty = true
 	e.link(parent, id, before)
 	if e.inline != nil {
 		e.inline.moved(parent)
@@ -628,14 +665,21 @@ func (e *engine) insert(parent, id, before nodeID) {
 // container, which places its rows itself, links them so.
 func (e *engine) link(parent, id, before nodeID) {
 	n := e.n(id)
-	p := e.n(parent)
-	n.parent = parent
-	n.tight = false
 	if n.kind == kindText {
 		e.tcache[id].tsGen = 0
 	} else if n.first != 0 {
 		e.bumpTextStyle()
 	}
+	e.relink(parent, id, before)
+}
+
+// relink links id into parent before before without bumping textStyleGen:
+// for reordering siblings within the same parent.
+func (e *engine) relink(parent, id, before nodeID) {
+	n := e.n(id)
+	p := e.n(parent)
+	n.parent = parent
+	n.tight = false
 	if before == 0 {
 		n.prev, n.next = p.last, 0
 		if p.last != 0 {
@@ -682,6 +726,7 @@ func (e *engine) inheritDisabled(id nodeID) {
 // unlink takes id out of its parent.
 func (e *engine) unlink(id nodeID) {
 	if parent := e.detach(id); parent != 0 {
+		e.hitDirty = true
 		if e.inline != nil {
 			e.inline.moved(parent)
 		}
@@ -752,6 +797,11 @@ func (e *engine) retire(id nodeID) {
 	}
 	n := e.n(id)
 	n.flags |= flagRemoved
+	if n.dirtyKid == dirtyKidSome {
+		e.dropDirtyKids(id)
+		n.dirtyKid = 0
+	}
+	e.hitDirty = true
 	if len(e.barFlashes) > 0 {
 		e.clearBarFlash(id)
 	}
@@ -947,6 +997,9 @@ func (e *engine) mark(id nodeID, bits uint32) {
 	}
 	wasLay := n.dirty & (dirtyLayout | dirtyLayout<<16)
 	n.dirty |= bits
+	if bits&(dirtyPaint|dirtyRedraw) != 0 {
+		e.notePaintDirty(id)
+	}
 	// Layout: the ancestors lay out again too, as their size may follow
 	// their children's.
 	up := bits << 16
@@ -1008,10 +1061,13 @@ func (e *engine) mark(id nodeID, bits uint32) {
 		if lay != 0 && (pn.tight && !pn.deferred && pn.laid && pn.dirty&dirtyLayout == 0 && e.insets.Bottom == 0 &&
 			pn.flags&(flagVirtual|flagHidden|flagExiting|flagMoving|flagEntering|flagCollapsing) == 0 || e.isTightBoundary(p)) {
 			if pn.dirty&(dirtyLayout<<16) == 0 {
+				if pn.dirtyKid == dirtyKidSome {
+					e.dropDirtyKids(p)
+				}
 				pn.dirtyKid = child
 				e.tightDirty = append(e.tightDirty, p)
 			} else if pn.dirtyKid != child && pn.dirtyKid != dirtyKidMany {
-				pn.dirtyKid = dirtyKidSome
+				e.addDirtyKid(p, pn, child)
 			}
 			pn.dirty |= up
 			// Clear cached intrinsic/height measurements on this boundary and
@@ -1046,9 +1102,12 @@ func (e *engine) mark(id nodeID, bits uint32) {
 				}
 			}
 			if pn.dirty&(dirtyLayout<<16) == 0 {
+				if pn.dirtyKid == dirtyKidSome {
+					e.dropDirtyKids(p)
+				}
 				pn.dirtyKid = child
 			} else if pn.dirtyKid != child && pn.dirtyKid != dirtyKidMany {
-				pn.dirtyKid = dirtyKidSome
+				e.addDirtyKid(p, pn, child)
 			}
 		}
 		// A group (Show, For, Dynamic), an unlaid node, or a deferred node
@@ -1112,9 +1171,64 @@ func (e *engine) markAccess(id nodeID) {
 	}
 }
 
+// addDirtyKid records child as an additional dirty direct child of parent,
+// promoting parent.dirtyKid from a single id to dirtyKidSome (tracking up to
+// maxDirtyKids ids in e.dirtyLists) and to dirtyKidMany once exceeded.
+func (e *engine) addDirtyKid(parent nodeID, pn *node, child nodeID) {
+	if pn.dirtyKid != dirtyKidSome {
+		first := pn.dirtyKid
+		pn.dirtyKid = dirtyKidSome
+		for i := range e.dirtyLists {
+			if e.dirtyLists[i].parent == parent {
+				e.dirtyLists[i] = dirtyKidList{parent: parent, n: 2, kids: [maxDirtyKids]nodeID{first, child}}
+				return
+			}
+		}
+		e.dirtyLists = append(e.dirtyLists, dirtyKidList{parent: parent, n: 2, kids: [maxDirtyKids]nodeID{first, child}})
+		return
+	}
+	for i := range e.dirtyLists {
+		dl := &e.dirtyLists[i]
+		if dl.parent != parent {
+			continue
+		}
+		for j := range int(dl.n) {
+			if dl.kids[j] == child {
+				return
+			}
+		}
+		if int(dl.n) < maxDirtyKids {
+			dl.kids[dl.n] = child
+			dl.n++
+			return
+		}
+		last := len(e.dirtyLists) - 1
+		e.dirtyLists[i] = e.dirtyLists[last]
+		e.dirtyLists = e.dirtyLists[:last]
+		pn.dirtyKid = dirtyKidMany
+		return
+	}
+	pn.dirtyKid = dirtyKidMany
+}
+
+// dropDirtyKids removes any multi-dirty child list tracked for parent.
+func (e *engine) dropDirtyKids(parent nodeID) {
+	for i := range e.dirtyLists {
+		if e.dirtyLists[i].parent == parent {
+			last := len(e.dirtyLists) - 1
+			e.dirtyLists[i] = e.dirtyLists[last]
+			e.dirtyLists = e.dirtyLists[:last]
+			return
+		}
+	}
+}
+
 // markTree marks id and every node inside it.
 func (e *engine) markTree(id nodeID, bits uint32) {
 	e.mark(id, bits)
+	if bits&(dirtyPaint|dirtyRedraw) != 0 {
+		e.paintDirty = paintDirtyMany
+	}
 	bits &^= dirtyAccess
 	if e.access {
 		bits |= dirtyAccess
@@ -1123,6 +1237,9 @@ func (e *engine) markTree(id nodeID, bits uint32) {
 	if bits&dirtyLayout != 0 {
 		e.markTreeLayout(id, both)
 		e.nodes[id].dirty |= bits << 16
+		if e.nodes[id].dirtyKid == dirtyKidSome {
+			e.dropDirtyKids(id)
+		}
 		e.nodes[id].dirtyKid = dirtyKidMany
 		return
 	}
@@ -1136,6 +1253,9 @@ func (e *engine) markTreeLayout(id nodeID, both uint32) {
 	for c := nodes[id].first; c != 0; c = nodes[c].next {
 		cn := &nodes[c]
 		cn.dirty |= both
+		if cn.dirtyKid == dirtyKidSome {
+			e.dropDirtyKids(c)
+		}
 		cn.dirtyKid = dirtyKidMany
 		cn.ipass, cn.hpass, cn.hConst, cn.tight = 0, 0, false, false
 		if hasAlt {
@@ -1175,6 +1295,105 @@ func (e *engine) setStyle(id nodeID, s uint32) {
 	e.restyle(id)
 }
 
+// setStyleDiff sets the style of id when the caller already computed the exact
+// set-unit diff from prev to s (for example a single-layer Dynamic ping-pong
+// update), bypassing styleDiff and pair cache lookups when neither style was
+// altered by states, RTL, or disabled dimming.
+// Kept apart from setStyle/restyle so apps without reactive styles do not link
+// diffToDirty or its unit masks.
+func (e *engine) setStyleDiff(id nodeID, s, prev uint32, diff [sa.MaskWords]uint64, hasDiff bool) {
+	if !hasDiff || (inspectorBuilt && e.insp != nil) {
+		e.setStyle(id, s)
+		return
+	}
+	n := e.n(id)
+	if n.style == s {
+		return
+	}
+	n.style = s
+	if e.groups != nil {
+		e.groups.restyled(e, id)
+	}
+	e.restyleWithDiff(id, prev, diff)
+}
+
+func (e *engine) restyleWithDiff(id nodeID, prev uint32, diff [sa.MaskWords]uint64) {
+	n := e.n(id)
+	if n.kind == kindRun || n.flags&flagExiting != 0 || n.states() != 0 || e.styles.logical {
+		e.restyle(id)
+		return
+	}
+	r := n.style
+	if r == n.rstyle {
+		return
+	}
+	was := n.rstyle
+	if was != prev {
+		e.restyle(id)
+		return
+	}
+	e.stats.Restyled++
+	n.rstyle = r
+	ma := &e.styles.meta[was&styleSlotMask]
+	mb := &e.styles.meta[r&styleSlotMask]
+	fa, fb := ma.restyle, mb.restyle
+	both := fa | fb
+	if fb&(rfHasHover|rfHasCursor) != 0 {
+		n.flags |= flagHovers
+	}
+	if fb&rfHasTransition != 0 && e.motion == nil {
+		e.motion = e.styles.get(r).Transition.motion()
+	}
+	if fb&rfHasExit != 0 {
+		e.hasExit = true
+	}
+	if e.motion != nil && (fb&rfHasTransition != 0 || n.flags&flagMoving != 0) {
+		e.motion.restyled(e, id, e.styles.get(was), e.styles.get(r))
+	}
+	if n.live && n.flags&flagMoving == 0 {
+		e.relive(e, id, e.styles.get(r))
+	}
+	if mb.extra&lmeStickyOrZ != 0 {
+		e.noteOrder(id, e.styles.get(r))
+	}
+	if e.hasFlow && diffHasAny(diff, diffFlowMask) {
+		e.invalidateFlow(n.parent)
+	}
+	if fb&rfHasPosed != 0 {
+		n.flags |= flagPosed
+		if diffHasAny(diff, poseUnitsMask) {
+			a, b := e.styles.get(was), e.styles.get(r)
+			if a.Pose != b.Pose || a.Transforms != b.Transforms {
+				e.overflowUp(id)
+			}
+		}
+	} else if n.flags&flagPosed != 0 {
+		if x := e.ext[id]; x == nil || x.more.motion == nil || x.more.motion.drag == nil && (x.more.motion.live == nil || !x.more.motion.live.posed) {
+			n.flags &^= flagPosed
+		}
+	}
+	if fb&rfHasInvisible != 0 && fa&rfHasInvisible == 0 && e.focused != 0 && e.within(e.focused, id) {
+		e.setFocus(0, false)
+	}
+	if both&rfHasCursor != 0 && diffHasUnit(diff, sa.UCursor) && (n.state&stateHover != 0 || e.within(e.hovered, id)) {
+		if e.styles.get(was).Cursor != e.styles.get(r).Cursor {
+			e.updateCursor()
+		}
+	}
+	if diffHasAny(diff, diffHitMask) {
+		e.hitDirty = true
+	}
+	d := diffToDirty(diff)
+	if both&rfHasZIndex != 0 && diffHasUnit(diff, sa.UZIndex) && e.styles.get(was).ZIndex != e.styles.get(r).ZIndex {
+		e.moved++
+	}
+	if both&(rfHasOpacity|rfHasPosed) != 0 && diffHasAny(diff, diffReposeMask) && reposes(e.styles.get(was), e.styles.get(r)) {
+		e.moved++
+		e.repose(id)
+	}
+	e.finishRestyle(id, n, d)
+}
+
 // restyle resolves the style of id with its states, and marks what the
 // change needs.
 func (e *engine) restyle(id nodeID) {
@@ -1204,65 +1423,103 @@ func (e *engine) restyle(id nodeID) {
 	}
 	e.stats.Restyled++
 	was := n.rstyle
-	a, b := e.styles.get(was), e.styles.get(r)
 	n.rstyle = r
+	ma := &e.styles.meta[was&styleSlotMask]
+	mb := &e.styles.meta[r&styleSlotMask]
+	fa, fb := ma.restyle, mb.restyle
+	both := fa | fb
 	// A cursor of its own shows over it, over its parent's: the pointer
 	// finds it.
-	if b.Hover != nil || b.Cursor != 0 || e.styles.get(n.style).Hover != nil {
+	if n.flags&flagHovers == 0 && (fb&(rfHasHover|rfHasCursor) != 0 || (n.style != r && e.styles.meta[n.style&styleSlotMask].restyle&rfHasHover != 0)) {
 		n.flags |= flagHovers
+		e.hitDirty = true
 	}
-	if b.Transition != nil && e.motion == nil {
+	if fb&rfHasTransition != 0 && e.motion == nil {
 		// The code that animates, which apps without transitions do not
 		// link (TransitionValue).
-		e.motion = b.Transition.motion()
+		e.motion = e.styles.get(r).Transition.motion()
 	}
-	if b.Exit != nil {
+	if fb&rfHasExit != 0 {
 		e.hasExit = true
 	}
-	if e.motion != nil && (b.Transition != nil || n.flags&flagMoving != 0) {
+	if e.motion != nil && (fb&rfHasTransition != 0 || n.flags&flagMoving != 0) {
 		// What its transition animates paints from what it showed.
-		e.motion.restyled(e, id, a, b)
+		e.motion.restyled(e, id, e.styles.get(was), e.styles.get(r))
 	}
 	if n.live && n.flags&flagMoving == 0 {
 		// Its own Pose and Opacity go over its new style.
-		e.relive(e, id, b)
+		e.relive(e, id, e.styles.get(r))
 	}
-	if b.ZIndex != 0 || b.Position == style.Sticky {
-		e.noteOrder(id, b)
+	if mb.extra&lmeStickyOrZ != 0 {
+		e.noteOrder(id, e.styles.get(r))
 	}
-	if e.hasFlow && (b.Shadow != a.Shadow || b.Shadows != a.Shadows || b.Blur != a.Blur || b.ZIndex != a.ZIndex || b.Position != a.Position || b.posed() != a.posed()) {
-		e.invalidateFlow(n.parent)
+	if e.hasFlow && both&(rfHasShadow|rfHasBlur|rfHasZIndex|rfHasPosition|rfHasPosed) != 0 {
+		if (fa^fb)&(rfHasShadow|rfHasBlur|rfHasZIndex|rfHasPosition|rfHasPosed) != 0 {
+			e.invalidateFlow(n.parent)
+		} else {
+			a, b := e.styles.get(was), e.styles.get(r)
+			if (both&rfHasShadow != 0 && (b.Shadow != a.Shadow || b.Shadows != a.Shadows)) ||
+				(both&rfHasBlur != 0 && b.Blur != a.Blur) ||
+				(both&rfHasZIndex != 0 && b.ZIndex != a.ZIndex) ||
+				(both&rfHasPosition != 0 && b.Position != a.Position) {
+				e.invalidateFlow(n.parent)
+			}
+		}
 	}
-	if b.posed() {
+	if fb&rfHasPosed != 0 {
 		n.flags |= flagPosed
+		a, b := e.styles.get(was), e.styles.get(r)
 		if a.Pose != b.Pose || a.Transforms != b.Transforms {
 			// Posed, it may reach out of its ancestors' boxes, as laid
 			// out last: hit testing looks for it there.
 			e.overflowUp(id)
 		}
-	} else if x := e.ext[id]; x == nil || x.more.motion == nil || x.more.motion.drag == nil && (x.more.motion.live == nil || !x.more.motion.live.posed) {
-		n.flags &^= flagPosed
+	} else if n.flags&flagPosed != 0 {
+		if x := e.ext[id]; x == nil || x.more.motion == nil || x.more.motion.drag == nil && (x.more.motion.live == nil || !x.more.motion.live.posed) {
+			n.flags &^= flagPosed
+		}
 	}
-	if b.Invisible && !a.Invisible && e.focused != 0 && e.within(e.focused, id) {
+	if fb&rfHasInvisible != 0 && fa&rfHasInvisible == 0 && e.focused != 0 && e.within(e.focused, id) {
 		// Invisible, it takes the focus no more, as Hidden.
 		e.setFocus(0, false)
 	}
-	if a.Cursor != b.Cursor && (n.state&stateHover != 0 || e.within(e.hovered, id)) {
+	if both&rfHasCursor != 0 && (n.state&stateHover != 0 || e.within(e.hovered, id)) && e.styles.get(was).Cursor != e.styles.get(r).Cursor {
 		// The pointer shows the cursor it set, or no more: as a drag
 		// grabs, or a control disables, under the pointer that does not move.
 		e.updateCursor()
 	}
+	if !e.hitDirty {
+		const rfHitCheck = rfHasCursor | rfHasZIndex | rfHasPosition | rfHasPosed | rfHasInvisible | rfHasHitShape
+		const lmHitCheck = lmHasCollapse | lmScrollX | lmScrollY | lmClips
+		if both&rfHitCheck != 0 || (ma.flags|mb.flags)&lmHitCheck != 0 {
+			if (fa^fb)&rfHitCheck != 0 || (ma.flags^mb.flags)&lmHitCheck != 0 {
+				e.hitDirty = true
+			} else {
+				a, b := e.styles.get(was), e.styles.get(r)
+				if a.Invisible != b.Invisible || a.ClipInset != b.ClipInset || a.BackfaceHidden != b.BackfaceHidden ||
+					a.Collapse != b.Collapse || a.Overflow != b.Overflow ||
+					a.HitSlop != b.HitSlop || a.Cursor != b.Cursor ||
+					a.Position != b.Position || a.Pose != b.Pose || a.Transforms != b.Transforms || a.ZIndex != b.ZIndex {
+					e.hitDirty = true
+				}
+			}
+		}
+	}
 	d := e.styles.diff(was, r)
-	if a.ZIndex != b.ZIndex {
+	if both&rfHasZIndex != 0 && e.styles.get(was).ZIndex != e.styles.get(r).ZIndex {
 		// What paints over the web views changed: they look again.
 		e.moved++
 	}
-	if reposes(a, b) {
+	if both&(rfHasOpacity|rfHasPosed) != 0 && reposes(e.styles.get(was), e.styles.get(r)) {
 		// What is inside it paints faded or posed anew, and what follows
 		// boxes, as web views, looks again.
 		e.moved++
 		e.repose(id)
 	}
+	e.finishRestyle(id, n, d)
+}
+
+func (e *engine) finishRestyle(id nodeID, n *node, d uint32) {
 	if d&dirtyLayout != 0 {
 		// Own layout-affecting style (including inherited text metrics) changed:
 		// its box in its parent may change.
@@ -1303,6 +1560,9 @@ func (e *engine) restyle(id nodeID) {
 // what is in it, as a text's words.
 func (e *engine) reslot(id nodeID) {
 	if p := e.n(id).parent; p != 0 && layoutDirty(e.n(p)) {
+		if e.n(p).dirtyKid == dirtyKidSome {
+			e.dropDirtyKids(p)
+		}
 		e.n(p).dirtyKid = dirtyKidMany
 	}
 }
@@ -1314,7 +1574,7 @@ func reposes(a, b *cstyle) bool {
 	if a.Opacity != b.Opacity {
 		return true
 	}
-	if (a.set[1]|b.set[1])&poseUnitsMask1 == 0 {
+	if (a.set[0]|b.set[0])&poseUnitsMask[0]|(a.set[1]|b.set[1])&poseUnitsMask[1]|(a.set[2]|b.set[2])&poseUnitsMask[2] == 0 {
 		return false
 	}
 	return a.Transforms != b.Transforms || a.Pose != b.Pose

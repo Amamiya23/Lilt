@@ -1531,6 +1531,7 @@ func (v *routeView) clearTransition() {
 		}
 		if i == 0 {
 			e.inertRoots = slices.DeleteFunc(e.inertRoots, func(id nodeID) bool { return id == pg.frame.id })
+			e.hitDirty = true
 		}
 		if !pg.frame.Valid() {
 			continue
@@ -1586,17 +1587,17 @@ func (v *routeView) tab(pg *routePage, k KeyEvent) bool {
 	if k.Key != KeyTab || k.Mods&^Shift != 0 || e.focused != pg.el.id {
 		return false
 	}
-	order, start, _ := e.tabOrder(pg.el.id)
-	if len(order) == 0 {
+	order, start, _, ok := e.focusOrderSpan(pg.el.id)
+	if !ok || len(order) == 0 {
 		return true
 	}
+	back := k.Mods&Shift != 0
 	to := start // the first inside, or after it
-	if k.Mods&Shift != 0 {
+	if back {
 		to = start - 1
 	}
 	to = (to + len(order)) % len(order)
-	e.setFocus(order[to], true)
-	e.reveal(order[to])
+	e.focusTab(order[to], back)
 	return true
 }
 
@@ -1677,6 +1678,7 @@ func (v *routeView) drop(pg *routePage) {
 		e.setSlideLayer(pg.frame.id, false, false)
 		// Inert while it went, its id is another's once it is gone.
 		e.inertRoots = slices.DeleteFunc(e.inertRoots, func(id nodeID) bool { return id == pg.frame.id })
+		e.hitDirty = true
 		e.remove(pg.frame.id)
 	}
 	delete(v.pages, pg.id)

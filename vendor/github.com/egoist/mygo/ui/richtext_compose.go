@@ -158,6 +158,9 @@ func (tn *textNode) compose() {
 	tn.blurs = blurs
 	if tips {
 		tn.tips = true
+		if e.n(id).flags&flagHovers == 0 {
+			e.hitDirty = true
+		}
 		e.n(id).flags |= flagTip | flagHovers
 	}
 	if menus && !tn.menus {

@@ -729,9 +729,11 @@ func dwStyle(italic bool) uintptr {
 // localeName returns the locale name DirectWrite takes for a language, which
 // text formats shape with and the font fallback picks fonts by: the
 // language's tag, or for "" the user's locale of regional formats
-// (GetUserDefaultLocaleName), as text without a language had.
+// (GetUserDefaultLocaleName), as text without a language had. So has text in
+// what is no language's tag, as one cut inside a character: DirectWrite lays
+// out nothing in a locale of such a name.
 func (e *dwrite) localeName(lang string) []uint16 {
-	if lang == "" {
+	if lang == "" || strings.ContainsFunc(lang, func(r rune) bool { return r > unicode.MaxASCII }) {
 		return e.locale
 	}
 	return utf16z(lang)

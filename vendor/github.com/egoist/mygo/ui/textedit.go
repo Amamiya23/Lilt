@@ -60,7 +60,9 @@ type textEdit struct {
 	ts    text.Style
 	width float32
 	lineH float32
-	laid  int
+	// textGen is the text system's generation they are laid out in.
+	textGen uint64
+	laid    int
 	// align is where the style's TextAlign puts the lines, and rtl says
 	// the input is laid out right to left, where Start is its right.
 	align text.Align
@@ -477,7 +479,8 @@ func (ed *textEdit) params(s string) text.Params {
 }
 
 // setWidth lays the paragraphs out at width from now on, in the style the
-// element's text has: a new one of either lays them out anew.
+// element's text has: a new one of either lays them out anew, as does a
+// new generation of the text system, whose fonts may be others.
 func (ed *textEdit) setWidth(width float32) {
 	if !ed.multi {
 		width = inf
@@ -486,9 +489,11 @@ func (ed *textEdit) setWidth(width float32) {
 	ts, rtl := tst.ts, ed.e.rtlAt(ed.id)
 	align, noWrap := textAlign(tst.align, rtl), ed.multi && tst.noWrap
 	breakAll := ed.multi && ed.e.breakAll(tst.breakAll)
-	if ts == ed.ts && width == ed.width && align == ed.align && rtl == ed.rtl && noWrap == ed.noWrap && breakAll == ed.breakAll {
+	textGen := ed.e.text.Generation()
+	if textGen == ed.textGen && ts == ed.ts && width == ed.width && align == ed.align && rtl == ed.rtl && noWrap == ed.noWrap && breakAll == ed.breakAll {
 		return
 	}
+	ed.textGen = textGen
 	ed.ts, ed.width, ed.align, ed.rtl, ed.noWrap, ed.breakAll = ts, width, align, rtl, noWrap, breakAll
 	ed.geo++
 	_, _, lh := ed.e.text.Metrics(ts)

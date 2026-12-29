@@ -154,7 +154,7 @@ func settleGone() {
 	gone.revived = nil
 	for _, u := range revived {
 		for l := u.dep.deps; l != nil; l = l.nextDep {
-			if l.src == u.memo {
+			if l.src == &u.memo.sourceNode {
 				add(u)
 				break
 			}

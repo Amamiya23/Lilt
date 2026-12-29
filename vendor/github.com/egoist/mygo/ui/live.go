@@ -247,6 +247,7 @@ func mountPose(el Element, x style.Attr) {
 	if !l.posed {
 		l.posed = true
 		e.n(id).flags |= flagPosed
+		e.hitDirty = true
 		// Posed, it may reach out of its ancestors' boxes: hit testing
 		// looks for it there.
 		e.overflowUp(id)

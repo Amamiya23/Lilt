@@ -246,6 +246,9 @@ type ExitBackend interface {
 // AppOptions configures Backend.Init.
 type AppOptions struct {
 	Name string
+	// Slug names the app's files, among them its desktop entry, "" for an
+	// app the CLI did not build. Only meaningful on Linux.
+	Slug string
 	// ActivationPolicy is "regular" (default), "accessory" or "prohibited".
 	// Only meaningful on macOS.
 	ActivationPolicy string
@@ -1139,6 +1142,8 @@ type WindowHandler interface {
 	// PermissionRequested asks whether the page at origin may use kinds:
 	// "camera", "microphone", "geolocation" or "notifications".
 	PermissionRequested(kinds []string, origin string) bool
+	// Trusts reports whether the page at origin is the app's own.
+	Trusts(origin string) bool
 	// AuthRequested answers an HTTP authentication challenge of the page,
 	// or of what it loads.
 	AuthRequested(req AuthRequest) AuthResponse

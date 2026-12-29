@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"unsafe"
 
 	"github.com/egoist/mygo/internal/reactive"
+	sa "github.com/egoist/mygo/internal/styleattr"
 )
 
 // group makes a group node: what Show, For and Dynamic make goes in it,
@@ -47,27 +49,6 @@ func (e *engine) nextLive(id nodeID) nodeID {
 	return c
 }
 
-// boolReader returns a function reading a BoolValue, and whether it
-// changes at all.
-func boolReader[V BoolValue](v V) (func() bool, bool) {
-	switch x := any(v).(type) {
-	case bool:
-		return func() bool { return x }, false
-	case func() bool:
-		m := reactive.NewMemo(x)
-		return m.Get, true
-	case *Signal[bool]:
-		return x.Get, true
-	case *Memo[bool]:
-		return x.Get, true
-	}
-	if get, ok := asyncRead(v).(func() bool); ok {
-		return get, true
-	}
-	b := anyBool(v)
-	return func() bool { return b }, false
-}
-
 // Show makes the elements then makes while cond is true, and those of
 // otherwise, if given, while it is false. When cond changes, what the
 // other branch made goes, and the branch's elements are made anew.
@@ -75,59 +56,118 @@ func Show[V BoolValue](cond V, then func(), otherwise ...func()) {
 	c := here()
 	g := c.group()
 	id := g.id
-	e := c.e
-	read, changes := boolReader(cond)
-	branch := func(on bool) func() {
-		if on {
-			return then
-		}
-		if len(otherwise) > 0 {
-			return otherwise[0]
-		}
-		return nil
+	var alt func()
+	if len(otherwise) > 0 {
+		alt = otherwise[0]
 	}
-	if !changes {
-		if fn := branch(read()); fn != nil {
+	if _, ok := any((*V)(nil)).(*bool); ok {
+		on := *(*bool)(unsafe.Pointer(&cond))
+		fn := alt
+		if on {
+			fn = then
+		}
+		if fn != nil {
 			c.in(id, 0, fn)
 		}
 		return
 	}
-	e.n(id).grp |= groupBoundary
-	var shown *reactive.Owner
-	dispose := func() {
-		if shown != nil {
-			shown.Dispose()
-			shown = nil
-		}
-	}
-	reactive.OnCleanup(dispose)
-	alive := func() bool {
-		if g.Valid() {
-			return true
-		}
-		dispose()
-		return false
-	}
-	// apply runs as cond changes, and again after a branch panicked (an
-	// Errored's reset), with the same value: either way what the group
-	// holds goes, the other branch or what the one that panicked made.
-	// The old elements leave before their owner's cleanups run, so blur
-	// and hover handlers run while what they are made of still works.
-	watchWhile(alive, read, func(on, _ bool) {
-		old := shown
-		shown = nil
-		func() {
-			if old != nil {
-				defer old.Dispose()
+	bindShowAny(c, g, cond, then, alt)
+}
+
+func bindShowAny(c *Context, g Element, cond any, then, alt func()) {
+	id := g.id
+	srcK, ptr, ok := boolSrc(cond)
+	if !ok {
+		if get, aok := asyncRead(cond).(func() bool); aok {
+			srcK, ptr = boolSrcFunc, sa.FuncPtr(get)
+		} else {
+			fn := alt
+			if anyBool(cond) {
+				fn = then
 			}
-			e.clearGroup(id)
-		}()
-		if fn := branch(on); fn != nil {
-			o := reactive.NewRoot()
-			shown = o
-			o.Run(func() { c.in(id, 0, fn) })
+			if fn != nil {
+				c.in(id, 0, fn)
+			}
+			return
 		}
-	}, func(a, b bool) bool { return a == b })
+	}
+	c.e.n(id).grp |= groupBoundary
+	b := &showBinding{
+		c:         c,
+		parent:    reactive.CurrentOwner(),
+		then:      then,
+		otherwise: alt,
+		cond:      ptr,
+		id:        id,
+		gen:       g.gen,
+		srcK:      srcK,
+	}
+	reactive.InitRunnerEffect(&b.eff, b)
+}
+
+type showBinding struct {
+	eff       reactive.RunnerEffect
+	c         *Context
+	parent    *reactive.Owner
+	shown     *reactive.Owner
+	then      func()
+	otherwise func()
+	cond      unsafe.Pointer
+	id        nodeID
+	gen       uint32
+	srcK      uint8
+	last      bool
+	applied   bool
+}
+
+func (b *showBinding) DisposeEffect() {
+	if b.shown != nil {
+		o := b.shown
+		b.shown = nil
+		o.Dispose()
+	}
+}
+
+func (b *showBinding) clearAndDispose(old *reactive.Owner) {
+	if old != nil {
+		defer old.Dispose()
+	}
+	b.c.e.clearGroup(b.id)
+}
+
+func (b *showBinding) mount(o *reactive.Owner, fn func()) {
+	rs := o.EnterRun()
+	defer o.ExitRun(&rs, false)
+	b.c.in(b.id, 0, fn)
+	o.ExitRun(&rs, true)
+}
+
+func (b *showBinding) RunEffect() {
+	if !b.c.e.alive(b.id, b.gen) {
+		b.eff.Dispose()
+		return
+	}
+	on := readBoolSrc(b.srcK, b.cond)
+	if b.applied && on == b.last {
+		return
+	}
+	b.applied = false
+	u := reactive.EnterUntrack()
+	defer reactive.ExitUntrack(u)
+	old := b.shown
+	b.shown = nil
+	b.clearAndDispose(old)
+	fn := b.otherwise
+	if on {
+		fn = b.then
+	}
+	if fn != nil {
+		o := new(reactive.Owner)
+		reactive.InitRootUnder(o, b.parent)
+		b.shown = o
+		b.mount(o, fn)
+	}
+	b.last, b.applied = on, true
 }
 
 // watchWhile is reactive.NewWatch for what works on an element, a group

@@ -156,7 +156,7 @@ func (tn *textNode) ownRing() bool { return tn.links }
 // they take, while the keyboard gave it.
 func (tn *textNode) paintRing(p *Painter, x, y float32) {
 	e := tn.e
-	if !tn.links || e.focused != tn.id || !e.focusVisible || tn.fl < 0 || tn.fl >= len(tn.spans) || tn.skips(tn.fl) {
+	if !tn.links || e.focused != tn.id || !e.focusVisible || e.inactive || tn.fl < 0 || tn.fl >= len(tn.spans) || tn.skips(tn.fl) {
 		return
 	}
 	l, _, _ := tn.layout()

@@ -77,6 +77,9 @@ func (e *engine) updateTextInput() {
 		}
 	}
 	state := ed.inputState()
+	if state.Active && e.touch != nil {
+		state.ShowKeyboard += e.touch.keyboardShows()
+	}
 	e.tellTextInput(e.windowInput(state))
 	e.updatePrimary(ed, state)
 }

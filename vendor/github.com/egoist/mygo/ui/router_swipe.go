@@ -381,6 +381,7 @@ func (p *pagePeek) end(reset bool) {
 		inner.keep()
 	}
 	e.inertRoots = slices.DeleteFunc(e.inertRoots, func(id nodeID) bool { return id == p.under.frame.id })
+	e.hitDirty = true
 	for _, pg := range [2]*routePage{p.shown, p.under} {
 		if pg.frame.Valid() {
 			e.clearPeekPose(pg.frame.id)

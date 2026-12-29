@@ -217,7 +217,7 @@ index 0afce84..2b01fc2 100644
  	r.sweepShared(false)
 diff --git a/internal/gpu/d3d11/transient_test.go b/internal/gpu/d3d11/transient_test.go
 new file mode 100644
-index 0000000..9a06956
+index 0000000..8886160
 --- /dev/null
 +++ b/internal/gpu/d3d11/transient_test.go
 @@ -0,0 +1,180 @@
@@ -397,7 +397,7 @@ index 0000000..9a06956
 +func transientResourceScene(images ...*scene.Image) *scene.Scene {
 +	s := &scene.Scene{Width: 64, Height: 64}
 +	for i, img := range images {
-+		s.Ops = append(s.Ops, scene.Op{Kind: scene.OpImage, Image: img, Rect: scene.Rect{X: float32(i * 12), W: 8, H: 8}, Src: scene.Rect{W: 8, H: 8}})
++		s.Ops = append(s.Ops, scene.Op{Kind: scene.OpImage, ImageIdx: s.AddImage(img), Rect: scene.Rect{X: float32(i * 12), W: 8, H: 8}, Src: scene.Rect{W: 8, H: 8}})
 +	}
 +	return s
 +}
@@ -912,10 +912,10 @@ index 0000000..ba6d8df
 +	}
 +}
 diff --git a/internal/gpu/vulkan/vulkan.go b/internal/gpu/vulkan/vulkan.go
-index b1afd7d..4c4ef42 100644
+index c2967e5..2e74d9b 100644
 --- a/internal/gpu/vulkan/vulkan.go
 +++ b/internal/gpu/vulkan/vulkan.go
-@@ -93,6 +93,7 @@ type texture struct {
+@@ -94,6 +94,7 @@ type texture struct {
  	im, chroma *vkImage
  	ver        uint64
  	lastFrame  uint64
@@ -923,7 +923,7 @@ index b1afd7d..4c4ef42 100644
  }
  
  // atlasImage is the image of an atlas, and what of it it holds.
-@@ -599,7 +600,7 @@ func (r *Renderer) imageTexture(img *scene.Image) uintptr {
+@@ -617,7 +618,7 @@ func (r *Renderer) imageTexture(img *scene.Image) uintptr {
  		pix := gpu.TexturePixels(img, w, h)
  		if pix == nil {
  			if t != nil {
@@ -932,7 +932,7 @@ index b1afd7d..4c4ef42 100644
  				return t.im.view
  			}
  			return 0
-@@ -620,7 +621,7 @@ func (r *Renderer) imageTexture(img *scene.Image) uintptr {
+@@ -638,7 +639,7 @@ func (r *Renderer) imageTexture(img *scene.Image) uintptr {
  		t.ver = img.Version()
  		img.Uploaded()
  	}
@@ -941,16 +941,7 @@ index b1afd7d..4c4ef42 100644
  	return t.im.view
  }
  
-@@ -855,7 +856,7 @@ func frameScissor(sc gpu.Scissor, s *scene.Scene) gpu.Scissor {
- // with, or 0 for none.
- func (r *Renderer) batchPipe(b gpu.Batch, inst []gpu.Instance) (uintptr, error) {
- 	if b.Effect != nil {
--		return r.effectPipeline(b.Effect, effectVariantOf(inst[b.Start : b.Start+b.Count]))
-+		return r.effectPipeline(b.Effect, effectVariantOf(inst[b.Start:b.Start+b.Count]))
- 	}
- 	mode := blendOver
- 	switch {
-@@ -1317,6 +1318,7 @@ func (r *Renderer) drawFrame(s *scene.Scene, damage []image.Rectangle, known boo
+@@ -1529,6 +1530,7 @@ func (r *Renderer) drawFrame(s *scene.Scene, damage []image.Rectangle, known boo
  	}
  	r.diff.Remember(s)
  	r.pipelines.Remember()
@@ -958,7 +949,7 @@ index b1afd7d..4c4ef42 100644
  	return nil
  }
  
-@@ -1418,8 +1420,7 @@ func (r *Renderer) sweepIfDue() {
+@@ -1630,8 +1632,7 @@ func (r *Renderer) sweepIfDue() {
  	}
  }
  
@@ -968,7 +959,7 @@ index b1afd7d..4c4ef42 100644
  func (r *Renderer) sweep() {
  	for key, t := range r.images {
  		if r.frame-t.lastFrame > 240 {
-@@ -1428,6 +1429,18 @@ func (r *Renderer) sweep() {
+@@ -1640,6 +1641,18 @@ func (r *Renderer) sweep() {
  			delete(r.images, key)
  		}
  	}
@@ -988,10 +979,10 @@ index b1afd7d..4c4ef42 100644
  		if c := t.canvas.Value(); c == nil || c.Transient && t.lastFrame != r.frame {
  			r.drop(t.im)
 diff --git a/internal/scene/scene.go b/internal/scene/scene.go
-index 35a08eb..3416989 100644
+index 82a4cc9..1faab5f 100644
 --- a/internal/scene/scene.go
 +++ b/internal/scene/scene.go
-@@ -542,10 +542,10 @@ type Image struct {
+@@ -602,10 +602,10 @@ type Image struct {
  	// PixVersion is the version Pix holds.
  	Scene      *Scene
  	PixVersion uint64

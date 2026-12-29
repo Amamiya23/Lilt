@@ -95,6 +95,7 @@ type dragState struct {
 	from, start               Point
 	samples                   [8]dragSample
 	n                         int
+	hostTimed                 bool
 }
 
 // dragOffset is where a Draggable element shows from its place.
@@ -209,7 +210,6 @@ func (e *engine) dragPointer(id nodeID, d *dragState, ev PointerEvent) {
 		return
 	}
 	p := e.dragSpace(id, ev.Window)
-	now := e.clock()
 	switch ev.Kind {
 	case PointerPress:
 		// A press catches it where it shows.
@@ -219,7 +219,7 @@ func (e *engine) dragPointer(id nodeID, d *dragState, ev PointerEvent) {
 		d.pressed, d.dragging, d.caught = true, false, caught
 		d.from, d.start = p, Point{d.x, d.y}
 		d.n = 0
-		d.sample(now, p)
+		d.sampleEvent(e.clock(), ev, p)
 		if caught {
 			// The offset is where the press holds it.
 			d.rest = d.start
@@ -240,7 +240,7 @@ func (e *engine) dragPointer(id nodeID, d *dragState, ev PointerEvent) {
 			}
 		}
 		e.pressTaken = true
-		d.sample(now, p)
+		d.sampleEvent(e.clock(), ev, p)
 		at := d.band(e, id, Point{d.start.X + dx, d.start.Y + dy})
 		d.show(e, id, at)
 		d.rest = at
@@ -264,8 +264,8 @@ func (e *engine) dragPointer(id nodeID, d *dragState, ev PointerEvent) {
 				d.o.Dragging.Set(false)
 			}
 			if ev.Kind == PointerRelease {
-				d.sample(now, p)
-				v = d.velocity(now)
+				at := d.sampleEvent(e.clock(), ev, p)
+				v = d.velocity(at)
 			}
 		}
 		shown := Point{d.x, d.y}
@@ -294,6 +294,21 @@ func (e *engine) dragSpace(id nodeID, p Point) Point {
 		return e.unpose(parent, p)
 	}
 	return p
+}
+
+// sampleEvent records p at ev.Time when available so batched historical
+// samples don't read as a fast throw, else at now. Samples of the two
+// clocks never mix.
+func (d *dragState) sampleEvent(now time.Time, ev PointerEvent, p Point) time.Time {
+	hostTimed := ev.Time > 0
+	if hostTimed {
+		now = time.Unix(0, int64(ev.Time*float64(time.Millisecond)))
+	}
+	if hostTimed != d.hostTimed {
+		d.n, d.hostTimed = 0, hostTimed
+	}
+	d.sample(now, p)
+	return now
 }
 
 // sample notes where the pointer is at, unless it is where it was last,

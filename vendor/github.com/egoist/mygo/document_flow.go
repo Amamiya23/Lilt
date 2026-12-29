@@ -767,13 +767,13 @@ func resolveQuit(docs []*docBase) bool {
 					return
 				}
 			}
-			if b.kind.askOnQuit {
+			// Without a recovery copy, on a full disk say, quitting would
+			// lose the changes.
+			if b.kind.askOnQuit || !b.backup() {
 				mu.Lock()
 				ask = append(ask, b)
 				mu.Unlock()
-				return
 			}
-			b.backup()
 		})
 	}
 	wg.Wait()

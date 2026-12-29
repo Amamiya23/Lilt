@@ -3070,7 +3070,7 @@ func registerWindowClasses() {
 	b := func() *Backend { return theBackend }
 	classDef("MyGoWindowDelegate", "NSObject",
 		[]string{"NSWindowDelegate", "WKNavigationDelegate", "WKUIDelegate", "WKScriptMessageHandler", "WKDownloadDelegate", "NSPopoverDelegate"},
-		append(popoverDelegateMethods(), []objc.MethodDef{
+		append(append(popoverDelegateMethods(), contextDownloadMethods()...), []objc.MethodDef{
 			// NSWindowDelegate
 			method("windowShouldClose:", func(self id, _ objc.SEL, sender id) bool {
 				if w := b().windowFor(self); w != nil {
@@ -3331,7 +3331,11 @@ func registerWindowClasses() {
 			method("webView:decidePolicyForNavigationAction:decisionHandler:", func(self id, _ objc.SEL, web, action id, handler uintptr) {
 				// A link with the download attribute (macOS 11.3).
 				if respondsTo(action, "shouldPerformDownload") && sendBool(action, "shouldPerformDownload") {
-					callBlock(handler, 2) // WKNavigationActionPolicyDownload
+					policy := uintptr(2) // WKNavigationActionPolicyDownload
+					if w := b().windowFor(self); w != nil && w.schemeDownload(send(action, "request")) {
+						policy = 0 // WKNavigationActionPolicyCancel
+					}
+					callBlock(handler, policy)
 					return
 				}
 				allow := true

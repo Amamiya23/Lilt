@@ -659,10 +659,7 @@ func TestNowPlayingExpandDiscardsStaleTrackComments(t *testing.T) {
 	}
 
 	// Let track A's in-flight request finish mid-expand of track B: it must be discarded.
-	commentsRevBefore := uint64(0)
-	if a.commentsChanges != nil {
-		commentsRevBefore = a.commentsChanges.Peek()
-	}
+	commentsRevBefore := a.commentsChanges.Peek()
 	close(releaseA)
 	select {
 	case done := <-posted:
@@ -670,7 +667,7 @@ func TestNowPlayingExpandDiscardsStaleTrackComments(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("stale track A callback did not post")
 	}
-	if a.commentsChanges != nil && a.commentsChanges.Peek() != commentsRevBefore {
+	if a.commentsChanges.Peek() != commentsRevBefore {
 		t.Fatalf("discarded track A response bumped commentsChanges from %d to %d", commentsRevBefore, a.commentsChanges.Peek())
 	}
 	if a.comments.track != trackB.ID || a.comments.loaded {

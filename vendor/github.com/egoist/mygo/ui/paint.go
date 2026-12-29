@@ -5,6 +5,7 @@ import (
 	"image"
 	"log"
 	"math"
+	"os"
 	"runtime"
 	"sync"
 
@@ -67,6 +68,9 @@ func (e *engine) paint() {
 	if corner != e.cornerR {
 		e.cornerR = corner
 		reuse = false
+	}
+	if reuse && corner == 0 && e.tryPatchPaint(pw, ph, s) {
+		return
 	}
 	e.text.BeginFrame()
 	e.paints++
@@ -159,8 +163,8 @@ func (e *engine) paint() {
 		// A scene painted from the last one whose ops point past its
 		// lists, as glyph ops past its glyphs, would have the renderers
 		// read past them (index out of range in scene.Differ.opBounds, on
-		// Windows): it is painted again whole.
-		if reuse && try < 2 {
+		// Windows): it is painted again whole when scene checking is enabled.
+		if reuse && try < 2 && (checkScene || e.checkScene) {
 			if bad := sceneMisfit(cur); bad != "" {
 				misfitOnce.Do(func() {
 					log.Printf("ui: a scene painted from the last one points past its lists (%s): painted whole", bad)
@@ -197,7 +201,391 @@ func (e *engine) paint() {
 	// frame paints, which an idle window may not do for long. A layer of
 	// an element that left, as large as the window, goes with it.
 	prev.Reset(0, 0, scene.Color{})
+	e.paintDirty = 0
+	e.paintMoved = e.moved
+	e.paintTreeGen = e.treeGen
 	e.painter = Painter{}
+}
+
+// tryPatchPaint handles the common single-node repaint fast path without
+// copying clean siblings, running KeepSame, or resetting prev:
+//   - Case A (offscreen/hidden single target): skips painting completely when
+//     an ancestor hides it or a valid flowIndex excludes its subtree from view.
+//   - Case B (visible single leaf): paints only target into cur and patches
+//     prev.Ops / prev.Glyphs / prev.Kept in place when op count and invariants
+//     hold.
+//go:noinline
+func (e *engine) tryPatchPaint(pw, ph int, s float32) bool {
+	if e.moved != e.paintMoved || e.treeGen != e.paintTreeGen || e.checkScene || noInkCull {
+		return false
+	}
+	nodes := e.nodes
+	target := e.paintDirty
+	if target == 0 || target == paintDirtyMany || int(target) >= len(nodes) || target == e.root {
+		return false
+	}
+	if len(e.layers) > 0 || e.gesture != nil || e.touch != nil || e.matches != nil ||
+		len(e.canvasDraws) > 0 || len(e.canvasRedo) > 0 ||
+		(e.paths != nil && len(e.paths.spill.layers) > 0) ||
+		len(e.lastHoles) > 0 || len(e.stickies) > 0 || e.themed || e.zUsed || e.web != nil ||
+		e.atlasesWritten() {
+		return false
+	}
+	prev := e.prev
+	if prev == nil || prev.Frame == 0 ||
+		len(prev.Effects) > 0 || len(prev.Wide) > 0 || len(prev.Images) > 0 ||
+		len(prev.GlyphTransforms) > 0 || len(prev.Stops) > 0 || len(prev.Canvases) > 0 {
+		return false
+	}
+	rootN := &nodes[e.root]
+	if !rootN.painted || rootN.paintFlags&paintFleeting != 0 {
+		return false
+	}
+	wantBg := scene.Color{}
+	if bg := e.theme.Resolve(e.paintStyle(e.root).Background); bg.A == 255 {
+		wantBg = sceneColor(bg)
+	}
+	if wantBg != prev.Background {
+		return false
+	}
+
+	// Build ancestor chain target -> ... -> e.root.
+	var chain [64]nodeID
+	depth := 0
+	for id := target; id != 0; id = nodes[id].parent {
+		if depth >= len(chain) {
+			return false
+		}
+		chain[depth] = id
+		depth++
+	}
+	if depth < 2 || chain[depth-1] != e.root {
+		return false
+	}
+
+	tn := &nodes[target]
+	// Case A: target was not painted last frame and is unconditionally excluded
+	// by a clean hidden/invisible ancestor or a valid flowIndex viewport.
+	if !tn.painted {
+		return e.tryPatchOffscreen(target, chain[:depth])
+	}
+
+	// Case B: visible single leaf node patched into prev in place.
+	if tn.first != 0 || tn.kind == kindGroup || tn.paintFlags&paintWhole == 0 ||
+		tn.paintFlags&paintFleeting != 0 ||
+		tn.flags&(flagRemoved|flagHidden|flagExiting|flagPosed|flagMoving|flagCollapsing) != 0 ||
+		tn.lifted || tn.deferred {
+		return false
+	}
+	ext := e.ext
+	if txe := ext[target]; txe != nil {
+		if txe.more.fx != nil || txe.more.fading != nil || txe.more.mask != nil ||
+			txe.more.theme != nil || txe.more.motion != nil ||
+			txe.more.drawOver != nil {
+			return false
+		}
+		if txe.more.draw != nil {
+			if _, ok := txe.widget.(*textEdit); !ok {
+				return false
+			}
+		}
+	}
+	tst := e.paintStyle(target)
+	if tst.Invisible || tst.Blur > 0 || tst.ClipInset.IsSet() {
+		return false
+	}
+	if o, ok := tst.Opacity.Value(); ok && o <= 0 {
+		return false
+	}
+
+	// Walk clean ancestors root -> target.parent to compute origin, clip, under,
+	// and absolute op/glyph/stop base indices in prev.
+	ox, oy := float32(0), float32(0)
+	clip := Rect{0, 0, e.width, e.height}
+	under := e.opaqueUnder[:0]
+	if prev.Background.A == 255 {
+		under = append(under, opaqueBox{r: clip, opaque: true})
+	}
+	var absOp, absGl int32
+	for k := depth - 1; k >= 1; k-- {
+		a := chain[k]
+		an := &nodes[a]
+		if !an.painted || an.paintFlags&paintKids == 0 || an.paintFlags&paintFleeting != 0 ||
+			an.dirty&(dirtyPaint|dirtyRedraw) != 0 ||
+			an.flags&(flagRemoved|flagHidden|flagExiting|flagPosed|flagMoving|flagCollapsing) != 0 ||
+			an.lifted || an.deferred {
+			e.opaqueUnder = under[:0]
+			return false
+		}
+		absOp += an.opA
+		absGl += an.glA
+		if an.kind == kindGroup {
+			continue
+		}
+		ax, ay := ox+an.x, oy+an.y
+		if an.px != ax || an.py != ay {
+			e.opaqueUnder = under[:0]
+			return false
+		}
+		xe := ext[a]
+		if xe != nil {
+			if xe.more.fx != nil || xe.more.fading != nil || xe.more.mask != nil ||
+				xe.more.theme != nil || xe.more.motion != nil || xe.more.material != nil ||
+				xe.more.draw != nil || xe.more.drawOver != nil ||
+				xe.more.rules != nil ||
+				xe.scroll.virt != nil {
+				e.opaqueUnder = under[:0]
+				return false
+			}
+		}
+		st := e.paintStyle(a)
+		if st.Invisible || st.Blur > 0 || st.ClipInset.IsSet() {
+			e.opaqueUnder = under[:0]
+			return false
+		}
+		if o, ok := st.Opacity.Value(); ok && o < 1 {
+			e.opaqueUnder = under[:0]
+			return false
+		}
+		box := Rect{ax, ay, an.w, an.h}
+		if bg := e.theme.shown(st.Background); bg.A > 0 && st.Gradient == nil {
+			under = append(under, opaqueBox{r: box, opaque: bg.A == 255})
+		}
+		ox, oy = ax, ay
+		if st.clips() {
+			clip = clip.Intersect(st.clipTo(box))
+			if xe != nil {
+				sx, sy := xe.scroll.scrollX+xe.scroll.overX, xe.scroll.scrollY+xe.scroll.overY
+				if s > 0 {
+					sx = round(sx*s) / s
+					sy = round(sy*s) / s
+				}
+				ox -= sx
+				oy -= sy
+			}
+		}
+	}
+	tx, ty := ox+tn.x, oy+tn.y
+	if tn.px != tx || tn.py != ty || tn.w <= 0 || tn.h <= 0 ||
+		tx+tn.w <= clip.X || tx >= clip.X+clip.W || ty+tn.h <= clip.Y || ty >= clip.Y+clip.H {
+		e.opaqueUnder = under[:0]
+		return false
+	}
+	oldOpA, oldOpN := absOp+tn.opA, tn.opN
+	oldGlA, oldGlN := absGl+tn.glA, tn.glN
+	if oldOpA < 0 || oldOpN < 0 || int(oldOpA+oldOpN) > len(prev.Ops) ||
+		oldGlA < 0 || oldGlN < 0 || int(oldGlA+oldGlN) > len(prev.Glyphs) ||
+		tn.stN != 0 || oldOpN > 64 {
+		e.opaqueUnder = under[:0]
+		return false
+	}
+
+	// Paint target alone into cur (scratch).
+	cur := e.cur
+	e.text.BeginFrame()
+	cur.Reset(pw, ph, prev.Background)
+	cur.Scale = s
+	cur.MaskAtlas, cur.ColorAtlas = e.text.MaskAtlas, e.text.ColorAtlas
+	cur.Text = e.text.TextParams()
+	p := &e.painter
+	p.e, p.s, p.prev, p.scale, p.opacity = e, cur, prev, s, 1
+	p.clip, p.under, p.holes, p.sameHoles = clip, under, e.holes[:0], true
+	lcd := false
+	if tn.kind == kindText || ext[target] != nil {
+		lcd = e.painter.lcdAt(Rect{tx, ty, tn.w, tn.h})
+	}
+	fleeting, spilled := e.text.TransientUses(), e.spilled()
+	savedMarks := len(e.paintMarks)
+	e.painter.self(target, tx, ty, [3]int32{}, [3]int32{}, false)
+
+	// Verify target's output is simple, whole, non-fleeting, same op count, and
+	// did not cause an atlas repack.
+	gens := [2]uint64{e.text.MaskAtlas.Generation(), e.text.ColorAtlas.Generation()}
+	ok := !e.text.Full() && gens == e.textGen &&
+		len(e.painter.holes) == 0 && len(e.canvasDraws) == 0 &&
+		(e.paths == nil || len(e.paths.spill.layers) == 0) &&
+		len(cur.Effects) == 0 && len(cur.Wide) == 0 && len(cur.Images) == 0 &&
+		len(cur.GlyphTransforms) == 0 && len(cur.Stops) == 0 && len(cur.Canvases) == 0 &&
+		e.painter.culls == 0 &&
+		e.text.TransientUses() == fleeting && e.spilled() == spilled &&
+		int32(len(cur.Ops)) == oldOpN
+	if ok {
+		e.commitPatchLeaf(prev, cur, target, chain[:depth], oldOpA, oldOpN, oldGlA, oldGlN, lcd)
+	} else {
+		clear(e.canvasDraws)
+		e.canvasDraws = e.canvasDraws[:0]
+		e.paintMarks = e.paintMarks[:savedMarks]
+	}
+	e.opaqueUnder = e.painter.under[:0]
+	e.painter = Painter{}
+	cur.Reset(0, 0, scene.Color{})
+	e.text.EndFrame()
+	if ok {
+		e.textGen = [2]uint64{e.text.MaskAtlas.Generation(), e.text.ColorAtlas.Generation()}
+		e.textVer = [2]uint64{e.text.MaskAtlas.Version(), e.text.ColorAtlas.Version()}
+		e.paintDirty = 0
+		e.paintMoved = e.moved
+		e.paintTreeGen = e.treeGen
+	}
+	return ok
+}
+
+//go:noinline
+func (e *engine) tryPatchOffscreen(target nodeID, chain []nodeID) bool {
+	nodes := e.nodes
+	for k := len(chain) - 1; k >= 1; k-- {
+		a := chain[k]
+		an := &nodes[a]
+		if an.dirty&(dirtyPaint|dirtyRedraw) != 0 ||
+			an.flags&(flagRemoved|flagExiting|flagPosed|flagMoving|flagCollapsing) != 0 ||
+			an.lifted || an.deferred {
+			return false
+		}
+		excluded := an.flags&flagHidden != 0 || (an.kind != kindGroup && e.paintStyle(a).Invisible)
+		if !excluded {
+			if !an.painted || an.paintFlags&paintKids == 0 || an.paintFlags&paintFleeting != 0 {
+				return false
+			}
+			if xe := e.ext[a]; xe != nil && xe.more.flow != nil && xe.more.flow.valid {
+				fi := xe.more.flow
+				child := chain[k-1]
+				if !nodes[child].painted {
+					excluded = true
+					for i := fi.visA; i < fi.visB; i++ {
+						if fi.spans[i].id == child {
+							excluded = false
+							break
+						}
+					}
+				}
+			}
+		}
+		if excluded {
+			e.paints++
+			for j := 0; j <= k; j++ {
+				e.skipLayers(chain[j])
+			}
+			for j := k; j < len(chain); j++ {
+				e.unmarkPaint(chain[j])
+			}
+			e.paintDirty = 0
+			e.paintMoved = e.moved
+			e.paintTreeGen = e.treeGen
+			return true
+		}
+	}
+	return false
+}
+
+//go:noinline
+func (e *engine) commitPatchLeaf(prev, cur *scene.Scene, target nodeID, chain []nodeID, oldOpA, oldOpN, oldGlA, oldGlN int32, lcd bool) {
+	// Compare target's old ops against cur.Ops BEFORE mutating prev.Glyphs.
+	var sameMask uint64
+	for k := range oldOpN {
+		if scene.SameOp(prev, oldOpA+k, cur, k) {
+			sameMask |= 1 << uint(k)
+		}
+	}
+
+	// Splice prev.Glyphs and rebase trailing OpGlyphs + sibling glA if needed.
+	newGlN := int32(len(cur.Glyphs))
+	dGl := newGlN - oldGlN
+	if dGl == 0 {
+		copy(prev.Glyphs[oldGlA:oldGlA+newGlN], cur.Glyphs)
+	} else {
+		oldTotal := len(prev.Glyphs)
+		newTotal := oldTotal + int(dGl)
+		if cap(prev.Glyphs) < newTotal {
+			grown := make([]scene.Glyph, max(oldTotal, newTotal), max(newTotal, cap(prev.Glyphs)*2))
+			copy(grown, prev.Glyphs)
+			prev.Glyphs = grown
+		} else {
+			prev.Glyphs = prev.Glyphs[:max(oldTotal, newTotal)]
+		}
+		copy(prev.Glyphs[oldGlA+newGlN:newTotal], prev.Glyphs[oldGlA+oldGlN:oldTotal])
+		copy(prev.Glyphs[oldGlA:oldGlA+newGlN], cur.Glyphs)
+		prev.Glyphs = prev.Glyphs[:newTotal]
+		for i := oldOpA + oldOpN; i < int32(len(prev.Ops)); i++ {
+			if prev.Ops[i].Kind == scene.OpGlyphs {
+				prev.Ops[i].Start += dGl
+				prev.Ops[i].End += dGl
+			}
+		}
+		nodes := e.nodes
+		for k := 1; k < len(chain); k++ {
+			a := chain[k]
+			nodes[a].glN += dGl
+			child := chain[k-1]
+			if xe := e.ext[a]; xe != nil && xe.more.flow != nil && xe.more.flow.valid {
+				fi := xe.more.flow
+				found := false
+				for i := fi.visA; i < fi.visB; i++ {
+					sid := fi.spans[i].id
+					if found {
+						if sn := &nodes[sid]; sn.painted {
+							sn.glA += dGl
+						}
+					} else if sid == child {
+						found = true
+					}
+				}
+			} else {
+				for sid := nodes[child].next; sid != 0; sid = nodes[sid].next {
+					if sn := &nodes[sid]; sn.painted {
+						sn.glA += dGl
+					}
+				}
+			}
+		}
+	}
+
+	// Rebase cur.Ops glyph indices and write them into prev.Ops.
+	for i := range cur.Ops {
+		if cur.Ops[i].Kind == scene.OpGlyphs {
+			cur.Ops[i].Start += oldGlA
+			cur.Ops[i].End += oldGlA
+		}
+	}
+	copy(prev.Ops[oldOpA:oldOpA+oldOpN], cur.Ops)
+
+	// Record Kept runs for scene.Differ.
+	kept := appendKeptRun(prev.Kept[:0], 0, oldOpA)
+	for k := range oldOpN {
+		if sameMask&(1<<uint(k)) != 0 {
+			kept = appendKeptRun(kept, oldOpA+k, 1)
+		}
+	}
+	prev.Kept = appendKeptRun(kept, oldOpA+oldOpN, int32(len(prev.Ops))-(oldOpA+oldOpN))
+	prev.KeptFrom = prev.Frame
+	prev.Frame = scene.NewFrame()
+
+	// Update target metadata and clear dirty bits along chain.
+	e.paints++
+	e.stats.Painted++
+	tn := &e.nodes[target]
+	tn.glN = newGlN
+	tn.lcd = lcd
+	tn.paintFlags = paintWhole
+	for j := range chain {
+		e.unmarkPaint(chain[j])
+	}
+	if checkScene {
+		if bad := sceneMisfit(prev); bad != "" {
+			panic("ui: tryPatchPaint misfit: " + bad)
+		}
+	}
+}
+
+//go:noinline
+func appendKeptRun(kept []scene.KeptRun, at, n int32) []scene.KeptRun {
+	if n <= 0 {
+		return kept
+	}
+	if k := len(kept); k > 0 && kept[k-1].At+kept[k-1].N == at {
+		kept[k-1].N += n
+		return kept
+	}
+	return append(kept, scene.KeptRun{At: at, From: at, N: n})
 }
 
 // Painter paints an element: what the engine paints of its style and
@@ -595,9 +983,11 @@ func (p *Painter) copyMoved(n *node, prevBase [3]int32, dx, dy float32) bool {
 			return false
 		}
 	}
-	for _, g := range p.prev.Glyphs[gl0 : gl0+n.glN] {
-		if g.Transform.Set {
-			return false
+	if len(p.prev.GlyphTransforms) > 0 {
+		for _, g := range p.prev.Glyphs[gl0 : gl0+n.glN] {
+			if g.TransformIdx != 0 && p.prev.GlyphTransform(&g).Set {
+				return false
+			}
 		}
 	}
 	base, gbase := len(p.s.Ops), len(p.s.Glyphs)
@@ -647,6 +1037,7 @@ func (p *Painter) copy(n *node, prevBase [3]int32) {
 	op0, gl0, st0 := prevBase[0]+n.opA, prevBase[1]+n.glA, prevBase[2]+n.stA
 	dGl := int32(len(p.s.Glyphs)) - gl0
 	dSt := int32(len(p.s.Stops)) - st0
+	gBase := len(p.s.Glyphs)
 	p.s.Glyphs = append(p.s.Glyphs, p.prev.Glyphs[gl0:gl0+n.glN]...)
 	p.s.Stops = append(p.s.Stops, p.prev.Stops[st0:st0+n.stN]...)
 	base := len(p.s.Ops)
@@ -663,18 +1054,29 @@ func (p *Painter) copy(n *node, prevBase [3]int32) {
 			w.copy(p, base, int(n.glN))
 		}
 	}
-	if dGl == 0 && dSt == 0 {
+	if len(p.prev.GlyphTransforms) > 0 {
+		for i := gBase; i < len(p.s.Glyphs); i++ {
+			if idx := p.s.Glyphs[i].TransformIdx; idx > 0 && int(idx) <= len(p.prev.GlyphTransforms) {
+				p.s.Glyphs[i].TransformIdx = p.s.AddGlyphTransform(p.prev.GlyphTransforms[idx-1])
+			}
+		}
+	}
+	hasImgs := len(p.prev.Images) > 0
+	if dGl == 0 && dSt == 0 && !hasImgs {
 		return
 	}
 	for i := base; i < len(p.s.Ops); i++ {
 		op := &p.s.Ops[i]
-		if op.Kind == scene.OpGlyphs {
+		if dGl != 0 && op.Kind == scene.OpGlyphs {
 			op.Start += dGl
 			op.End += dGl
 		}
-		if op.Stops != [2]int32{} {
+		if dSt != 0 && op.Stops != [2]int32{} {
 			op.Stops[0] += dSt
 			op.Stops[1] += dSt
+		}
+		if hasImgs && op.ImageIdx > 0 && int(op.ImageIdx) <= len(p.prev.Images) {
+			op.ImageIdx = p.s.AddImage(p.prev.Images[op.ImageIdx-1])
 		}
 	}
 }
@@ -1025,7 +1427,12 @@ func (p *Painter) paintKids(id nodeID, st *cstyle, clips bool, ox, oy float32, b
 			// other. The header pinned at the top does not scroll, and
 			// while the next header pushes it up it moves with the rows
 			// without dropping below the top of the view.
-			off, _, _ := xe.scroll.virt.bar()
+			var off float64
+			if rows, ok := xe.scroll.virt.(pixelRows); ok {
+				off = rows.pixelOffset()
+			} else {
+				off, _, _ = xe.scroll.virt.bar()
+			}
 			s := float64(p.scale)
 			d := float32(off - math.Floor(off*s+0.5)/s)
 			if pr, ok := xe.scroll.virt.(pinnedRow); ok {
@@ -1139,10 +1546,10 @@ func (p *Painter) paintStretchLayer(
 	}
 	p.xf = m.Pixels(s)
 	p.add(scene.Op{
-		Kind:  scene.OpImage,
-		Rect:  scene.Rect{X: x0, Y: y0, W: float32(w), H: float32(h)},
-		Image: sl.img,
-		Src:   scene.Rect{W: float32(w), H: float32(h)},
+		Kind:     scene.OpImage,
+		Rect:     scene.Rect{X: x0, Y: y0, W: float32(w), H: float32(h)},
+		ImageIdx: p.s.AddImage(sl.img),
+		Src:      scene.Rect{W: float32(w), H: float32(h)},
 	})
 	return true
 }
@@ -1174,11 +1581,12 @@ func (p *Painter) child(c nodeID, ox, oy float32, clips bool, childPrev, start [
 // around its link with the focus.
 type ringOwner interface{ ownRing() bool }
 
-// focusRing rings the node with the focus, when the keyboard gave it, or
+// focusRing rings the node with the focus, when the keyboard gave it, in a
+// window drawn active, as AppKit rings that of the key window only, or
 // whose :focus-visible the inspector forces.
 func (p *Painter) focusRing(id nodeID, box Rect, st *cstyle) {
 	e := p.e
-	if (e.focused != id || !e.focusVisible) && !(inspectorBuilt && e.insp != nil && e.insp.forced(id)&stateFocusVisible != 0) ||
+	if (e.focused != id || !e.focusVisible || e.inactive) && !(inspectorBuilt && e.insp != nil && e.insp.forced(id)&stateFocusVisible != 0) ||
 		e.n(id).flags&flagTextInput != 0 {
 		return
 	}
@@ -1201,6 +1609,12 @@ type sideBar interface {
 // without the container's scroll-snap shift while it sits at the top.
 type pinnedRow interface {
 	pinnedAt() (nodeID, float32)
+}
+
+// pixelRows is a virtual container that knows where its rows line up with
+// the device pixels apart from what it estimates of those not measured.
+type pixelRows interface {
+	pixelOffset() float64
 }
 
 // add appends an op. (Not inlined: appending an Op is large to make in
@@ -1724,6 +2138,23 @@ func shapeStyle(st cstyle, fam string, size float32) text.Style {
 		ExactLineHeight: exact, LetterSpacing: st.LetterSpacing, Features: st.FontFeatures}
 }
 
+// shapeFont returns the font and size to shape text of st in: the theme's
+// where st names none, and the system's size where the theme names none
+// either, for shapeStyle to divide by.
+func (e *engine) shapeFont(st cstyle) (fam string, size float32) {
+	fam, size = st.Font, st.FontSize
+	if fam == "" {
+		fam = e.theme.Font
+	}
+	if size == 0 {
+		size = e.theme.FontSize
+	}
+	if size == 0 {
+		size = defaultFontSize()
+	}
+	return fam, size
+}
+
 // shapeParams returns the parameters of s laid out alone in st, as
 // ShapeText lays it out at width: cut as a text of that style is, to its
 // MaxLines (one for SingleLine) with its Ellipsis, kept on its lines by
@@ -1754,13 +2185,7 @@ func (c *Context) TextSystem() *text.System { return c.e.text }
 func (c *Context) ShapeText(s string, attrs style.Attr, width float32) *TextLayout {
 	e := c.e
 	st := e.styles.resolveAttrs(attrs)
-	fam, size := st.Font, st.FontSize
-	if fam == "" {
-		fam = e.theme.Font
-	}
-	if size == 0 {
-		size = e.theme.FontSize
-	}
+	fam, size := e.shapeFont(st)
 	return e.text.Layout(shapeParams(e.text, s, st, fam, size, width))
 }
 
@@ -1769,24 +2194,29 @@ func (c *Context) ShapeText(s string, attrs style.Attr, width float32) *TextLayo
 // over attrs', and attrs in the theme's font and size where it names
 // none. A table sizes its columns so, from what its cells show.
 func (c *Context) ShapeRichText(spans []Span, attrs style.Attr, width float32) *TextLayout {
+	return c.ShapeRichTextWith(spans, attrs, TextShape{Width: width})
+}
+
+// ShapeRichTextWith lays spans out as Context.ShapeRichText does, as shape
+// says, as the function ShapeRichTextWith.
+func (c *Context) ShapeRichTextWith(spans []Span, attrs style.Attr, shape TextShape) *TextLayout {
 	e := c.e
 	st := e.styles.resolveAttrs(attrs)
-	fam, size := st.Font, st.FontSize
-	if fam == "" {
-		fam = e.theme.Font
-	}
-	if size == 0 {
-		size = e.theme.FontSize
-	}
-	return shapeRich(e.text, spans, shapeStyle(st, fam, size), TextShape{Width: width, trim: st.TextBoxTrim, edges: st.TextBoxEdge})
+	fam, size := e.shapeFont(st)
+	shape.trim, shape.edges = st.TextBoxTrim, st.TextBoxEdge
+	return shapeRich(e.text, spans, shapeStyle(st, fam, size), shape)
 }
+
+// checkScene, with MYGO_CHECK_SCENE=1, verifies after incremental paints
+// that no op or glyph index points past the scene's lists (sceneMisfit).
+var checkScene = os.Getenv("MYGO_CHECK_SCENE") != ""
 
 // misfitOnce logs the first scene sceneMisfit found, of a window's paints.
 var misfitOnce sync.Once
 
 // sceneMisfit tells what of s points past its lists: a glyph op's glyphs,
-// an effect's index or glyphs, a gradient's stops, a wide color; "" when
-// nothing does.
+// an effect's index or glyphs, a gradient's stops, an image, a glyph
+// transform, a wide color; "" when nothing does.
 func sceneMisfit(s *scene.Scene) string {
 	for i := range s.Ops {
 		op := &s.Ops[i]
@@ -1801,6 +2231,9 @@ func sceneMisfit(s *scene.Scene) string {
 				return fmt.Sprintf("op %d of %d: effect glyphs %d-%d of %d", i, len(s.Ops), g[0], g[1], len(s.Glyphs))
 			}
 		}
+		if op.ImageIdx < 0 || int(op.ImageIdx) > len(s.Images) {
+			return fmt.Sprintf("op %d of %d: image %d of %d", i, len(s.Ops), op.ImageIdx, len(s.Images))
+		}
 		if op.Stops != [2]int32{} && (op.Stops[0] < 0 || op.Stops[0] > op.Stops[1] || int(op.Stops[1]) > len(s.Stops)) {
 			return fmt.Sprintf("op %d of %d: stops %d-%d of %d", i, len(s.Ops), op.Stops[0], op.Stops[1], len(s.Stops))
 		}
@@ -1809,7 +2242,11 @@ func sceneMisfit(s *scene.Scene) string {
 		}
 	}
 	for i := range s.Glyphs {
-		if w := s.Glyphs[i].Wide; w != 0 && int(w) > len(s.Wide) {
+		g := &s.Glyphs[i]
+		if g.TransformIdx < 0 || int(g.TransformIdx) > len(s.GlyphTransforms) {
+			return fmt.Sprintf("glyph %d of %d: transform %d of %d", i, len(s.Glyphs), g.TransformIdx, len(s.GlyphTransforms))
+		}
+		if w := g.Wide; w != 0 && int(w) > len(s.Wide) {
 			return fmt.Sprintf("glyph %d of %d: wide colors %d of %d", i, len(s.Glyphs), w, len(s.Wide))
 		}
 	}

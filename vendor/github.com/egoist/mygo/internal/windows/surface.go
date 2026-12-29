@@ -22,6 +22,7 @@ const surfaceClass = "MyGoSurface"
 var (
 	imm32 = systemDLL("imm32.dll")
 
+	procGetCapture            = user32.NewProc("GetCapture")
 	procSetCapture            = user32.NewProc("SetCapture")
 	procSetCursor             = user32.NewProc("SetCursor")
 	procBeginPaint            = user32.NewProc("BeginPaint")
@@ -815,14 +816,50 @@ func (s *surface) CaptureKeys(on bool) { s.capture = on }
 
 func (s *surface) SetCursor(c platform.Cursor) {
 	s.cursor = c
+	if s.ownsCursor() {
+		procSetCursor.Call(cursorHandle(c))
+	}
+}
+
+// ownsCursor reports whether the surface currently controls the OS cursor, so
+// SetCursor may apply the new cursor immediately without overwriting one owned
+// by a native move loop (StartDrag), OLE drag (DoDragDrop), another capturing
+// window, or an overlapping window.
+func (s *surface) ownsCursor() bool {
+	if s.hwnd == 0 || s.dragSource != nil || s.w != nil && s.w.dragging {
+		return false
+	}
+	if cap, _, _ := procGetCapture.Call(); cap != 0 {
+		return cap == s.hwnd
+	}
 	var pt point
-	procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
+	if ok, _, _ := procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt))); ok == 0 {
+		return false
+	}
+	under, _, _ := procWindowFromPoint.Call(uintptr(uint32(pt.X)) | uintptr(uint32(pt.Y))<<32)
 	procScreenToClient.Call(s.hwnd, uintptr(unsafe.Pointer(&pt)))
 	var r rect
 	procGetClientRect.Call(s.hwnd, uintptr(unsafe.Pointer(&r)))
-	if pt.X >= r.Left && pt.Y >= r.Top && pt.X < r.Right && pt.Y < r.Bottom {
-		procSetCursor.Call(cursorHandle(c))
+	return s.canApplyCursor(0, under, pt, r)
+}
+
+// canApplyCursor reports whether the surface may write the OS cursor given the
+// thread's capture window, the window under the pointer, the pointer in client
+// coordinates, and the surface's client rectangle.
+func (s *surface) canApplyCursor(capture, under uintptr, pt point, client rect) bool {
+	if s.hwnd == 0 || s.dragSource != nil || s.w != nil && s.w.dragging {
+		return false
 	}
+	if capture != 0 {
+		return capture == s.hwnd
+	}
+	if under == 0 {
+		return false
+	}
+	if under != s.hwnd && (s.w == nil || s.w.caption == nil || under != s.w.caption.snap) {
+		return false
+	}
+	return pt.X >= client.Left && pt.Y >= client.Top && pt.X < client.Right && pt.Y < client.Bottom
 }
 
 func cursorHandle(c platform.Cursor) uintptr {

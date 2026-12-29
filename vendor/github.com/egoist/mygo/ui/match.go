@@ -373,6 +373,7 @@ func (e *engine) goWith(f, lead nodeID, ms *matchState) {
 	fm.match = fs
 	ms.src, ms.srcMS = movingRef{f, fn.gen}, fs
 	fn.lifted = true
+	e.hitDirty = true
 	// The elements left around it, held, stay while it goes.
 	for a := fn.parent; a != 0; a = e.n(a).parent {
 		if x := e.ext[a]; x != nil && x.more.motion != nil {
@@ -406,6 +407,7 @@ func (e *engine) holdForMatch(id nodeID) bool {
 		return false
 	}
 	n.flags |= flagExiting
+	e.hitDirty = true
 	e.gone(id)
 	if n.parent != 0 {
 		e.mark(n.parent, dirtyLayout|dirtyPaint|dirtyAccess)
@@ -502,6 +504,7 @@ func (e *engine) endMatch(id nodeID, m *motionState, ms *matchState) {
 	}
 	if e.n(id).lifted {
 		e.n(id).lifted = false
+		e.hitDirty = true
 		e.n(id).painted = false
 		e.markTree(id, dirtyPaint)
 	}
@@ -540,6 +543,7 @@ func (e *engine) matchStart(id nodeID, m *motionState, tr *Transition, w, h floa
 		ms.k = k
 		ms.scaled, ms.w0, ms.h0 = tr.ScaleContent, w, h
 		e.n(id).lifted = true
+		e.hitDirty = true
 	}
 	morphs := false
 	if ms.from.text != nil {
@@ -560,6 +564,7 @@ func (e *engine) matchStart(id nodeID, m *motionState, tr *Transition, w, h floa
 				fs.hide = true
 				if e.alive(ms.src.id, ms.src.gen) {
 					e.n(ms.src.id).lifted = false
+					e.hitDirty = true
 					e.n(ms.src.id).painted = false
 					e.ext[ms.src.id].more.motion.show(e.style(ms.src.id))
 					e.markTree(ms.src.id, dirtyPaint)

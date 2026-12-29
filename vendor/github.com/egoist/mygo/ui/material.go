@@ -282,7 +282,10 @@ func (p *Painter) Hovered() bool {
 	}
 	// The pointer's moves find it, as an element with OnHover.
 	n := p.e.n(p.id)
-	n.flags |= flagHovers
+	if n.flags&flagHovers == 0 {
+		n.flags |= flagHovers
+		p.e.hitDirty = true
+	}
 	return n.state&stateHover != 0
 }
 

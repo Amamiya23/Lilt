@@ -167,6 +167,8 @@ func (el Element) PassThrough[V BoolValue](v V) Element {
 func (el Element) HitTest(fn func(x, y float32, r Rect) bool) Element {
 	if id := el.node(); id != 0 {
 		el.c.e.inputOf(id).hit = fn
+		el.c.e.hasCustomHit = true
+		el.c.e.hitDirty = true
 	}
 	return el
 }

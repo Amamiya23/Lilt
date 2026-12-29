@@ -346,15 +346,19 @@ func Retry(nodes ...Node) {
 func appendRetrySources(sources []*node, n *node, seen map[*node]bool) []*node {
 	for l := n.deps; l != nil; l = l.nextDep {
 		src := l.src
-		if src.status&errored == 0 || seen[src] {
+		if src.status&errored == 0 {
 			continue
 		}
-		seen[src] = true
+		sn := src.asNode()
+		if seen[sn] {
+			continue
+		}
+		seen[sn] = true
 		switch src.kind {
 		case kindAsync:
-			sources = append(sources, src)
+			sources = append(sources, sn)
 		case kindMemo:
-			sources = appendRetrySources(sources, src, seen)
+			sources = appendRetrySources(sources, sn, seen)
 			src.flags |= dirty
 		}
 	}
@@ -874,6 +878,11 @@ func disposeNode(n *node) {
 	// What it made while running goes with it.
 	if n.inner != nil {
 		n.inner.Dispose()
+	}
+	if n.kind == kindEffect {
+		if d, ok := n.self.(effectDisposer); ok {
+			d.disposeEffect()
+		}
 	}
 }
 

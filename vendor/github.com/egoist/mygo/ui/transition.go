@@ -991,6 +991,9 @@ func (e *engine) relayout(id nodeID) {
 	for p := n.parent; p != 0; p = e.n(p).parent {
 		pn := e.n(p)
 		pn.dirty |= dirtyLayout << 16
+		if pn.dirtyKid == dirtyKidSome {
+			e.dropDirtyKids(p)
+		}
 		pn.dirtyKid = dirtyKidMany
 		pn.ipass, pn.hpass, pn.hConst = 0, 0, false
 		if e.altHeight != nil {
@@ -1370,6 +1373,7 @@ func (e *engine) startExit(id nodeID) bool {
 	n = e.n(id)
 	if n.flags&flagMoving == 0 {
 		n.flags &^= flagExiting
+		e.hitDirty = true
 		return false
 	}
 	e.gone(id)
@@ -1534,6 +1538,7 @@ func (e *engine) revive(id nodeID) {
 		return
 	}
 	n.flags &^= flagExiting
+	e.hitDirty = true
 	for c := n.first; c != 0; c = e.n(c).next {
 		e.revive(c)
 	}
@@ -1555,6 +1560,7 @@ func (e *engine) revive(id nodeID) {
 
 // gone moves the focus, the press and the hover out of id, which leaves.
 func (e *engine) gone(id nodeID) {
+	e.hitDirty = true
 	if e.focused != 0 && e.within(e.focused, id) {
 		e.setFocus(0, false)
 	}

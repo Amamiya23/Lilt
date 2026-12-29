@@ -240,7 +240,10 @@ func (el Element) Busy[V BoolValue](v V) Element {
 			el.state(platform.AccessBusy, on)
 			if on {
 				// The pointer finds it, to show its cursor.
-				e.n(id).flags |= flagHovers
+				if e.n(id).flags&flagHovers == 0 {
+					e.n(id).flags |= flagHovers
+					e.hitDirty = true
+				}
 			}
 			if e.within(e.hovered, id) {
 				e.updateCursor()
@@ -349,6 +352,11 @@ func (el Element) Value[V StringValue](v V) Element {
 //	ui.Box().Style(gauge).Draw(drawGauge).Role(ui.RoleMeter).Label("Battery").Range(0, 100, level)
 func (el Element) Range[V FloatValue](lo, hi float64, now V) Element {
 	if id := el.node(); id != 0 {
+		// Replacing a widget's reported range changes its units, so its own
+		// absolute setter no longer matches what assistive technology sends.
+		if x := el.c.e.ext[id]; x != nil {
+			x.acc.setRange = nil
+		}
 		bindFloat(now, func(v float64) {
 			if el.node() != 0 {
 				el.prop(func(a *accessProps) { a.min, a.max, a.now, a.has = lo, hi, v, a.has|propRange })

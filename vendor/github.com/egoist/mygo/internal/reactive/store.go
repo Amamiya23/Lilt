@@ -47,7 +47,7 @@ type ElementSource[T any] interface {
 
 type Store[T any] struct {
 	_ noCopy
-	n node
+	n sourceNode
 	// value is a root's value, or the item of a row of ui.ForStore over a
 	// plain list, or a part that went (detach), frozen.
 	value T
@@ -281,32 +281,32 @@ func (s *Store[T]) Update(fn func(v *T)) {
 	if StoreWrittenOutside != nil && !s.moving() && s.stale() {
 		StoreWrittenOutside()
 	}
-	Batch(func() {
-		if s.flags&storeGone != 0 {
+	enterBatch()
+	defer exitBatch()
+	if s.flags&storeGone != 0 {
+		return
+	}
+	var p *T
+	if s.elem != nil {
+		p = s.elem.ElemPtr()
+		if p == nil {
 			return
 		}
-		var p *T
-		if s.elem != nil {
-			p = s.elem.ElemPtr()
-			if p == nil {
-				return
-			}
-		} else {
-			p = s.ptr()
-		}
-		fn(p)
-		if !s.diff() && !s.moving() {
-			return
-		}
-		if s.elem != nil {
-			s.elem.ElemMoved()
-		} else if s.moved != nil {
-			s.moved()
-		}
-		if s.parent != nil {
-			s.parent.touched(s)
-		}
-	})
+	} else {
+		p = s.ptr()
+	}
+	fn(p)
+	if !s.diff() && !s.moving() {
+		return
+	}
+	if s.elem != nil {
+		s.elem.ElemMoved()
+	} else if s.moved != nil {
+		s.moved()
+	}
+	if s.parent != nil {
+		s.parent.touched(s)
+	}
 }
 
 // Set replaces the value, as an Update assigning it.

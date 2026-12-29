@@ -219,7 +219,7 @@ func (p *Painter) pushMaskLayers(id nodeID, layers []Mask, r Rect, radius float3
 	}
 	// The part of the mask under the clip.
 	src := scene.Rect{X: (rp.X - bp.X) * kx, Y: (rp.Y - bp.Y) * ky, W: rp.W * kx, H: rp.H * ky}
-	p.add(scene.Op{Kind: scene.OpPushClip, Rect: rp, Radii: p.radii(radius), Continuous: continuousCorners, Image: img, Src: src})
+	p.add(scene.Op{Kind: scene.OpPushClip, Rect: rp, Radii: p.radii(radius), Continuous: continuousCorners, ImageIdx: p.s.AddImage(img), Src: src})
 }
 
 // maskBox returns the box b of an element of style st whose border box is
@@ -386,7 +386,7 @@ func (p *Painter) pushPathClip(f *flatPath) {
 	img := p.e.clipMask(f, ox, oy, w, h)
 	r := scene.Rect{X: ox, Y: oy, W: float32(w), H: float32(h)}
 	p.clip = p.clip.Intersect(Rect{ox / p.scale, oy / p.scale, float32(w) / p.scale, float32(h) / p.scale})
-	p.add(scene.Op{Kind: scene.OpPushClip, Rect: r, Image: img, Src: scene.Rect{W: float32(w), H: float32(h)}})
+	p.add(scene.Op{Kind: scene.OpPushClip, Rect: r, ImageIdx: p.s.AddImage(img), Src: scene.Rect{W: float32(w), H: float32(h)}})
 }
 
 // pathClip is a mask a clip was cut to (Painter.ClipPath, Element.Mask),

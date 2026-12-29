@@ -160,6 +160,9 @@ type dragger struct {
 	gen   uint32
 	from  Point
 	start float32
+	// waits says a finger pressed src, which drags once held for a long
+	// press (lift).
+	waits bool
 	// active is the drag going on.
 	active *valueDrag
 	// at is where the pointer drags it, and scrolling cancels the step
@@ -265,6 +268,8 @@ func (d *dragger) source(id nodeID) *dragSource {
 
 func (d *dragger) lifts(id nodeID) bool { return d.source(id) != nil }
 
+func (d *dragger) lift() { d.waits = false }
+
 func (d *dragger) dragging() bool { return d.active != nil }
 
 // press notes the source around what the pointer pressed at p: unless an
@@ -282,6 +287,7 @@ func (d *dragger) press(p Point, button int) {
 		}
 		if s := d.source(id); s != nil {
 			d.src, d.gen, d.from, d.start = id, e.n(id).gen, p, dragStart
+			d.waits = e.byFinger && e.touch != nil
 			if s.start > 0 {
 				d.start = s.start
 			}
@@ -290,7 +296,7 @@ func (d *dragger) press(p Point, button int) {
 		if e.n(id).flags&flagTextInput != 0 {
 			return
 		}
-		if x := e.ext[id]; x != nil && x.more.onPointer != nil {
+		if x := e.ext[id]; x != nil && x.more.onPointer != nil || e.virtualRowPointer(id) != nil {
 			return
 		}
 	}
@@ -312,7 +318,7 @@ func (d *dragger) move(p Point) bool {
 		}
 		return true
 	}
-	if d.src == 0 {
+	if d.src == 0 || d.waits {
 		return false
 	}
 	if dx, dy := p.X-d.from.X, p.Y-d.from.Y; dx*dx+dy*dy < d.start*d.start {
@@ -641,6 +647,7 @@ func (d *dragger) beforePaint() {
 // taint marks id and what is inside it to paint anew, without asking for
 // a frame.
 func (e *engine) taint(id nodeID) {
+	e.paintDirty = paintDirtyMany
 	var walk func(nodeID)
 	walk = func(id nodeID) {
 		n := e.n(id)

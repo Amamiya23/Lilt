@@ -312,6 +312,9 @@ func (tb *TableElement[T, K]) header(c *Context, j int) {
 		}
 	})
 	h.OnPointer(func(ev PointerEvent) { t.headPointer(j, ev) })
+	if !col.Fixed {
+		e.touchOf(h.id).drags = panX
+	}
 	sorts := col.sortable()
 	if sorts || col.RowHeader {
 		cell := t.cellStyle(j)

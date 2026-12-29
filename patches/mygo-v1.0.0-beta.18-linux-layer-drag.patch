@@ -1,37 +1,43 @@
 diff --git a/internal/linux/layer.go b/internal/linux/layer.go
-index 1ee098e..6d40d3b 100644
+index 12836c3..c88e6d4 100644
 --- a/internal/linux/layer.go
 +++ b/internal/linux/layer.go
-@@ -194,6 +194,9 @@ func (w *window) layerPressed() {
+@@ -254,11 +254,12 @@ func (w *window) layerPressed() {
  // there, with margins from that output's top and left edges.
  func (w *window) placeLayer(x, y int) {
  	m := monitorAt(x, y)
+-	var g gdkRectangle
+-	if m != 0 {
+-		gdkMonitorGetGeometry(m, &g)
+-		gtkLayerSetMonitor(w.win, m)
 +	if m == 0 {
 +		return
-+	}
- 	var g gdkRectangle
- 	gdkMonitorGetGeometry(m, &g)
- 	gtkLayerSetMonitor(w.win, m)
-@@ -277,6 +280,17 @@ func (w *window) moveLayer(x, y float64, state uint32) bool {
- 	r := m.start
- 	if m.edge < 0 {
- 		r.X, r.Y = r.X+dx, r.Y+dy
-+		if w.opts.Panel {
-+			// Pointer coordinates are relative to the surface. Constrain a
-+			// panel to its current output in GDK's logical coordinates.
-+			monitor := monitorAt(now.X, now.Y)
-+			if monitor == 0 {
-+				return true
-+			}
-+			var bounds gdkRectangle
-+			gdkMonitorGetGeometry(monitor, &bounds)
-+			r = clampLayerDrag(r, bounds)
-+		}
- 	} else {
- 		r = layerResize(m.start, m.edge, dx, dy, m.area, w.constrain)
  	}
-@@ -290,6 +304,12 @@ func (w *window) moveLayer(x, y float64, state uint32) bool {
- 	return true
++	var g gdkRectangle
++	gdkMonitorGetGeometry(m, &g)
++	gtkLayerSetMonitor(w.win, m)
+ 	gtkLayerSetAnchor(w.win, edgeTop, true)
+ 	gtkLayerSetAnchor(w.win, edgeLeft, true)
+ 	gtkLayerSetMargin(w.win, edgeTop, int32(y)-g.Y)
+@@ -393,6 +394,16 @@ func (w *window) applyLayerRect(r platform.Rect) {
+ 		return
+ 	}
+ 	now := w.layerBounds()
++	if m.edge < 0 && w.opts.Panel {
++		// Keep the whole panel on its output for both relative and local motion.
++		monitor := monitorAt(now.X, now.Y)
++		if monitor == 0 {
++			return
++		}
++		var bounds gdkRectangle
++		gdkMonitorGetGeometry(monitor, &bounds)
++		r = clampLayerDrag(r, bounds)
++	}
+ 	if r.X != now.X || r.Y != now.Y {
+ 		w.placeLayer(r.X, r.Y)
+ 		w.h.Moved() // Wayland tells no window where it is: the move does
+@@ -702,6 +713,12 @@ func (b *Backend) ensureRelPointer(device ptr) {
+ 	relPtrDevice = wp
  }
  
 +func clampLayerDrag(r platform.Rect, bounds gdkRectangle) platform.Rect {
@@ -69,7 +75,7 @@ index 0000000..60b29a1
 +	}
 +}
 diff --git a/internal/linux/system.go b/internal/linux/system.go
-index 3c879a9..06fab23 100644
+index 2b340c9..26f84da 100644
 --- a/internal/linux/system.go
 +++ b/internal/linux/system.go
 @@ -22,6 +22,7 @@ import (

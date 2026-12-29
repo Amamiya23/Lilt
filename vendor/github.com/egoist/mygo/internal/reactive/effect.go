@@ -13,7 +13,7 @@ type Effect struct {
 // owner, it does not run.
 func NewEffect(fn func()) *Effect {
 	e := &Effect{fn: fn}
-	e.n = node{kind: kindEffect}
+	e.n.sourceNode = sourceNode{kind: kindEffect}
 	e.n.self = e
 	if adopt(&e.n) {
 		e.compute()
@@ -25,7 +25,7 @@ func NewEffect(fn func()) *Effect {
 // a flush, as a selector's, whose readers must see what it sets.
 func newPreEffect(fn func()) *Effect {
 	e := &Effect{fn: fn}
-	e.n = node{kind: kindEffect}
+	e.n.sourceNode = sourceNode{kind: kindEffect}
 	e.n.self = e
 	if adopt(&e.n) {
 		e.n.depth = -1
@@ -118,7 +118,8 @@ type Binding[T comparable] struct {
 // binding of a constant is better not made at all.
 func Bind[T comparable](read func() T, write func(T)) *Binding[T] {
 	b := &Binding[T]{read: read, write: write}
-	b.n = node{kind: kindEffect, self: b}
+	b.n.sourceNode = sourceNode{kind: kindEffect}
+	b.n.self = b
 	if adopt(&b.n) {
 		b.compute()
 	}
@@ -217,6 +218,12 @@ func ExitUntrack(s UntrackState) {
 // struct that embeds RunnerEffect to avoid allocating a closure per effect.
 type EffectRunner interface{ RunEffect() }
 
+// EffectDisposer is optionally implemented by an EffectRunner that needs
+// cleanup when its RunnerEffect is disposed, avoiding an OnCleanup closure.
+type EffectDisposer interface{ DisposeEffect() }
+
+type effectDisposer interface{ disposeEffect() }
+
 // RunnerEffect is an Effect driven by an EffectRunner interface instead of
 // a closure.
 type RunnerEffect struct {
@@ -228,9 +235,16 @@ type RunnerEffect struct {
 // now and whenever what it read changes.
 func InitRunnerEffect(e *RunnerEffect, r EffectRunner) {
 	e.run = r
-	e.n = node{kind: kindEffect, self: e}
+	e.n.sourceNode = sourceNode{kind: kindEffect}
+	e.n.self = e
 	if adopt(&e.n) {
 		e.compute()
+	}
+}
+
+func (e *RunnerEffect) disposeEffect() {
+	if d, ok := e.run.(EffectDisposer); ok {
+		d.DisposeEffect()
 	}
 }
 

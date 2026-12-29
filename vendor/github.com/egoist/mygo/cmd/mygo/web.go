@@ -37,8 +37,10 @@ const webPlatform = "js/wasm"
 func (c *Config) webBase() string { return (&url.URL{Path: c.WebBasePath}).EscapedPath() }
 
 // webPage returns the page loading the app from wasm: a spinner while it
-// loads, then its windows, which fill the page. In development, it reloads
-// as the app is rebuilt, and shows why a build failed.
+// loads, then its windows, which fill the page. A phone's keyboard shrinks
+// the page (interactive-widget), where the browser knows how, rather than
+// cover the field typed in. In development, it reloads as the app is
+// rebuilt, and shows why a build failed.
 func webPage(c *Config, wasm, icon string, dev bool, locale string) string {
 	base := c.webBase()
 	var b strings.Builder
@@ -46,7 +48,7 @@ func webPage(c *Config, wasm, icon string, dev bool, locale string) string {
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content" />
     <title>` + html.EscapeString(c.Name) + `</title>
 `)
 	if icon != "" {

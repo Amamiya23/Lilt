@@ -110,6 +110,7 @@ func Stepper(value *Signal[float64], lo, hi, step float64) Element {
 		}
 		setByUser(e, id, value, v)
 	}
+	e.x(id).accOf().setRange = set
 	el.OnKey(func(k KeyEvent) bool {
 		if k.Mods != 0 {
 			return false
@@ -313,6 +314,7 @@ func Rating(value *Signal[int], max int) Element {
 		}
 		setByUser(e, id, value, min(v, max))
 	}
+	e.x(id).accOf().setRange = func(v float64) { set(int(math.Round(v))) }
 	el.OnKey(func(k KeyEvent) bool {
 		if k.Mods != 0 {
 			return false

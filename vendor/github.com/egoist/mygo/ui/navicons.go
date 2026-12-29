@@ -1,8 +1,6 @@
 package ui
 
 import (
-	"slices"
-
 	"github.com/egoist/mygo/internal/platform"
 	"github.com/egoist/mygo/style"
 )
@@ -98,31 +96,6 @@ func (e *engine) along(id nodeID, dir navShape) navShape {
 // whether it is expanded, the page it is the current one of.
 type accessDescriber interface{ describe(n *platform.AccessNode) }
 
-// tabOrder returns the elements Tab goes through, in tree order (as
-// eachChildInOrder goes through a node's children), and
-// where those inside id start and end among them.
-func (e *engine) tabOrder(id nodeID) (order []nodeID, start, end int) {
-	var walk func(nodeID)
-	walk = func(n nodeID) {
-		nd := e.n(n)
-		if nd.flags&flagHidden != 0 || len(e.inertRoots) > 0 && slices.Contains(e.inertRoots, n) {
-			return
-		}
-		if n == id {
-			start = len(order)
-		}
-		if n != id && nd.flags&(flagFocusable|flagTextInput) != 0 && nd.flags&flagDisabled == 0 && (e.skipTab == nil || !e.skipTab(n)) {
-			order = append(order, n)
-		}
-		e.eachChildInOrder(n, walk)
-		if n == id {
-			end = len(order)
-		}
-	}
-	walk(e.root)
-	return order, start, end
-}
-
 // skipsTab reports whether Tab passes over id: a member of a group that
 // is one stop of Tab (nodeExt.rove) other than the one Tab stops at.
 func (e *engine) skipsTab(id nodeID) bool {
@@ -193,7 +166,10 @@ func (e *engine) roving(id nodeID) []nodeID {
 // focusPast moves the focus from inside id to the element Tab reaches
 // after id, or before it going back: a group that is one stop of Tab.
 func (e *engine) focusPast(id nodeID, back bool) {
-	order, start, end := e.tabOrder(id)
+	order, start, end, ok := e.focusOrderSpan(id)
+	if !ok {
+		return
+	}
 	n := len(order) - (end - start)
 	if n <= 0 {
 		return
@@ -203,8 +179,7 @@ func (e *engine) focusPast(id nodeID, back bool) {
 		to = start - 1
 	}
 	to = (to + len(order)) % len(order)
-	e.setFocus(order[to], true)
-	e.reveal(order[to])
+	e.focusTab(order[to], back)
 }
 
 // eachShown calls fn with id and the elements inside it, in tree order,

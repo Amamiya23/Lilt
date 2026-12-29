@@ -224,6 +224,24 @@ class WebWindow(context: Context, c: CreateWindowCall) : HostWindow(context, c.i
         }
     }
 
+    /** Whether the page is paused, as the surface holding it hides it. */
+    var paused = false
+        set(on) {
+            if (on == field) return
+            field = on
+            if (on) web.onPause() else web.onResume()
+        }
+
+    /**
+     * The page moved to a new Activity, where at times it would stay blank
+     * until it was touched: paused and resumed at once, it draws again.
+     */
+    fun activityChanged() {
+        if (paused) return
+        web.onPause()
+        web.onResume()
+    }
+
     fun load(url: String) {
         web.loadUrl(url)
     }

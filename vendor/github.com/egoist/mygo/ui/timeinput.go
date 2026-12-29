@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -139,6 +140,18 @@ func TimeInput(tm *Signal[time.Time]) Element {
 					// A finger types the digits on an on-screen keyboard's.
 					digits = &digitsEditor{e: e}
 					e.x(seg.id).widget = digits
+					e.x(seg.id).accOf().setRange = func(v float64) {
+						st.typed = ""
+						t, n := tm.Peek(), int(math.Round(v))
+						switch {
+						case k == 1:
+							set(t.Hour(), n)
+						case tf.twelve:
+							set(t.Hour()/12*12+n%12, t.Minute())
+						default:
+							set(n, t.Minute())
+						}
+					}
 				}
 				seg.OnFocus(func(in bool) {
 					st.typed = ""

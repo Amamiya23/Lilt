@@ -162,7 +162,7 @@ func (tn *textNode) paintBlurred(p *Painter, l *text.Layout, x, y float32, ts *t
 	st.img.Changed()
 	p.s.Canvases = append(p.s.Canvases, st.img)
 	e.stats.Layers++
-	p.add(scene.Op{Kind: scene.OpImage, Rect: scene.Rect{X: lx, Y: ly, W: float32(w), H: float32(h)}, Image: st.img,
+	p.add(scene.Op{Kind: scene.OpImage, Rect: scene.Rect{X: lx, Y: ly, W: float32(w), H: float32(h)}, ImageIdx: p.s.AddImage(st.img),
 		Src: scene.Rect{W: float32(w), H: float32(h)}, Blur: blur * s})
 	return true
 }

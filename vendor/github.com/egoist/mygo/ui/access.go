@@ -1,7 +1,9 @@
 package ui
 
 import (
+	"math"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/internal/l10n"
@@ -170,17 +172,15 @@ func (e *engine) accessTreeIn(t *platform.AccessTree, tell bool) {
 	// disabled, scrolled that a scroll container holds it, and inText
 	// that it is inside a text, in its lines (inline.go): the text reads
 	// its words, which it then does not again.
-	// shown notes what of box shows inside clip, for node i, and says
-	// whether none of it shows though it has room, as a row a list made
-	// past its edges (AccessOffscreen).
+	// shown notes what of box shows inside clip as node i's Visible, and
+	// says whether none of it shows though it has room, as a row a list
+	// made past its edges (AccessOffscreen).
 	shown := func(i int, box, clip Rect) bool {
 		v := box.Intersect(clip)
 		if v.Empty() {
 			v = Rect{box.X, box.Y, 0, 0}
 		}
-		if e.accessShown != nil {
-			*e.accessShown = append((*e.accessShown)[:i], e.windowRect(v))
-		}
+		t.Nodes[i].Visible = rectF(v)
 		return v.Empty() && !box.Empty()
 	}
 	// clip is what the window shows of the content around the node: the
@@ -255,6 +255,13 @@ func (e *engine) accessTreeIn(t *platform.AccessTree, tell bool) {
 				an.Min, an.Max, an.Now = x.acc.min, x.acc.max, x.acc.now
 				an.Description = x.acc.desc
 				an.PosInSet, an.SetSize, an.Level = x.acc.posInSet, x.acc.setSize, x.acc.level
+				if an.PosInSet == 0 && an.SetSize == 0 && n.parent != 0 && e.n(n.parent).flags&flagVirtual != 0 {
+					if px := e.ext[n.parent]; px != nil {
+						if rp, ok := px.scroll.virt.(virtualRowHost); ok {
+							an.PosInSet, an.SetSize = rp.rowPosition(id)
+						}
+					}
+				}
 				an.States |= x.states
 				if (x.role == platform.RoleTab || x.role == platform.RoleTreeItem) && !e.focusesAsRow(id) {
 					// A tab or an item of a tree told it is selected
@@ -581,7 +588,7 @@ func (e *engine) accessActions(id nodeID, an *platform.AccessNode, scrolled bool
 		a |= platform.ActionExpand
 	}
 	if x := e.ext[id]; x != nil {
-		if _, ok := x.widget.(accessEditor); ok {
+		if _, ok := x.widget.(accessEditor); ok || x.acc.setRange != nil {
 			a |= platform.ActionSetValue
 		}
 	}
@@ -970,6 +977,17 @@ func (e *engine) accessAction(ev platform.SurfaceEvent) {
 			e.handle(func() { ed.accessEdit(ev) })
 		}
 	case platform.AccessSetValue, platform.AccessInsertText:
+		if x != nil && x.acc.setRange != nil {
+			if ev.Action != platform.AccessSetValue {
+				return
+			}
+			// The bounds may have changed since the platform read them.
+			v, err := strconv.ParseFloat(ev.Text, 64)
+			if err == nil && v >= x.acc.min && v <= x.acc.max && !math.IsInf(v, 0) {
+				e.handle(func() { x.acc.setRange(v) })
+			}
+			return
+		}
 		if ed == nil {
 			e.activate(id)
 			return
@@ -977,19 +995,32 @@ func (e *engine) accessAction(ev platform.SurfaceEvent) {
 		e.setFocus(id, true)
 		e.handle(func() { ed.accessEdit(ev) })
 	default:
-		if x != nil && x.onClick == nil && x.more.onPointer != nil && !e.disabledIn(id, 0) {
-			// What takes clicks only as pointer events, as a row of a
-			// collection, is clicked in its middle, as platforms press a
-			// control of their own.
-			r := e.absRect(id)
-			ev := PointerEvent{Kind: PointerPress, X: n.w / 2, Y: n.h / 2, Window: Point{r.X + r.W/2, r.Y + r.H/2}, Clicks: 1, Pressure: 0.5}
+		if x != nil && x.onClick == nil && !e.disabledIn(id, 0) {
 			fn := x.more.onPointer
-			e.handle(func() {
-				fn(ev)
-				ev.Kind, ev.Pressure = PointerRelease, 0
-				fn(ev)
-			})
-			return
+			rp := e.virtualRowPointer(id)
+			if fn != nil || rp != nil {
+				// What takes clicks only as pointer events, as a row of a
+				// collection, is clicked in its middle, as platforms press a
+				// control of their own.
+				r := e.absRect(id)
+				ev := PointerEvent{Kind: PointerPress, X: n.w / 2, Y: n.h / 2, Window: Point{r.X + r.W/2, r.Y + r.H/2}, Clicks: 1, Pressure: 0.5}
+				e.handle(func() {
+					if fn != nil {
+						fn(ev)
+					}
+					if rp != nil {
+						rp.rowPointer(id, ev)
+					}
+					ev.Kind, ev.Pressure = PointerRelease, 0
+					if fn != nil {
+						fn(ev)
+					}
+					if rp != nil {
+						rp.rowPointer(id, ev)
+					}
+				})
+				return
+			}
 		}
 		if !e.activate(id) && n.flags&(flagFocusable|flagTextInput) != 0 {
 			e.setFocus(id, true)
@@ -1038,8 +1069,8 @@ func sameAccess(a, b *platform.AccessTree) bool {
 // sameAccessNode reports whether nodes a and b are the same, field by
 // field (TestSameAccessNodeFields checks it compares every one).
 func sameAccessNode(a, b *platform.AccessNode) bool {
-	return a.ID == b.ID && a.Parent == b.Parent && a.Role == b.Role && a.Label == b.Label && a.Value == b.Value &&
-		a.Bounds == b.Bounds && a.States == b.States && a.Min == b.Min && a.Max == b.Max && a.Now == b.Now && a.Step == b.Step &&
+	return a.ID == b.ID && a.Parent == b.Parent && a.Role == b.Role && a.Label == b.Label && a.Value == b.Value && a.ValueStart == b.ValueStart &&
+		a.Bounds == b.Bounds && a.Visible == b.Visible && a.States == b.States && a.Min == b.Min && a.Max == b.Max && a.Now == b.Now && a.Step == b.Step &&
 		a.SelStart == b.SelStart && a.SelEnd == b.SelEnd && a.Placeholder == b.Placeholder && a.Description == b.Description &&
 		a.KeyShortcuts == b.KeyShortcuts && a.Level == b.Level && a.Current == b.Current && a.AutoComplete == b.AutoComplete &&
 		a.PosInSet == b.PosInSet && a.SetSize == b.SetSize && a.RowCount == b.RowCount && a.ColCount == b.ColCount &&

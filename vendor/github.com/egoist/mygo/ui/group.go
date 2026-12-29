@@ -20,22 +20,24 @@ import "github.com/egoist/mygo/internal/scene"
 // groupMark is how much of the scene there was as an element faded as a
 // group began to paint, to take back what it painted.
 type groupMark struct {
-	ops, glyphs, stops, effects, words, wide int
-	canvases, topCanvases                    int
+	ops, glyphs, glyphTransforms, images, stops, effects, words, wide int
+	canvases, topCanvases                                             int
 }
 
 // groupMark returns where the scene is.
 func (p *Painter) groupMark() groupMark {
 	s, top := p.s, p.topScene()
 	return groupMark{
-		ops:         len(s.Ops),
-		glyphs:      len(s.Glyphs),
-		stops:       len(s.Stops),
-		effects:     len(s.Effects),
-		words:       len(s.Words),
-		wide:        len(s.Wide),
-		canvases:    len(s.Canvases),
-		topCanvases: len(top.Canvases),
+		ops:             len(s.Ops),
+		glyphs:          len(s.Glyphs),
+		glyphTransforms: len(s.GlyphTransforms),
+		images:          len(s.Images),
+		stops:           len(s.Stops),
+		effects:         len(s.Effects),
+		words:           len(s.Words),
+		wide:            len(s.Wide),
+		canvases:        len(s.Canvases),
+		topCanvases:     len(top.Canvases),
 	}
 }
 
@@ -144,7 +146,11 @@ func (p *Painter) checkGroup(id nodeID, x, y float32, m groupMark) bool {
 	st.apart = false
 	// The layer's op, drawn in place of what it painted flat.
 	op := s.Ops[end.ops]
+	img := s.ImageOf(&op)
 	p.takeBack(m, end)
+	if img != nil {
+		op.ImageIdx = s.AddImage(img)
+	}
 	s.Ops = append(s.Ops, op)
 	return true
 }
@@ -154,9 +160,9 @@ func (p *Painter) checkGroup(id nodeID, x, y float32, m groupMark) bool {
 func (p *Painter) takeBack(m, end groupMark) {
 	s := p.s
 	// What is taken back keeps no image or canvas alive.
-	clear(s.Ops[m.ops:])
+	clear(s.Images[m.images:])
 	clear(s.Effects[m.effects:])
-	s.Ops, s.Glyphs, s.Stops = s.Ops[:m.ops], s.Glyphs[:m.glyphs], s.Stops[:m.stops]
+	s.Ops, s.Glyphs, s.GlyphTransforms, s.Images, s.Stops = s.Ops[:m.ops], s.Glyphs[:m.glyphs], s.GlyphTransforms[:m.glyphTransforms], s.Images[:m.images], s.Stops[:m.stops]
 	s.Effects, s.Words, s.Wide = s.Effects[:m.effects], s.Words[:m.words], s.Wide[:m.wide]
 	s.Unkeep(int32(m.ops))
 	s.Canvases = dropCanvases(s.Canvases, m.canvases, end.canvases)
@@ -282,8 +288,8 @@ func glyphBounds(s *scene.Scene, op *scene.Op) scene.Rect {
 	for _, g := range s.Glyphs[op.Start:op.End] {
 		// The GPU's renderers draw the bitmap's own size.
 		r := scene.Rect{X: g.X, Y: g.Y, W: max(g.W, float32(g.UW)), H: max(g.H, float32(g.VH))}
-		if g.Transform.Set {
-			r = g.Transform.Bounds(r)
+		if gm := s.GlyphTransform(&g); gm.Set {
+			r = gm.Bounds(r)
 		}
 		r = op.Transform.Bounds(r)
 		if b.Empty() {

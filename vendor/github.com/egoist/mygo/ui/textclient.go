@@ -189,6 +189,16 @@ func (a *clientEditor) pointerOver(x, y float32) style.CursorShape {
 	return 0
 }
 
+// viewer returns the element the client is a part of, as a diff viewer
+// that of its sides (ui/editor), 0 for none: a context menu given to that
+// one replaces the client's, as it does on an editor of its own.
+func (a *clientEditor) viewer() nodeID {
+	if v, ok := a.c.(interface{ Viewer() Element }); ok {
+		return v.Viewer().node()
+	}
+	return 0
+}
+
 // The textEditor methods, for text typed as events (a Tester's Type, and
 // platforms without clients). The surface's watchers already saw them.
 
@@ -482,8 +492,8 @@ func (a *clientEditor) setSelectionOf(c TextInputClient, r platform.TextRange) b
 }
 
 // accessEdit does what assistive technology asks of the client's text,
-// as of a text input's: replace it all (AccessSetValue), type over the
-// selection (AccessInsertText), or select a range of it
+// as of a text input's: replace what it was told of it (AccessSetValue),
+// type over the selection (AccessInsertText), or select a range of it
 // (AccessSelectText) where the client moves its selection.
 func (a *clientEditor) accessEdit(ev platform.SurfaceEvent) {
 	c := a.client()
@@ -492,8 +502,17 @@ func (a *clientEditor) accessEdit(ev platform.SurfaceEvent) {
 	}
 	switch ev.Action {
 	case platform.AccessSetValue:
-		_, all := c.TextForRange(TextInputRange{End: int(^uint(0) >> 1)})
-		c.ReplaceText(&all, ev.Text)
+		if _, marked := c.MarkedRange(); marked {
+			// AccessText tells the text without what is composed.
+			c.UnmarkText()
+		}
+		value, start := a.told()
+		text, r := c.TextForRange(TextInputRange{Start: start, End: start + UTF16Len(value)})
+		if start == 0 && (value == "" || text != value) {
+			// It tells something else than its text, or nothing.
+			_, r = c.TextForRange(TextInputRange{End: int(^uint(0) >> 1)})
+		}
+		c.ReplaceText(&r, ev.Text)
 	case platform.AccessInsertText:
 		c.ReplaceText(nil, ev.Text)
 	case platform.AccessSelectText:
@@ -501,7 +520,21 @@ func (a *clientEditor) accessEdit(ev platform.SurfaceEvent) {
 		if !ok {
 			return
 		}
-		set.SetTextSelection(TextInputRange{Start: max(0, ev.From), End: max(0, ev.To)})
+		value, start := a.told()
+		unit := func(i int) int { return start + UTF16Len(value[:runeOffset(value, max(0, i))]) }
+		set.SetTextSelection(TextInputRange{Start: unit(ev.From), End: unit(ev.To)})
 	}
 	a.changed()
+}
+
+// told returns the text assistive technology is told of the client's, all
+// of it or the part AccessText tells, and where it starts in the
+// client's, in UTF-16 code units.
+func (a *clientEditor) told() (value string, start int) {
+	var an platform.AccessNode
+	a.describe(&an)
+	if x := a.e.ext[a.id]; x != nil && x.acc.access != nil {
+		x.acc.access(&an)
+	}
+	return an.Value, an.ValueStart
 }

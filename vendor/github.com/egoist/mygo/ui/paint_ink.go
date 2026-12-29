@@ -229,8 +229,10 @@ func opsInk(s *scene.Scene, from int) (scene.Rect, bool) {
 			for gi := op.Start; gi < op.End; gi++ {
 				g := &s.Glyphs[gi]
 				m := op.Transform
-				if g.Transform.Set {
-					m = m.Mul(g.Transform)
+				if g.TransformIdx != 0 {
+					if gm := s.GlyphTransform(g); gm.Set {
+						m = m.Mul(gm)
+					}
 				}
 				add(scene.Rect{X: g.X, Y: g.Y, W: max(g.W, float32(g.UW)), H: max(g.H, float32(g.VH))}, m, 0)
 			}

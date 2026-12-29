@@ -3,6 +3,7 @@ package ui
 import (
 	"slices"
 	"strings"
+	"unsafe"
 
 	"github.com/egoist/mygo/internal/platform"
 	"github.com/egoist/mygo/internal/reactive"
@@ -376,6 +377,31 @@ func (el Element) Description[V StringValue](v V) Element {
 //
 //	ui.TextInput(card).Label("Card number").
 //		Invalid(func() bool { return touched.Get() && card.Get() == "" })
+type invalidBinding struct {
+	eff   reactive.RunnerEffect
+	r     *accessRel
+	src   unsafe.Pointer
+	srcK  uint8
+	last  bool
+	wrote bool
+}
+
+func bindInvalid(r *accessRel, srcK uint8, src unsafe.Pointer) {
+	b := &invalidBinding{r: r, srcK: srcK, src: src}
+	reactive.InitRunnerEffect(&b.eff, b)
+}
+
+func (b *invalidBinding) RunEffect() {
+	on := readBoolSrc(b.srcK, b.src)
+	if b.wrote && on == b.last {
+		return
+	}
+	u := reactive.EnterUntrack()
+	defer reactive.ExitUntrack(u)
+	b.r.setInvalid(invalidSet, on)
+	b.last, b.wrote = on, true
+}
+
 func (el Element) Invalid[V BoolValue](v V) Element {
 	id := el.node()
 	if id == 0 {
@@ -383,8 +409,22 @@ func (el Element) Invalid[V BoolValue](v V) Element {
 	}
 	e := el.c.e
 	r := e.relOf(e.controlOf(id))
-	bindBool(v, func(on bool) { r.setInvalid(invalidSet, on) })
+	if _, ok := any((*V)(nil)).(*bool); ok {
+		r.setInvalid(invalidSet, *(*bool)(unsafe.Pointer(&v)))
+		return el
+	}
+	bindInvalidAny(r, v)
 	return el
+}
+
+func bindInvalidAny(r *accessRel, v any) {
+	if k, p, ok := boolSrc(v); ok {
+		bindInvalid(r, k, p)
+		return
+	}
+	if !bindAsync(v, func(on bool) { r.setInvalid(invalidSet, on) }) {
+		r.setInvalid(invalidSet, anyBool(v))
+	}
 }
 
 // DescribedBy has desc, an element the view draws, as a hint below a

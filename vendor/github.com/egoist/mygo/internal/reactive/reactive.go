@@ -33,6 +33,7 @@ package reactive
 import (
 	"fmt"
 	"sync/atomic"
+	"unsafe"
 )
 
 type flags uint8
@@ -47,6 +48,11 @@ const (
 	running
 	// disposed says the node is gone: nothing marks, runs or links it.
 	disposed
+	// hasUnwatched says the source has a callback in rt.unwatched.
+	hasUnwatched
+	// cmpEqual says a Signal, Memo or Watch compares values with == without
+	// allocating a per-instance equal closure.
+	cmpEqual
 )
 
 // status is the state of a node's value, and of its runs, that reads
@@ -94,12 +100,36 @@ const (
 	kindAsync
 )
 
-// node is what every signal, memo and effect has: as a source, its version
-// and subscribers; as a reader, its dependencies. Pointer fields are
-// grouped first so GC stops scanning after ptrdata (80 bytes of 128).
-type node struct {
-	// subs and subsTail list the links of readers of the node.
+// sourceNode is the lightweight reactive source embedded by Signal, Store,
+// Async's auxiliary signals, and at offset 0 of node (Memo/Async). Pointer
+// fields sit first so GC stops scanning after ptrdata (16 bytes of 32).
+type sourceNode struct {
+	// subs and subsTail list the links of readers of the source.
 	subs, subsTail *link
+	// version changes whenever the value a source gives changes.
+	version uint64
+	kind    kind
+	flags   flags
+	status  status
+}
+
+// asNode converts a kindMemo or kindAsync sourceNode embedded at offset 0
+// of a node back to its enclosing *node.
+func (s *sourceNode) asNode() *node { return (*node)(unsafe.Pointer(s)) }
+
+// setUnwatched registers fn to run when the last subscriber stops reading s.
+func (s *sourceNode) setUnwatched(fn func()) {
+	if rt.unwatched == nil {
+		rt.unwatched = map[*sourceNode]func(){}
+	}
+	rt.unwatched[s] = fn
+	s.flags |= hasUnwatched
+}
+
+// node is what every memo, effect and Async's main source has: a sourceNode
+// at offset 0 followed by observer fields. Fits in 128 bytes.
+type node struct {
+	sourceNode
 	// deps lists the links to the sources the node read in its last run,
 	// in the order it read them; depsTail is the last one it has read so
 	// far in this run, while it runs.
@@ -116,12 +146,7 @@ type node struct {
 	inner *Owner
 	// nextQ links the queue the node waits in.
 	nextQ *node
-	// unwatched runs as the last reader of a signal stops reading it, as
-	// a selector's entry then goes.
-	unwatched func()
 
-	// version changes whenever the value a source gives changes.
-	version uint64
 	// run identifies the node's current or last run, which the links it
 	// read through record.
 	run uint64
@@ -137,10 +162,10 @@ type node struct {
 	// stop effects that keep waking each other.
 	flushID uint32
 	reruns  uint32
-	kind    kind
-	flags   flags
-	status  status
 }
+
+// Ensure sourceNode sits at offset 0 of node so asNode() is valid.
+const _ = -int(unsafe.Offsetof(node{}.sourceNode))
 
 // computer is a memo or an effect.
 type computer interface{ compute() bool }
@@ -148,7 +173,8 @@ type computer interface{ compute() bool }
 // link is one edge from a reader to a source it read. Pointer fields are
 // grouped first so GC stops scanning after the pointers.
 type link struct {
-	src, obs         *node
+	src              *sourceNode
+	obs              *node
 	prevSub, nextSub *link // in src.subs
 	nextDep          *link // in obs.deps
 	// version is the version of src that obs last saw.
@@ -199,8 +225,9 @@ type runtime struct {
 	stats      Stats
 	// errs are the errors of the nodes that hold one (errored); caught
 	// is the one a memo's run stopped at last.
-	errs   map[*node]*AsyncError
-	caught *AsyncError
+	errs      map[*node]*AsyncError
+	unwatched map[*sourceNode]func()
+	caught    *AsyncError
 	// out is the value outside the graph it follows, if any (Outside),
 	// outReads the count of its reads, and outTaken the reads runs took.
 	out      *outside
@@ -259,7 +286,7 @@ var WriteInOwnedScope func()
 func inOwned() bool { return rt.owned || rt.observer != nil }
 
 // checkWrite reports a write of n in an owned scope, unless n allows it.
-func checkWrite(n *node) {
+func checkWrite(n *sourceNode) {
 	if n.status&writable == 0 && WriteInOwnedScope != nil {
 		WriteInOwnedScope()
 	}
@@ -294,7 +321,7 @@ func offMain(write bool) bool {
 func Tracking() bool { return rt.observer != nil }
 
 // track subscribes the running reader to src.
-func track(src *node) {
+func track(src *sourceNode) {
 	obs := rt.observer
 	if obs == nil {
 		if offMain(false) {
@@ -491,8 +518,12 @@ func (r *runtime) unsubscribe(l *link) {
 	} else {
 		*l = link{}
 	}
-	if src.subs == nil && src.unwatched != nil {
-		src.unwatched()
+	if src.subs == nil && src.flags&hasUnwatched != 0 {
+		if fn := r.unwatched[src]; fn != nil {
+			delete(r.unwatched, src)
+			src.flags &^= hasUnwatched
+			fn()
+		}
 	}
 	if len(failedMemos) > 0 && src.kind == kindMemo {
 		settleUnread()
@@ -664,7 +695,7 @@ func refresh(m *node) {
 				// threw stays if this panics, as m's readers then fail.
 				was := m.status & threw
 				m.status |= threw
-				refresh(l.src)
+				refresh(l.src.asNode())
 				m.status = m.status&^threw | was
 			}
 			if l.version != l.src.version {
@@ -702,7 +733,7 @@ func refreshCaught(m *node) {
 }
 
 // changed is called after a signal's value changed.
-func changed(src *node) {
+func changed(src *sourceNode) {
 	offMain(true)
 	src.version++
 	rt.epoch++
@@ -714,20 +745,24 @@ func changed(src *node) {
 	}
 }
 
+func enterBatch() { rt.batch++ }
+
+func exitBatch() {
+	rt.batch--
+	if rt.batch == 0 && rt.computing == 0 {
+		flush()
+	}
+	if DisposedMemoDiagnostics && (gone.memos != nil || gone.revived != nil) {
+		settleGone()
+	}
+}
+
 // Batch runs fn and then the effects its writes woke, once each. Event
 // handlers batch already (Handle); it is for the graph's own writes of
 // several signals at once.
 func Batch(fn func()) {
-	rt.batch++
-	defer func() {
-		rt.batch--
-		if rt.batch == 0 && rt.computing == 0 {
-			flush()
-		}
-		if DisposedMemoDiagnostics && (gone.memos != nil || gone.revived != nil) {
-			settleGone()
-		}
-	}()
+	enterBatch()
+	defer exitBatch()
 	fn()
 }
 

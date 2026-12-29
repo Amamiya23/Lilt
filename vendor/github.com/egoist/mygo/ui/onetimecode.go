@@ -66,9 +66,11 @@ type codeInput struct {
 	was      int
 	whole    bool
 	locale   string
-	// glyphs are the characters laid out in glyphStyle, kept.
+	// glyphs are the characters laid out in glyphStyle, in the text
+	// system's generation glyphGen, kept.
 	glyphs     map[rune]*text.Layout
 	glyphStyle text.Style
+	glyphGen   uint64
 }
 
 // OneTimeCodeInput returns a field of boxes for a one-time code, as a
@@ -389,8 +391,8 @@ func (o *codeInput) measure(maxW, maxH float32) (float32, float32) {
 
 // glyph returns the layout of r in the style ts, kept.
 func (o *codeInput) glyph(r rune, ts text.Style) *text.Layout {
-	if ts != o.glyphStyle || o.glyphs == nil {
-		o.glyphs, o.glyphStyle = map[rune]*text.Layout{}, ts
+	if gen := o.e.text.Generation(); ts != o.glyphStyle || gen != o.glyphGen || o.glyphs == nil {
+		o.glyphs, o.glyphStyle, o.glyphGen = map[rune]*text.Layout{}, ts, gen
 	}
 	l := o.glyphs[r]
 	if l == nil {

@@ -214,7 +214,7 @@ class SurfaceWindow(context: Context, id: Long) : HostWindow(context, id) {
             clip.visibility = if (on) View.VISIBLE else View.GONE
             val w = window as? WebWindow ?: return
             if (!w.throttles) return
-            if (on) w.web.onResume() else w.web.onPause()
+            w.paused = !on
         }
     }
 
@@ -484,7 +484,7 @@ class SurfaceWindow(context: Context, id: Long) : HostWindow(context, id) {
         val focusChanged = next != inputFocus
         inputFocus = next
         nodes = null
-        surface.sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
+        sendContentChanged()
         if (focusChanged && inputFocus != View.NO_ID) {
             sendVirtual(inputFocus, AccessibilityEvent.TYPE_VIEW_FOCUSED)
         }
@@ -1062,11 +1062,23 @@ class SurfaceWindow(context: Context, id: Long) : HostWindow(context, id) {
         if (prev != View.NO_ID) sendVirtual(prev, AccessibilityEvent.TYPE_VIEW_HOVER_EXIT)
     }
 
-    private fun sendVirtual(id: Int, type: Int) {
-        if (accessibilityManager()?.isEnabled != true) return
+    private fun newAccessibilityEvent(type: Int): AccessibilityEvent {
         // The constructor with a type is API 30, obtain what came before.
         @Suppress("DEPRECATION")
-        val e = if (android.os.Build.VERSION.SDK_INT >= 30) AccessibilityEvent(type) else AccessibilityEvent.obtain(type)
+        return if (android.os.Build.VERSION.SDK_INT >= 30) AccessibilityEvent(type) else AccessibilityEvent.obtain(type)
+    }
+
+    private fun sendContentChanged() {
+        notifyAccessibilityContentChanged(accessibilityManager()?.isEnabled == true) { eventType, changeTypes ->
+            val e = newAccessibilityEvent(eventType)
+            e.contentChangeTypes = changeTypes
+            surface.sendAccessibilityEventUnchecked(e)
+        }
+    }
+
+    private fun sendVirtual(id: Int, type: Int) {
+        if (accessibilityManager()?.isEnabled != true) return
+        val e = newAccessibilityEvent(type)
         e.packageName = context.packageName
         val n = nodes?.firstOrNull { it.id.toInt() == id }
         e.className = n?.className ?: surface.javaClass.name
@@ -1233,6 +1245,20 @@ class SurfaceWindow(context: Context, id: Long) : HostWindow(context, id) {
             KeyEvent.KEYCODE_DPAD_CENTER to "Enter",
         )
     }
+}
+
+/**
+ * Dispatches a window-content-changed accessibility event with
+ * [AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE] when accessibility is
+ * enabled, so Android's AccessibilityCache clears cached virtual descendants
+ * under the surface instead of refreshing only the host node.
+ */
+internal inline fun notifyAccessibilityContentChanged(
+    enabled: Boolean,
+    send: (eventType: Int, changeTypes: Int) -> Unit,
+) {
+    if (!enabled) return
+    send(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE)
 }
 
 /** An element of native UI, as Go encodes it (AccessibilityTree). */

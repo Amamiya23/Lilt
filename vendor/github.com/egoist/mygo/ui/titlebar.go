@@ -100,6 +100,7 @@ func (el Element) DragWindow() Element {
 	if id := el.node(); id != 0 {
 		e := el.c.e
 		e.n(id).flags |= flagDragWindow
+		e.hitDirty = true
 		e.windowControls()
 	}
 	return el

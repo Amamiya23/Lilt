@@ -154,6 +154,9 @@ func (e *engine) flowFrom(c, p nodeID, commit bool) nodeID {
 			c = e.after(c, p)
 		case n.kind == kindGroup:
 			if commit {
+				if n.dirtyKid == dirtyKidSome {
+					e.dropDirtyKids(c)
+				}
 				n.dirty &^= dirtyLayout | dirtyLayout<<16
 				n.dirtyKid = 0
 			}
@@ -348,6 +351,9 @@ func (e *engine) arrange(id nodeID, w, h float32) {
 		}
 		n = &e.nodes[id]
 	}
+	if n.dirtyKid == dirtyKidSome {
+		e.dropDirtyKids(id)
+	}
 	n.dirty &^= dirtyLayout | dirtyLayout<<16
 	n.dirtyKid = 0
 	if n.kind == kindText {
@@ -430,7 +436,12 @@ func (e *engine) arrange(id nodeID, w, h float32) {
 			}
 		} else if m.flags&lmRow != 0 {
 			if iw < inf && ih < inf {
-				_, _, ov, ok = e.fastRow(id, m, align, justify, iw, ih, l, t, w, h, oofStart)
+				if justify == 0 || justify == style.Start {
+					_, _, ov, ok = e.fastSimpleRow(id, m, align, iw, ih, l, t, w, h)
+				}
+				if !ok {
+					_, _, ov, ok = e.fastRow(id, m, align, justify, iw, ih, l, t, w, h, oofStart)
+				}
 			}
 		} else if iw < inf && ih < inf {
 			_, _, ov, ok = e.fastCol(id, m, align, justify, iw, ih, l, t, w, h, oofStart)
@@ -845,6 +856,9 @@ func (e *engine) relaid(id nodeID) {
 			break
 		}
 		if pn.kind != kindGroup {
+			if pn.dirtyKid == dirtyKidSome {
+				e.dropDirtyKids(p)
+			}
 			pn.dirty |= dirtyLayout << 16
 			pn.dirtyKid = dirtyKidMany
 		}

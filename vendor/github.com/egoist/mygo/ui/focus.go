@@ -45,6 +45,7 @@ func (el Element) TabStop(stop bool) Element {
 	if id := el.node(); id != 0 {
 		e := el.c.e
 		e.n(id).flags |= flagFocusable
+		e.hitDirty = true
 		e.x(id).noTab = !stop
 		if !stop {
 			e.skipTab = e.skipsTab
@@ -184,8 +185,12 @@ func (e *engine) focusGroupKey(k KeyEvent) bool {
 	default:
 		return false
 	}
-	e.setFocus(members[to], true)
-	e.reveal(members[to])
+	target := members[to]
+	targetGen := e.n(target).gen
+	e.setFocus(target, true)
+	if e.focused == target && e.alive(target, targetGen) {
+		e.reveal(target)
+	}
 	return true
 }
 
@@ -216,6 +221,7 @@ func (el Element) FocusBind[T comparable](sig *Signal[T], value T) Element {
 	}
 	e := el.c.e
 	e.n(id).flags |= flagFocusable
+	e.hitDirty = true
 	b := focusBindingOf(e, sig)
 	for _, m := range b.members {
 		// One a Dynamic making its elements anew replaces is still bound

@@ -1,7 +1,6 @@
 package mygo
 
 import (
-	"os"
 	"strings"
 
 	"github.com/egoist/mygo/internal/platform"
@@ -206,11 +205,7 @@ func (d DialogModule) SaveCopy(path, name string) (string, error) {
 	if err != nil || to == "" {
 		return "", err
 	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return "", err
-	}
-	if err := os.WriteFile(to, data, 0o644); err != nil {
+	if err := copyFile(path, to); err != nil {
 		return "", err
 	}
 	return to, nil

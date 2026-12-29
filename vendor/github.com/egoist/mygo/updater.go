@@ -412,12 +412,16 @@ func installAppImage(ctx context.Context, get update.Getter, m update.Manifest, 
 		return err
 	}
 	prev := previousDir(target)
-	if err := os.RemoveAll(prev); err != nil {
-		return err
+	running := keepsVersion(prev, current)
+	kept := running
+	if !running {
+		if err := os.RemoveAll(prev); err != nil {
+			return err
+		}
+		kept = keepPreviousAppImage(prev, target)
 	}
-	kept := keepPreviousAppImage(prev, target)
 	if err := os.Rename(path, target); err != nil {
-		if kept {
+		if kept && !running {
 			_ = os.RemoveAll(prev)
 		}
 		return err
@@ -450,10 +454,13 @@ func installUpdate(ctx context.Context, get update.Getter, m update.Manifest, ke
 	unpacked := filepath.Join(work, "app")
 	swap := func(dir, target string) error {
 		prev := previousDir(target)
-		if err := os.RemoveAll(prev); err != nil {
+		keep := prev
+		if keepsVersion(prev, current) {
+			keep = "" // for the version installed since, which never started
+		} else if err := os.RemoveAll(prev); err != nil {
 			return err
 		}
-		if err := swapFiles(dir, target, prev); err != nil {
+		if err := swapFiles(dir, target, keep); err != nil {
 			return err
 		}
 		markPrevious(prev, m.Version, current)

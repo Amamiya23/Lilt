@@ -155,8 +155,12 @@ func (e *engine) dimDisabled(id nodeID, r uint32) uint32 {
 // FocusRingWidth wide and FocusRingOffset outside r, or with the offset
 // and the color the element sets (FocusRingOffset, FocusRingColor). A
 // widget that turned its own ring off (FocusRing(false)) draws it so
-// while FocusVisible.
+// while FocusVisible. As every focus ring, it does not show while the
+// window is not drawn active (Context.WindowActive).
 func (p *Painter) FocusRing(r Rect, radius float32) {
+	if p.e.inactive {
+		return
+	}
 	p.ringAround(p.id, r, [4]float32{radius, radius, radius, radius})
 }
 
@@ -210,7 +214,7 @@ func (p *Painter) ringAround(id nodeID, r Rect, radii [4]float32) {
 // keyboard focus: owner turns its own ring off (FocusRing(false)), and
 // the part repaints as owner's FocusVisible changes.
 func (p *Painter) partRing(owner nodeID, r Rect, radius float32) {
-	if e := p.e; e.focused == owner && e.focusVisible {
+	if e := p.e; e.focused == owner && e.focusVisible && !e.inactive {
 		p.ringAround(owner, r, [4]float32{radius, radius, radius, radius})
 	}
 }

@@ -85,8 +85,8 @@ type app struct {
 	viewChanges         *ui.Signal[uint64]
 	pageChanges         uint64
 	artChanges          *ui.Signal[uint64]
-	commentsChanges     *ui.Signal[uint64]
-	membershipChanges   *ui.Signal[uint64]
+	commentsChanges     ui.Signal[uint64]
+	membershipChanges   ui.Signal[uint64]
 	volumeChanges       *ui.Signal[float64]
 	win                 *mygo.Window
 	mainHidden          bool
@@ -435,29 +435,19 @@ func (a *app) pruneDownloadProgressSignals() {
 }
 
 func (a *app) commentsRevision() uint64 {
-	if a.commentsChanges == nil {
-		a.commentsChanges = ui.NewSignal(uint64(0))
-	}
 	return a.commentsChanges.Get()
 }
 
 func (a *app) refreshComments() {
-	if a.commentsChanges != nil {
-		a.commentsChanges.Set(a.commentsChanges.Peek() + 1)
-	}
+	a.commentsChanges.Set(a.commentsChanges.Peek() + 1)
 }
 
 func (a *app) membershipRevision() uint64 {
-	if a.membershipChanges == nil {
-		a.membershipChanges = ui.NewSignal(uint64(0))
-	}
 	return a.membershipChanges.Get()
 }
 
 func (a *app) refreshMembership() {
-	if a.membershipChanges != nil {
-		a.membershipChanges.Set(a.membershipChanges.Peek() + 1)
-	}
+	a.membershipChanges.Set(a.membershipChanges.Peek() + 1)
 }
 
 func (a *app) action(fn func()) func() {
