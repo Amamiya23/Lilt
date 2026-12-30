@@ -3,7 +3,7 @@ package app
 import (
 	"crypto/sha256"
 	"encoding/json"
-	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -21,10 +21,7 @@ import (
 
 const recentLimit = 200
 
-type recentPlay struct {
-	Track    qqmusic.Track `json:"track"`
-	PlayedAt time.Time     `json:"playedAt"`
-}
+type recentPlay = qqmusic.RecentSong
 
 func recentPath() (string, error) {
 	dir, err := mygo.App.Path(mygo.PathUserData)
@@ -91,69 +88,12 @@ func (a *app) recordRecent(tr qqmusic.Track) {
 	if key == "" {
 		return
 	}
-	next := make([]recentPlay, 0, min(len(a.recent)+1, recentLimit))
-	next = append(next, recentPlay{Track: tr, PlayedAt: time.Now()})
-	for _, entry := range a.recent {
-		if recentTrackKey(&entry.Track) == key {
-			continue
-		}
-		if len(next) >= recentLimit {
-			break
-		}
-		next = append(next, entry)
-	}
-	a.recent = next
+	a.setLocalRecent(mergeRecent([]recentPlay{{Track: tr, PlayedAt: time.Now()}}, a.localRecent()))
 	// playerChanged publishes the binding update after recording the play.
 	if a.route.page == pageRecent || a.route.page == pageLibrary {
 		a.pageChanges++
 	}
 	a.saveRecent()
-}
-
-func (a *app) clearRecent() {
-	a.recent = nil
-	a.playedKey = ""
-	if a.pl != nil {
-		if cur := a.pl.Current(); cur != nil {
-			a.playedKey = recentTrackKey(cur)
-		}
-	}
-	a.saveRecent()
-}
-
-func (a *app) removeRecentTracks(tracks []qqmusic.Track) {
-	if len(tracks) == 0 || len(a.recent) == 0 {
-		return
-	}
-	drop := make(map[string]struct{}, len(tracks))
-	for i := range tracks {
-		if key := recentTrackKey(&tracks[i]); key != "" {
-			drop[key] = struct{}{}
-		}
-	}
-	if len(drop) == 0 {
-		return
-	}
-	next := make([]recentPlay, 0, len(a.recent))
-	removed := 0
-	for _, entry := range a.recent {
-		if _, ok := drop[recentTrackKey(&entry.Track)]; ok {
-			removed++
-			continue
-		}
-		next = append(next, entry)
-	}
-	if removed == 0 {
-		return
-	}
-	if len(next) == 0 {
-		a.recent = nil
-	} else {
-		a.recent = next
-	}
-	a.toast = fmt.Sprintf("已从最近播放移除 %d 首", removed)
-	a.saveRecent()
-	a.refreshView()
 }
 
 // notePlayback records the current track when playback starts or moves on,
@@ -174,71 +114,38 @@ func (a *app) notePlayback() {
 	a.recordRecent(*tr)
 }
 
-// loadRecent reads the saved recent plays. When there is a window the read runs
-// off the main thread and applies through post; at startup before a window
-// exists it finishes synchronously so the first frame has the history.
+// loadRecent runs before the first window opens. Older versions wrote a
+// single array. Keep it visible until the saved account is restored.
 func (a *app) loadRecent() {
-	if a.recentLoaded || a.recentLoading {
+	if a.recentLoaded {
 		return
 	}
+	a.recentLoaded = true
 	path, err := recentPath()
 	if err != nil {
-		a.recentLoaded = true
 		return
 	}
-	a.recentLoading = true
-	load := func() ([]recentPlay, [sha256.Size]byte, bool) {
-		b, err := os.ReadFile(path)
-		if err != nil {
-			return nil, [sha256.Size]byte{}, false
-		}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	var accounts map[int64]recentHistory
+	if json.Unmarshal(b, &accounts) == nil && accounts != nil {
+		a.recentSync.accounts = accounts
+		a.recent = accounts[0].Local
+	} else {
 		var entries []recentPlay
 		if json.Unmarshal(b, &entries) != nil {
-			return nil, [sha256.Size]byte{}, false
-		}
-		tracks := make([]qqmusic.Track, len(entries))
-		for i := range entries {
-			tracks[i] = entries[i].Track
-		}
-		qqmusic.RememberTracks(tracks)
-		return entries, sha256.Sum256(b), true
-	}
-	apply := func(entries []recentPlay, digest [sha256.Size]byte, ok bool) {
-		a.recentLoading = false
-		if a.recentLoaded {
 			return
 		}
-		a.recentLoaded = true
-		if !ok {
-			return
-		}
-		a.recentWrites.mu.Lock()
-		if a.recentWrites.saved == ([sha256.Size]byte{}) && a.recentWrites.pending == nil {
-			a.recentWrites.saved = digest
-		}
-		a.recentWrites.mu.Unlock()
-		pending := len(a.recent) > 0
-		if pending {
-			a.recent = mergeRecent(a.recent, entries)
-		} else {
-			a.recent = normalizeRecent(entries)
-		}
-		if pending {
-			a.saveRecent()
-		}
+		a.recent = normalizeRecent(entries)
+		a.recentSync.legacy = true
 	}
-	if a.win == nil && a.postFn == nil {
-		entries, digest, ok := load()
-		apply(entries, digest, ok)
-		return
-	}
-	go func() {
-		entries, digest, ok := load()
-		a.post(func() { apply(entries, digest, ok) })
-	}()
+	a.recentWrites.saved = sha256.Sum256(b)
+	qqmusic.RememberTracks(a.recentTracks())
 }
 
-// saveRecent keeps the current history, if it moved on since last kept.
+// History slices are replaced, never edited by the UI after submission.
 func (a *app) saveRecent() {
 	if a.quitting {
 		defer a.recentWrites.wait()
@@ -250,12 +157,22 @@ func (a *app) saveRecent() {
 	if err != nil {
 		return
 	}
-	a.recentWrites.submit(path, append([]recentPlay(nil), a.recent...))
+	st := &a.recentSync
+	var data any
+	if st.accounts != nil {
+		if !st.enabled {
+			st.accounts[st.uid] = recentHistory{Local: a.recent}
+		}
+		data = maps.Clone(st.accounts)
+	} else {
+		data = append([]recentPlay{}, a.recent...)
+	}
+	a.recentWrites.submit(path, data)
 }
 
 type recentSave struct {
-	path    string
-	entries []recentPlay
+	path string
+	data any
 }
 
 // One worker writes snapshots in order, replacing queued work with the latest
@@ -267,10 +184,10 @@ type recentWriter struct {
 	saved   [sha256.Size]byte
 }
 
-func (w *recentWriter) submit(path string, entries []recentPlay) <-chan struct{} {
+func (w *recentWriter) submit(path string, data any) <-chan struct{} {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.pending = &recentSave{path: path, entries: append([]recentPlay(nil), entries...)}
+	w.pending = &recentSave{path: path, data: data}
 	if w.done == nil {
 		w.done = make(chan struct{})
 		go w.run()
@@ -300,11 +217,7 @@ func (w *recentWriter) run() {
 		w.pending = nil
 		w.mu.Unlock()
 
-		entries := job.entries
-		if entries == nil {
-			entries = []recentPlay{}
-		}
-		b, err := json.Marshal(entries)
+		b, err := json.Marshal(job.data)
 		if err != nil {
 			continue
 		}

@@ -38,6 +38,7 @@ const (
 	batchRemoveCached
 	batchRemoveImported
 	batchRemoveRecent
+	batchClearRecent
 )
 
 type batchRemoveSpec struct {
@@ -538,11 +539,15 @@ func (a *app) batchRemoveSpecFor(count int) batchRemoveSpec {
 			}
 		}
 	case pageRecent:
+		message := fmt.Sprintf("确定从最近播放移除选中的 %d 首记录吗？", count)
+		if a.recentSync.enabled {
+			message = fmt.Sprintf("将从本机和 QQ 音乐云端移除选中的 %d 首歌曲的播放记录。", count)
+		}
 		return batchRemoveSpec{
 			kind:    batchRemoveRecent,
 			label:   "移除记录",
 			title:   "移除记录",
-			message: fmt.Sprintf("确定从最近播放移除选中的 %d 首记录吗？", count),
+			message: message,
 			confirm: "移除",
 		}
 	}
@@ -763,6 +768,8 @@ func (a *app) confirmBatchRemove() {
 		a.removeLocalMusicTracks(ids)
 	case batchRemoveRecent:
 		a.removeRecentTracks(tracks)
+	case batchClearRecent:
+		a.clearRecent()
 	}
 	a.exitSelection()
 	a.refreshView()

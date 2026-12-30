@@ -278,13 +278,7 @@ func (a *app) mobileSettings() {
 				mobileSettingRow(p, "同步播放记录到 QQ 音乐", func() {
 					report := ui.NewSignal(cfg.reportPlayHistory())
 					ui.SwitchBase(report).Label("切换同步播放记录到 QQ 音乐").Style(s.Width(48), s.Height(48), s.Align(s.Center), s.Justify(s.Center)).OnChange(func() {
-						v := report.Peek()
-						cfg.ReportPlayHistory = &v
-						if v {
-							a.notePlayHistory()
-						} else {
-							a.resetPlayHistory()
-						}
+						a.setPlayHistorySync(report.Peek())
 						save()
 					}).Children(func() {
 						ui.Row().Style(s.Width(48), s.Height(28), s.Padding(2), s.Radius(14), s.Background(radixSage(p.dark, 8)), s.When(report, s.Background(radixGreen(p.dark, 9))), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 150 * time.Millisecond}, Colors: true})).Children(func() {

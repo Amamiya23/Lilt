@@ -290,13 +290,7 @@ func (a *app) settingsContent(dark bool) {
 		row("同步播放记录到 QQ 音乐", "", func() {
 			report := s.reportPlayHistory()
 			settingSwitch(&report).Key("report-play-history").Label("切换同步播放记录到 QQ 音乐").OnChange(func() {
-				v := report
-				s.ReportPlayHistory = &v
-				if v {
-					a.notePlayHistory()
-				} else {
-					a.resetPlayHistory()
-				}
+				a.setPlayHistorySync(report)
 				s.save()
 				a.redraw()
 			})

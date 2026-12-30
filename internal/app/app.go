@@ -282,12 +282,12 @@ type app struct {
 	sessionWrites sessionWriter
 	sessionDue    bool // a save of the session is due
 
-	recent        []recentPlay
-	recentLoaded  bool // the saved history was read (or absent)
-	recentLoading bool
-	playedKey     string // the last track recorded in the recent history
-	recentWrites  recentWriter
-	playHistory   playHistoryState
+	recent       []recentPlay
+	recentLoaded bool // the saved history was read (or absent)
+	recentSync   recentSyncState
+	playedKey    string // the last track recorded in the recent history
+	recentWrites recentWriter
+	playHistory  playHistoryState
 }
 
 // viewRevision makes a binding follow changes to main-thread app data.
@@ -864,6 +864,7 @@ func Run() error {
 	})
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
 		a.quitting = true
+		a.recentSync.stopRead()
 		setUIThreadFocused(false)
 		if a.offPowerSource != nil {
 			a.offPowerSource()

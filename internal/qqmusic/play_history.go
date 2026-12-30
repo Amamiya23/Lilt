@@ -75,6 +75,10 @@ func reportPlayRecentlyWithSession(ctx context.Context, s Session, songID, lastT
 			},
 		},
 	}
+	return writeRecent(ctx, s, "ReportPlayRecentlyInfo", param)
+}
+
+func writeRecent(ctx context.Context, s Session, method string, param any) error {
 	var data struct {
 		Ret      *int64 `json:"ret"`
 		TimeList []struct {
@@ -84,32 +88,32 @@ func reportPlayRecentlyWithSession(ctx context.Context, s Session, songID, lastT
 			Code           *int64 `json:"code"`
 		} `json:"timeList"`
 	}
-	if err := rpcWithSession(ctx, s, "music.musicasset.PlayRecentlyWrite", "ReportPlayRecentlyInfo", param, &data, playHistoryComm(s), playHistoryHeaders(s)); err != nil {
+	if err := rpcWithSession(ctx, s, "music.musicasset.PlayRecentlyWrite", method, param, &data, playHistoryComm(s), playHistoryHeaders(s)); err != nil {
 		return err
 	}
 	if data.Ret == nil || *data.Ret != 0 {
 		if data.Ret == nil {
-			return errors.New("qqmusic: ReportPlayRecentlyInfo missing ret")
+			return fmt.Errorf("qqmusic: %s missing ret", method)
 		}
-		return fmt.Errorf("qqmusic: ReportPlayRecentlyInfo rejected (ret=%d)", *data.Ret)
+		return fmt.Errorf("qqmusic: %s rejected (ret=%d)", method, *data.Ret)
 	}
 	if len(data.TimeList) == 0 {
-		return errors.New("qqmusic: ReportPlayRecentlyInfo returned empty timeList")
+		return fmt.Errorf("qqmusic: %s returned empty timeList", method)
 	}
 	matchedSong := false
 	for _, item := range data.TimeList {
 		if item.Code == nil {
-			return errors.New("qqmusic: ReportPlayRecentlyInfo missing timeList code")
+			return fmt.Errorf("qqmusic: %s missing timeList code", method)
 		}
 		if *item.Code != 0 {
-			return fmt.Errorf("qqmusic: ReportPlayRecentlyInfo failed for type=%d (code=%d)", item.Type, *item.Code)
+			return fmt.Errorf("qqmusic: %s failed for type=%d (code=%d)", method, item.Type, *item.Code)
 		}
 		if item.Type == PlayHistoryTypeSong {
 			matchedSong = true
 		}
 	}
 	if !matchedSong {
-		return errors.New("qqmusic: ReportPlayRecentlyInfo missing song timeList entry")
+		return fmt.Errorf("qqmusic: %s missing song timeList entry", method)
 	}
 	return nil
 }

@@ -529,6 +529,9 @@ func (a *app) mobileClearConfirmContent(open *ui.Signal[bool], target mobileClea
 	case mobileClearRecent:
 		count = len(a.recent)
 		title, subtitle = "清空最近播放", fmt.Sprintf("将移除 %d 首歌曲的播放记录", count)
+		if a.recentSync.enabled {
+			subtitle = clearCloudRecentMessage
+		}
 		clear = a.clearRecent
 	default:
 		return

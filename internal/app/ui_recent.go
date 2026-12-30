@@ -41,8 +41,18 @@ func (a *app) recentHeader(tracks []qqmusic.Track) {
 			OnClick(func() { a.playRecent(tracks, true) })
 		a.batchSelectButton(tracks)
 		pillButton(iconTrash, "清空历史", p.hover.Over(p.bg), p.text).
-			Disabled(func() bool { return len(tracks) == 0 || a.selectionActive() }).
-			OnClick(a.action(a.clearRecent))
+			Disabled(func() bool { return len(tracks) == 0 || a.selectionActive() || a.recentSync.deleting }).
+			OnClick(a.action(func() {
+				if !a.recentSync.enabled {
+					a.clearRecent()
+					return
+				}
+				st := &a.selection
+				st.ensure()
+				st.confirmSpec = batchRemoveSpec{kind: batchClearRecent, title: "清空最近播放", message: clearCloudRecentMessage, confirm: "确认清空"}
+				st.confirmTracks = tracks
+				st.confirm.Set(true)
+			}))
 	})
 	if len(tracks) == 0 {
 		a.empty("暂无最近播放")

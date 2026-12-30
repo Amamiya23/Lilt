@@ -46,9 +46,8 @@ func playHistoryThreshold(duration time.Duration) time.Duration {
 }
 
 type playHistoryJob struct {
-	songID   int64
-	playedAt time.Time
-	fn       func(context.Context, int64, time.Time) error
+	deletion bool
+	run      func(context.Context)
 }
 
 // playHistoryWorker serializes outbound reports in a bounded background queue
@@ -61,21 +60,21 @@ type playHistoryWorker struct {
 	cancel  context.CancelFunc
 }
 
-func (w *playHistoryWorker) submit(songID int64, playedAt time.Time, fn func(context.Context, int64, time.Time) error) {
-	if fn == nil || songID <= 0 {
-		return
-	}
+func (w *playHistoryWorker) enqueue(job playHistoryJob) {
 	w.mu.Lock()
 	if w.ctx == nil {
 		w.ctx, w.cancel = context.WithCancel(context.Background())
 	}
-	job := playHistoryJob{songID: songID, playedAt: playedAt, fn: fn}
+	// Never drop a user-requested deletion behind routine reports.
 	if len(w.queue) >= playHistoryQueueCap {
-		copy(w.queue, w.queue[1:])
-		w.queue[len(w.queue)-1] = job
-	} else {
-		w.queue = append(w.queue, job)
+		for i, pending := range w.queue {
+			if !pending.deletion {
+				w.queue = append(w.queue[:i], w.queue[i+1:]...)
+				break
+			}
+		}
 	}
+	w.queue = append(w.queue, job)
 	if !w.running {
 		w.running = true
 		go w.run()
@@ -112,7 +111,7 @@ func (w *playHistoryWorker) run() {
 			continue
 		}
 		ctx, cancel := context.WithTimeout(parent, playHistoryTimeout)
-		_ = job.fn(ctx, job.songID, job.playedAt)
+		job.run(ctx)
 		cancel()
 	}
 }
@@ -274,7 +273,19 @@ func (a *app) dispatchPlayHistory() {
 	if playedAt.IsZero() {
 		playedAt = playHistoryNow()
 	}
-	h.worker.submit(h.trackID, playedAt, reportPlayHistory)
+	id, report := h.trackID, reportPlayHistory
+	h.worker.enqueue(playHistoryJob{run: func(ctx context.Context) { _ = report(ctx, id, playedAt) }})
+}
+
+func (a *app) setPlayHistorySync(enabled bool) {
+	a.settings.ReportPlayHistory = &enabled
+	a.selectRecentAccount()
+	if enabled {
+		a.refreshRecent()
+		a.notePlayHistory()
+	} else {
+		a.resetPlayHistory()
+	}
 }
 
 func (a *app) resetPlayHistory() {

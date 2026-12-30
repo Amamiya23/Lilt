@@ -512,6 +512,7 @@ func (a *app) signedIn(prof *qqmusic.Profile) {
 	samePreview := prof != nil && !a.profileVerified && a.homeAccount != nil && a.homeAccount.UserID == prof.UserID
 	a.accountRestore = accountRestoreState{gen: a.accountRestore.gen + 1}
 	if sameVerified {
+		a.refreshRecent()
 		a.profile, a.homeAccount, a.profileVerified = prof, prof, true
 		a.restoreSession()
 		if a.pl != nil && a.pl.Err() == qqmusic.ErrLoginRequired.Error() {
@@ -536,6 +537,8 @@ func (a *app) signedIn(prof *qqmusic.Profile) {
 	a.profile = prof
 	a.profileVerified = prof != nil
 	a.homeAccount = prof
+	a.selectRecentAccount()
+	a.refreshRecent()
 	if !samePreview {
 		a.resetPlayHistory()
 	}
