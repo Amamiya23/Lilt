@@ -752,6 +752,14 @@ func (a *app) choosePane(i int) {
 	a.refreshView()
 }
 
+// npPillSurface keeps floating controls legible over the tinted cover.
+func npPillSurface() mygostyle.Attr {
+	return mygostyle.Of(
+		mygostyle.Radius(999),
+		mygostyle.Background(radixWhite(2)),
+	)
+}
+
 // radioChip says which radio plays, over the title. FM offers an inline mode
 // switcher beside its exit button; heart mode leaves on click.
 func (a *app) radioChip(name string) {
@@ -788,16 +796,15 @@ func (a *app) fmNowPlayingChipBar(name string) {
 		}
 	})
 	ui.Row().Key("radio-chip-bar").Style(
-		mygostyle.Height(26), mygostyle.Radius(999), mygostyle.Align(mygostyle.Center),
+		mygostyle.Height(26), npPillSurface(), mygostyle.Align(mygostyle.Center),
 		mygostyle.AlignSelf(mygostyle.Start), mygostyle.Margin(0, 0, 6, 0),
-		mygostyle.Background(white.Alpha(0.10)), mygostyle.BorderWidth(0.5), mygostyle.BorderColor(white.Alpha(0.16)),
 		mygostyle.Overflow(mygostyle.Clip),
 	).Children(func() {
 		sw := ui.ButtonBase().Key("radio-switch").Label("切换电台模式").Tooltip("切换电台模式").FocusRing(false).Style(
-			mygostyle.Height(26), mygostyle.Padding(0, 7, 0, 9), mygostyle.Gap(5),
+			mygostyle.Height(26), mygostyle.Padding(0, 8, 0, 10), mygostyle.Gap(6),
 			mygostyle.Align(mygostyle.Center), mygostyle.Radius(999, 0, 0, 999),
 		)
-		buttonFeedback(sw, white.Alpha(0.84), white, white.Alpha(0.10), white.Alpha(0.16), 0.98, false)
+		buttonFeedback(sw, radixWhite(11), white, radixWhite(2), radixWhite(3), 0.98, false)
 		sw.Children(func() {
 			ui.Icon(iconRadio).Style(mygostyle.Width(12), mygostyle.Height(12), mygostyle.NoShrink(true))
 			ui.Text(func() string {
@@ -806,7 +813,7 @@ func (a *app) fmNowPlayingChipBar(name string) {
 					return "调频中 · " + pending.Name
 				}
 				return radioLabel(name)
-			}).Style(mygostyle.FontSize(11.5), mygostyle.FontWeight(650), mygostyle.LetterSpacing(0.25),
+			}).Style(mygostyle.FontSize(11.5), mygostyle.FontWeight(500), mygostyle.LetterSpacing(0.15),
 				mygostyle.SingleLine(true), mygostyle.MaxWidth(200), mygostyle.Ellipsis("…"))
 			ui.Icon(iconDown).Style(mygostyle.Width(10.5), mygostyle.Height(10.5), mygostyle.NoShrink(true), mygostyle.Rotate(func() float32 {
 				if open.Get() {
@@ -838,14 +845,14 @@ func (a *app) fmNowPlayingChipBar(name string) {
 			})
 		}, ui.Placement{Side: ui.SideBottom, Align: mygostyle.Start, Offset: 8})
 
-		ui.Box().Style(mygostyle.Width(1), mygostyle.Height(12), mygostyle.Background(white.Alpha(0.16)))
+		ui.Box().Style(mygostyle.Width(1), mygostyle.Height(10), mygostyle.Background(radixWhite(4)))
 
 		exit := ui.ButtonBase().Key("radio-chip").Label("退出电台").Tooltip("退出电台").FocusRing(false).Style(
 			mygostyle.Width(28), mygostyle.Height(26), mygostyle.Padding(0, 2, 0, 0),
 			mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center),
 			mygostyle.Radius(0, 999, 999, 0),
 		)
-		buttonFeedback(exit, white.Alpha(0.72), white, white.Alpha(0.12), white.Alpha(0.18), 0.94, false)
+		buttonFeedback(exit, radixWhite(9), white, radixWhite(2), radixWhite(3), 0.94, false)
 		exit.Children(func() {
 			ui.Icon(iconX).Style(mygostyle.Width(10.5), mygostyle.Height(10.5))
 		})
@@ -1440,58 +1447,20 @@ func lyricsFollowButton(up func() bool, frameSize ui.Reader[ui.Size]) ui.Element
 		}),
 		mygostyle.Justify(mygostyle.Center), mygostyle.Enter(in), mygostyle.Exit(in), enterExit).PassThrough(true).
 		Children(func() {
-			hover, pressed := ui.NewSignal(false), ui.NewSignal(false)
-			hot := func() bool { return hover.Get() || b.FocusVisible() }
-			b = ui.ButtonBase().Style(mygostyle.Height(32), mygostyle.Padding(0, 14, 0, 12), mygostyle.Gap(5), mygostyle.Radius(999),
-				mygostyle.Align(mygostyle.Center),
-				mygostyle.TextColor(func() mygostyle.Color {
-					if pressed.Get() || hot() {
-						return white
-					}
-					return white.Alpha(0.92)
-				}),
-				mygostyle.Pressed(mygostyle.Scale(0.96)),
-				mygostyle.Shadow(mygostyle.BoxShadow{Y: 6, Blur: 18, Spread: -4, Color: radixInk.Alpha(0.18)}),
-				ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 140 * time.Millisecond}, Colors: true, Pose: true})).FocusRing(false).
-				Label(label).Tooltip(label).Material(glass.Blur{Radius: 28})
-			b.OnHover(hover.Set).OnPress(pressed.Set)
-			topSheen := ui.AnimateColorTo(func() mygostyle.Color {
-				if pressed.Get() {
-					return white.Alpha(0.26)
-				}
-				if hot() {
-					return white.Alpha(0.22)
-				}
-				return white.Alpha(0.18)
-			}, ui.Animation{Duration: 140 * time.Millisecond})
-			botSheen := ui.AnimateColorTo(func() mygostyle.Color {
-				if pressed.Get() {
-					return white.Alpha(0.18)
-				}
-				if hot() {
-					return white.Alpha(0.14)
-				}
-				return white.Alpha(0.10)
-			}, ui.Animation{Duration: 140 * time.Millisecond})
-			rimColor := ui.AnimateColorTo(func() mygostyle.Color {
-				if pressed.Get() || hot() {
-					return white.Alpha(0.26)
-				}
-				return white.Alpha(0.16)
-			}, ui.Animation{Duration: 140 * time.Millisecond})
-			ui.Effect(func() { topSheen.Get(); botSheen.Get(); rimColor.Get(); b.Repaint() })
-			b.Draw(func(p *ui.Painter, r ui.Rect) {
-				radius := r.H / 2
-				p.FillGradient(r, ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
-					{Color: topSheen.Peek(), At: 0},
-					{Color: botSheen.Peek(), At: 1},
-				}}, radius)
-				p.Border(r, rimColor.Peek(), 0.5, radius)
-			})
-			b.Children(func() {
-				turn := ui.AnimateTo(func() float32 { return b2f(up()) * 180 }, ui.Snappy)
-				ui.Icon(iconArrowDown).Style(mygostyle.Width(13), mygostyle.Height(13), mygostyle.TextColor(white.Alpha(0.86)), mygostyle.Rotate(turn.Get))
-				ui.Text("回到当前").Style(mygostyle.FontSize(12.5), mygostyle.FontWeight(550), mygostyle.LetterSpacing(0.2), mygostyle.SingleLine(true))
+			// A material replaces its own background, so blur behind the button.
+			ui.Row().Style(mygostyle.Radius(999)).Material(glass.Blur{Radius: 28}).Children(func() {
+				hot := mygostyle.Of(mygostyle.Background(radixWhite(3)), mygostyle.TextColor(white))
+				b = ui.ButtonBase().Style(npPillSurface(), mygostyle.Height(32), mygostyle.Padding(0, 14, 0, 12),
+					mygostyle.Gap(6), mygostyle.Align(mygostyle.Center), mygostyle.TextColor(radixWhite(12)),
+					mygostyle.Hover(hot), mygostyle.FocusVisible(hot),
+					mygostyle.Pressed(mygostyle.Background(radixWhite(4)), mygostyle.Scale(0.96)),
+					ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 140 * time.Millisecond}, Colors: true, Pose: true})).FocusRing(false).
+					Label(label).Tooltip(label)
+				b.Children(func() {
+					turn := ui.AnimateTo(func() float32 { return b2f(up()) * 180 }, ui.Snappy)
+					ui.Icon(iconArrowDown).Style(mygostyle.Width(13), mygostyle.Height(13), mygostyle.TextColor(white.Alpha(0.86)), mygostyle.Rotate(turn.Get))
+					ui.Text("回到当前").Style(mygostyle.FontSize(12.5), mygostyle.FontWeight(500), mygostyle.LetterSpacing(0.2), mygostyle.SingleLine(true))
+				})
 			})
 		})
 	return b
