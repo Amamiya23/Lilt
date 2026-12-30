@@ -898,7 +898,7 @@ func reactiveMethod(fn *types.Func) (read, write bool) {
 				return true, false
 			}
 		case "Async":
-			return name == "Get" || name == "Any", false
+			return name == "Get" || name == "Any" || name == "Err", false
 		case "Router":
 			return name == "CanGoBack" || name == "CanGoForward" || name == "Path" || name == "Location" || name == "Query" || name == "Title", false
 		}

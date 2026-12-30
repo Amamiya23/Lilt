@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"hash/maphash"
 	"log"
+	"maps"
 	"math"
 	"math/bits"
 	"reflect"
@@ -544,7 +545,7 @@ type fontKey struct {
 	size float32
 	text bool // a color face drawing in monochrome (emojiCluster)
 	// cell marks a monochrome face drawing symbols in the wider cells of
-	// a color face's (textGlyph), whose Font's data is a cellShifts.
+	// a color face's (textGlyph), whose Font's dwriteFont holds a cellShifts.
 	cell bool
 }
 
@@ -960,22 +961,62 @@ func (e *dwrite) fontOf(face uintptr, size float32, text, cell bool) *Font {
 	em := size / float32(max(m.designUnitsPerEm, 1))
 	f := &Font{Size: size, Ascent: float32(m.ascent) * em, Descent: float32(m.descent) * em, LineGap: float32(m.lineGap) * em,
 		CapHeight: float32(m.capHeight) * em, XHeight: float32(m.xHeight) * em,
-		native: face, thin: e.isThin(face), color: !text && isColor(face),
+		native: face, data: &dwriteFont{}, thin: e.isThin(face), color: !text && isColor(face),
 		underlineTop: float32(m.underlinePosition) * em, underlineThick: float32(m.underlineThickness) * em,
 		strikeTop: float32(m.strikethroughPosition) * em, strikeThick: float32(m.strikethroughThickness) * em}
-	if cell {
-		f.data = cellShifts{}
-	}
 	e.own(f)
 	e.fonts[key] = f
 	return f
 }
 
+// dwriteFont is what the engine keeps of a Font (Font.data): the font's
+// whole-pixels-per-em flag and a cell font's glyph shifts, both read on
+// first use. A layout draws in any system, whose lock guards only its own
+// engine, so both cross between systems atomically.
+type dwriteFont struct {
+	// ppem is the head table's flag: 0 before it is known, then 1 for no
+	// or 2 for yes.
+	ppem  atomic.Uint32
+	cells cellShifts
+}
+
 // cellShifts are how far right, in DIPs, the glyphs of a cell Font draw
 // from their origin (fontOf), by glyph: the middle of the cell, wider than
 // the glyph, a color face laid them out in. The layout keeps the origin
-// and the cell's advance, which carets and hit testing go by.
-type cellShifts map[uint32]float32
+// and the cell's advance, which carets and hit testing go by. Shaping adds
+// a shift once, behind its own system's lock, while any system draws the
+// font: the map is replaced whole, never written.
+type cellShifts struct {
+	byGlyph atomic.Pointer[map[uint32]float32]
+}
+
+// shift returns how far right the glyph id draws.
+func (c *cellShifts) shift(id uint32) float32 {
+	if m := c.byGlyph.Load(); m != nil {
+		return (*m)[id]
+	}
+	return 0
+}
+
+// has reports whether the shift of the glyph id is known.
+func (c *cellShifts) has(id uint32) bool {
+	if m := c.byGlyph.Load(); m != nil {
+		_, ok := (*m)[id]
+		return ok
+	}
+	return false
+}
+
+// add remembers the shift of the glyph id on a copy, which drawing sees
+// whole. One system's lock serializes the shaping that calls it.
+func (c *cellShifts) add(id uint32, shift float32) {
+	m := make(map[uint32]float32)
+	if old := c.byGlyph.Load(); old != nil {
+		maps.Copy(m, *old)
+	}
+	m[id] = shift
+	c.byGlyph.Store(&m)
+}
 
 // The renderer IDWriteTextLayout.Draw hands its glyph runs to, which
 // collects them in drawing: a static COM object whose methods are created
@@ -2273,21 +2314,37 @@ func (e *dwrite) glyph(f *Font, id uint32, scale, dx float32, _ Shade, subpixel 
 }
 
 // usesIntegerPPEM reads bit 3 of the flags in the OpenType head table.
-// Glyph rasterization holds the System lock, so each Font checks it once.
+// Each Font checks it once: a layout draws in any system, whose lock guards
+// only its own engine, so the answer crosses atomically. The few callers
+// that race to the first check each read the table: DirectWrite's faces
+// are free-threaded, as the rest of the draw path already counts on.
 func (f *Font) usesIntegerPPEM() bool {
-	if !f.checkedPPEM {
-		f.checkedPPEM = true
-		const headTag = 'h' | 'e'<<8 | 'a'<<16 | 'd'<<24
-		var data *[18]byte
-		var size, exists uint32
-		var tableContext uintptr
-		if !failed(call(f.native, faceTryGetFontTable, headTag, uintptr(unsafe.Pointer(&data)),
-			uintptr(unsafe.Pointer(&size)), uintptr(unsafe.Pointer(&tableContext)), uintptr(unsafe.Pointer(&exists)))) && exists != 0 {
-			f.integerPPEM = data != nil && size >= 18 && data[17]&(1<<3) != 0
-			call(f.native, faceReleaseFontTable, tableContext)
-		}
+	d, ok := f.data.(*dwriteFont)
+	if !ok {
+		return false
 	}
-	return f.integerPPEM
+	if v := d.ppem.Load(); v != 0 {
+		return v == 2
+	}
+	const headTag = 'h' | 'e'<<8 | 'a'<<16 | 'd'<<24
+	var data *[18]byte
+	var size, exists uint32
+	var tableContext uintptr
+	if failed(call(f.native, faceTryGetFontTable, headTag, uintptr(unsafe.Pointer(&data)),
+		uintptr(unsafe.Pointer(&size)), uintptr(unsafe.Pointer(&tableContext)), uintptr(unsafe.Pointer(&exists)))) {
+		return false
+	}
+	integer := false
+	if exists != 0 {
+		integer = data != nil && size >= 18 && data[17]&(1<<3) != 0
+		call(f.native, faceReleaseFontTable, tableContext)
+	}
+	v := uint32(1)
+	if integer {
+		v = 2
+	}
+	d.ppem.Store(v)
+	return integer
 }
 
 // unhintedGlyph draws glyphs for scaled text without fitting to the
@@ -2306,8 +2363,8 @@ func (e *dwrite) hinted(f *Font, id uint32, scale, dx float32, subpixel, hint bo
 	index := uint16(id)
 	var advance float32
 	run := dwGlyphRun{fontFace: f.native, fontEmSize: f.Size * scale, glyphCount: 1, glyphIndices: &index, glyphAdvances: &advance}
-	if shifts, ok := f.data.(cellShifts); ok {
-		dx += shifts[id] * scale
+	if d, ok := f.data.(*dwriteFont); ok {
+		dx += d.cells.shift(id) * scale
 	}
 	if f.color {
 		if b, ok := e.colorGlyph(&run, dx); ok {
@@ -2691,8 +2748,8 @@ func (e *dwrite) textGlyph(r dwRun, c []uint16, id uint32, cell float32, alone b
 			call(sf.native, faceGetGlyphIndices, uintptr(unsafe.Pointer(&ch)), 1, uintptr(unsafe.Pointer(&sid)))
 			if sid != 0 {
 				f := e.fontOf(sf.native, r.size, false, true)
-				shifts := f.data.(cellShifts)
-				if _, ok := shifts[uint32(sid)]; !ok {
+				cells := &f.data.(*dwriteFont).cells
+				if !cells.has(uint32(sid)) {
 					var gm dwGlyphMetrics
 					var fm dwFontMetrics
 					call(f.native, faceGetMetrics, uintptr(unsafe.Pointer(&fm)))
@@ -2701,7 +2758,7 @@ func (e *dwrite) textGlyph(r dwRun, c []uint16, id uint32, cell float32, alone b
 						w := float32(gm.advanceWidth) * r.size / float32(max(fm.designUnitsPerEm, 1))
 						shift = max(cell-w, 0) / 2
 					}
-					shifts[uint32(sid)] = shift
+					cells.add(uint32(sid), shift)
 				}
 				return f, uint32(sid)
 			}

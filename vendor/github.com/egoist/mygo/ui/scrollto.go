@@ -103,7 +103,7 @@ func (el Element) ScrollIntoView(o ScrollIntoViewOptions) {
 			// it show it.
 			box, k := e.shownScroll(p)
 			if s, ok := x.scroll.virt.(sideRevealer); ok {
-				s.revealX((r.X-box.X)/k, r.W/k)
+				r.X -= s.revealX((r.X-box.X)/k, r.W/k) * k
 			}
 			if dy := intoView(r.Y, r.H, box.Y, box.H, o.Align) / k; dy != 0 {
 				off, total, view := v.bar()
@@ -121,11 +121,14 @@ func (el Element) ScrollIntoView(o ScrollIntoViewOptions) {
 		}
 		if x.scroll.virt != nil {
 			box, k := e.shownScroll(p)
-			x.scroll.virt.reveal((r.Y-box.Y)/k, r.H/k)
+			r.Y -= x.scroll.virt.reveal((r.Y-box.Y)/k, r.H/k) * k
 			if s, ok := x.scroll.virt.(sideRevealer); ok {
-				s.revealX((r.X-box.X)/k, r.W/k)
+				r.X -= s.revealX((r.X-box.X)/k, r.W/k) * k
 			}
-			return
+			if o.NearestContainer {
+				return
+			}
+			continue
 		}
 		box, k := e.shownScroll(p)
 		ax := o.Align

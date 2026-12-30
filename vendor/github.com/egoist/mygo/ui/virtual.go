@@ -36,8 +36,8 @@ type virtualLayout interface {
 	// making and dropping rows; full says the node itself laid out anew.
 	layout(full bool)
 	// reveal scrolls to show the part of the content at y, h high, in the
-	// node's box.
-	reveal(y, h float32)
+	// node's box, and returns how far it scrolled.
+	reveal(y, h float32) float32
 	// bar returns where the view is in the content, how high the content
 	// is, and how high the view, for the scroll bar.
 	bar() (off, content, view float64)
@@ -719,13 +719,41 @@ func (v *virtual[T, K]) scrollFor(dy float32) {
 	v.scrollBy(float64(dy))
 }
 
-func (v *virtual[T, K]) reveal(y, h float32) {
+func (v *virtual[T, K]) reveal(y, h float32) float32 {
+	var dy float64
 	switch {
 	case y < 0:
-		v.scrollBy(float64(y))
+		dy = float64(y)
 	case y+h > v.h:
-		v.scrollBy(float64(min(y+h-v.h, y)))
+		dy = float64(min(y+h-v.h, y))
+	default:
+		return 0
 	}
+	if dy > 0 && v.following && v.lagFrom > 0 {
+		lag := v.lag(v.e.now)
+		v.scrollBy(dy)
+		return float32(min(dy, lag))
+	}
+	if v.n == 0 || dy == 0 || dy < 0 && v.anchor == 0 && v.off <= 0 || dy > 0 && v.atEnd {
+		return 0
+	}
+	if v.stale {
+		v.sync()
+	}
+	upLeft := v.upLeft
+	was, total, view := v.bar()
+	maxOff := max(total-view, 0)
+	wasClamped := min(max(was, 0), maxOff)
+	if !v.scrollBy(dy) {
+		return 0
+	}
+	now, total, view := v.bar()
+	maxOff = max(total-view, 0)
+	if dy > float64(v.h)*4 && was-upLeft+dy >= maxOff-0.5 {
+		// Far scroll to the end sets v.want instead of moving anchor/off.
+		now = maxOff
+	}
+	return float32(min(max(now, 0), maxOff) - wasClamped)
 }
 
 // glideTop returns where row i starts in the content for a smooth ScrollTo:

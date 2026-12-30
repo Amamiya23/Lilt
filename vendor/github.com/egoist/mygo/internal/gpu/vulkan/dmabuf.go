@@ -620,9 +620,9 @@ func (o *memoryOutput) name() string { return "copied into memory" }
 // Lock order: prepared before devices (devices never locks prepared).
 var prepared struct {
 	sync.Mutex
-	busy, done bool
-	err        error
-	ready      []func()
+	busy, done, drop bool
+	err              error
+	ready            []func()
 }
 
 // slowPipelineWarn is how long Prepare waits before logging that initial
@@ -681,6 +681,7 @@ func (d *device) preparePipelines() error {
 func Prepare(p platform.DMABUFPresenter, ready func()) bool {
 	prepared.Lock()
 	defer prepared.Unlock()
+	prepared.drop = false
 	if prepared.done {
 		return true
 	}
@@ -715,20 +716,39 @@ func Prepare(p platform.DMABUFPresenter, ready func()) bool {
 		makeInstance(backend) // its error is the device's, below
 	}
 	go func() {
-		var prepErr error
-		if d, err := acquireDeviceFor(false, backend, formats); err == nil {
-			if err := preparePipelines(d); err == nil {
-				d.keep()
+		var (
+			d       *device
+			prepErr error
+		)
+		if dev, err := acquireDeviceFor(false, backend, formats); err == nil {
+			if err := preparePipelines(dev); err == nil {
+				d = dev
 			} else {
 				prepErr = err
-				d.release()
+				dev.release()
 			}
 		}
 		prepared.Lock()
-		prepared.done, prepared.busy, prepared.err = true, false, prepErr
+		drop := prepared.drop
+		prepared.drop = false
+		if drop {
+			if prepErr != nil {
+				prepared.done, prepared.err = true, prepErr
+			}
+		} else {
+			if d != nil {
+				d.keep()
+				d = nil
+			}
+			prepared.done, prepared.err = true, prepErr
+		}
+		prepared.busy = false
 		ready := prepared.ready
 		prepared.ready = nil
 		prepared.Unlock()
+		if d != nil {
+			d.release()
+		}
 		for _, f := range ready {
 			f()
 		}

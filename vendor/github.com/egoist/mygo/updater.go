@@ -202,6 +202,21 @@ func (u *UpdaterModule) Prereleases() bool { return prereleases.Load() }
 // more, only a newer one. Empty otherwise.
 func (u *UpdaterModule) RolledBack() string { return rolledBackOnce() }
 
+// JudgeStart judges this start after an update, as App.Run does when the
+// app has not called it first: on the first start of a new version it
+// records the start so a later start puts the previous version back if
+// this one ends before showing a window, quitting normally or calling
+// ConfirmStart; on a start after one that did, it restores and opens the
+// previous version and exits.
+//
+// Call it before work in main that can fail ahead of App.Run, such as
+// opening a database or reading settings, and after any App.SetName or
+// App.SetPath for PathUserData and any command-line handling that exits
+// without starting the app. Subsequent calls and App.Run do nothing. It
+// does nothing in development builds, in builds without updates, or under
+// MYGO_GENERATE.
+func (u *UpdaterModule) JudgeStart() { runUpdatedStart() }
+
 // ConfirmStart tells that the first start of an update went well, so that
 // the version it replaced, which is kept until then, is deleted. An app
 // that shows a window has no need: its first window confirms it, and so

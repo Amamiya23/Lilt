@@ -699,7 +699,7 @@ func (p *Painter) paintLayer(id nodeID, st *effectState, x, y float32) (inLayer 
 	}
 	op := scene.Op{Kind: scene.OpImage, Rect: scene.Rect{X: x0, Y: y0, W: float32(w), H: float32(h)}, ImageIdx: p.s.AddImage(st.img),
 		Src: scene.Rect{W: float32(w), H: float32(h)}, Blur: st.blur * s}
-	if q != 1 {
+	if q != 1 || still {
 		p.scaledLayerOp(op, q, still)
 		return true
 	}

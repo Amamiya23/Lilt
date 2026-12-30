@@ -4,7 +4,7 @@
 // just works.
 //
 // It keeps data, not the world around it. What a function, a channel, an interface
-// or a pointer to another package's type holds stays as the program made it, and so
+// or a pointer to another module's type holds stays as the program made it, and so
 // does a slice or a map of elements that hold any of those, which couldn't be made
 // whole. A field whose type changed since the value was saved, as a change of the
 // code may have done, stays as it is too. A pointer met a second time, as a list's
@@ -17,8 +17,10 @@ import (
 	"fmt"
 	"math"
 	"reflect"
+	"runtime/debug"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unsafe"
 )
@@ -36,12 +38,37 @@ var timeType = reflect.TypeFor[time.Time]()
 // its pointers lead to, as a window or its elements, however close by.
 var ownModule = "github.com/egoist/mygo"
 
+// Lazily resolved so apps that don't call KeepState don't link debug.ReadBuildInfo.
+var (
+	appModuleOnce sync.Once
+	appModuleVal  string
+	appModule     *string // non-nil in tests to override mainModulePath
+)
+
+func currentAppModule() string {
+	if appModule != nil {
+		return *appModule
+	}
+	appModuleOnce.Do(func() {
+		appModuleVal = mainModulePath()
+	})
+	return appModuleVal
+}
+
+func mainModulePath() string {
+	bi, ok := debug.ReadBuildInfo()
+	if !ok || bi.Main.Path == "" || bi.Main.Path == "command-line-arguments" {
+		return ""
+	}
+	return bi.Main.Path
+}
+
 // walk is one Encode or Decode.
 type walk struct {
-	// pkg is the package of the value, and first the start of its path, which
-	// tells an app's other packages from the standard library's whatever its
-	// module is called.
-	pkg, first string
+	// pkg is the package of the value, mod the app's module, and first the
+	// start of pkg, which tells an app's other packages from the standard
+	// library's when mod is not known.
+	pkg, mod, first string
 	// seen are the pointers met.
 	seen  map[unsafe.Pointer]bool
 	nodes int
@@ -52,7 +79,7 @@ type walk struct {
 func newWalk(t reflect.Type) *walk {
 	pkg := pkgOf(t)
 	first, _, _ := strings.Cut(pkg, "/")
-	return &walk{pkg: pkg, first: first, seen: map[unsafe.Pointer]bool{}, fits: map[reflect.Type]bool{}}
+	return &walk{pkg: pkg, mod: currentAppModule(), first: first, seen: map[unsafe.Pointer]bool{}, fits: map[reflect.Type]bool{}}
 }
 
 // Encode returns v, a pointer, as JSON. Values it can't walk it leaves out. What
@@ -109,24 +136,36 @@ func pkgOf(t reflect.Type) string {
 	}
 }
 
+func inModule(path, mod string) bool {
+	if mod == "" {
+		return false
+	}
+	return path == mod || strings.HasPrefix(path, mod+"/")
+}
+
 // walkable says whether to go into a struct: an app's, not the standard
 // library's, whose locks and buffers restart as they are.
 func (w *walk) walkable(t reflect.Type) bool {
 	path := t.PkgPath()
-	if path == "" || path == "main" || path == w.pkg {
+	if path == "" || path == "main" || path == w.pkg || inModule(path, w.mod) {
 		return true
 	}
 	first, _, _ := strings.Cut(path, "/")
 	return first == w.first || strings.Contains(first, ".")
 }
 
-// followed says whether to go through a pointer to t: to data of the value's own
-// package, not to the windows, cameras and bitmaps of others, nor through the
-// framework's own types, which lead to all of a window's elements.
+// followed says whether to go through a pointer to t: to data of the value's
+// package or the app's own module, not to the windows, cameras and bitmaps of
+// other modules, nor through the framework's own types, which lead to all of a
+// window's elements.
 func (w *walk) followed(t reflect.Type) bool {
 	switch t.Kind() {
 	case reflect.Struct:
-		return t.PkgPath() == w.pkg && !isFramework(t.PkgPath())
+		path := t.PkgPath()
+		if isFramework(path) {
+			return false
+		}
+		return path == "" || path == "main" || path == w.pkg || inModule(path, w.mod)
 	case reflect.Func, reflect.Chan, reflect.UnsafePointer, reflect.Interface:
 		return false
 	}
@@ -134,10 +173,7 @@ func (w *walk) followed(t reflect.Type) bool {
 }
 
 func isFramework(path string) bool {
-	if path != ownModule && !strings.HasPrefix(path, ownModule+"/") {
-		return false
-	}
-	return !strings.HasPrefix(path, ownModule+"/examples/")
+	return inModule(path, ownModule) && !strings.HasPrefix(path, ownModule+"/examples/")
 }
 
 // keepable says whether a value of t comes back whole, with nothing in it left to

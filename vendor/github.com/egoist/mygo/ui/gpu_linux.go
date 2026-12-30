@@ -19,6 +19,7 @@ func init() {
 		}
 		return vulkan.Prepare(p, ready)
 	}
+	dropPreparedGPU = vulkan.DropKept
 }
 
 // newGPURenderer returns a Vulkan renderer for a surface showing frames

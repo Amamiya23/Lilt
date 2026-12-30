@@ -40,7 +40,9 @@ import (
 //
 // The judging is reached through updatedStart, which updater_start.go sets
 // in the builds of apps with updates alone (the build tag mygo_updates of
-// `mygo build`), so that the start of other apps does not carry it.
+// `mygo build`), so that the start of other apps does not carry it. App.Run
+// runs it once through runUpdatedStart, unless the app called
+// Updater.JudgeStart first.
 
 // previousBeside reports whether the previous version of target is kept
 // beside target rather than inside it: macOS app bundles and Linux
@@ -238,6 +240,7 @@ var firstStart struct {
 	sync.Mutex
 	lock            *os.File
 	target, version string
+	off             func()
 }
 
 // proveStart confirms the first start of an update, when this start is
@@ -259,8 +262,8 @@ func proveStart() {
 // (removeConfirmedLeftovers).
 func confirmUpdate(target, version string) {
 	prev := previousDir(target)
+	var off func()
 	firstStart.Lock()
-	defer firstStart.Unlock()
 	if v, _, _, err := readPreviousMark(prev); err == nil && v == version {
 		if firstStart.lock != nil {
 			// Windows deletes no file that is open.
@@ -278,6 +281,11 @@ func confirmUpdate(target, version string) {
 	}
 	if firstStart.target == target {
 		firstStart.target, firstStart.version = "", ""
+		off, firstStart.off = firstStart.off, nil
+	}
+	firstStart.Unlock()
+	if off != nil {
+		off()
 	}
 }
 
@@ -463,6 +471,10 @@ var startRestored = func(target string) bool {
 	return true
 }
 
+// exitAfterRollback ends the process once startRestored has started the
+// previous version (overridden in tests).
+var exitAfterRollback = os.Exit
+
 // judgeUpdatedStart runs checkUpdatedStart for an app that updates itself,
 // as early in its start as it can, exiting when it started the previous
 // version instead. A first start proves itself when its first window
@@ -476,13 +488,22 @@ func judgeUpdatedStart() {
 		return
 	}
 	if checkUpdatedStart(target, App.Version()) {
-		os.Exit(0)
+		exitAfterRollback(0)
+		return
 	}
 	firstStart.Lock()
 	first := firstStart.target != ""
 	firstStart.Unlock()
 	if first {
-		watchFirstStart()
+		off := watchFirstStart()
+		firstStart.Lock()
+		if firstStart.target != "" {
+			firstStart.off = off
+			firstStart.Unlock()
+		} else {
+			firstStart.Unlock()
+			off()
+		}
 	} else {
 		go removeConfirmedLeftovers(target)
 	}

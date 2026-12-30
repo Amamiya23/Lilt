@@ -1177,5 +1177,89 @@
         "type": "String"
       }
     }
+  },
+  "toggleSwitch": "toggle switch",
+  "@toggleSwitch": {
+    "description": "What screen readers on Windows read as the role of a switch, which UI Automation has no control type of its own for."
+  },
+  "menuButton": "menu button",
+  "@menuButton": {
+    "description": "What screen readers on Windows read as the role of a button that opens a menu."
+  },
+  "radioGroup": "radio group",
+  "@radioGroup": {
+    "description": "What screen readers on Windows read as the role of a group of radio buttons."
+  },
+  "dialog": "dialog",
+  "@dialog": {
+    "description": "What screen readers on Windows read as the role of a dialog."
+  },
+  "alertDialog": "alert dialog",
+  "@alertDialog": {
+    "description": "What screen readers on Windows read as the role of a dialog that interrupts with something important."
+  },
+  "popup": "popup",
+  "@popup": {
+    "description": "What screen readers on Windows read as the role of a popup over the content."
+  },
+  "heading": "heading",
+  "@heading": {
+    "description": "What screen readers on Windows read as the role of a heading."
+  },
+  "region": "region",
+  "@region": {
+    "description": "What screen readers on Windows read as the role of a region, a landmark with a name."
+  },
+  "log": "log",
+  "@log": {
+    "description": "What screen readers on Windows read as the role of a log, a live region whose new content is read as it is added."
+  },
+  "timer": "timer",
+  "@timer": {
+    "description": "What screen readers on Windows read as the role of a timer, a live region of the time passed."
+  },
+  "alert": "alert",
+  "@alert": {
+    "description": "What screen readers on Windows read as the role of an alert, a live region read at once."
+  },
+  "article": "article",
+  "@article": {
+    "description": "What screen readers on Windows read as the role of an article, a self-contained piece of content."
+  },
+  "deletion": "deletion",
+  "@deletion": {
+    "description": "What screen readers on Windows read as the role of content removed from a document."
+  },
+  "insertion": "insertion",
+  "@insertion": {
+    "description": "What screen readers on Windows read as the role of content added to a document."
+  },
+  "rowHeader": "row header",
+  "@rowHeader": {
+    "description": "What screen readers on Windows read as the role of a table's row header."
+  },
+  "tabPanel": "tab panel",
+  "@tabPanel": {
+    "description": "What screen readers on Windows read as the role of the content a tab shows."
+  },
+  "main": "main",
+  "@main": {
+    "description": "What screen readers on Windows read as the main landmark, the window's main content."
+  },
+  "banner": "banner",
+  "@banner": {
+    "description": "What screen readers on Windows read as the banner landmark, a page's header."
+  },
+  "contentInfo": "content information",
+  "@contentInfo": {
+    "description": "What screen readers on Windows read as the content information landmark, a page's footer."
+  },
+  "complementary": "complementary",
+  "@complementary": {
+    "description": "What screen readers on Windows read as the complementary landmark, an aside."
+  },
+  "searchBox": "search box",
+  "@searchBox": {
+    "description": "What screen readers on Windows read as the role of a text field for searching."
   }
 }

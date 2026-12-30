@@ -133,7 +133,7 @@ func (e *engine) followShown(id nodeID, v virtualLayout, stale func(shown Rect) 
 
 func (pl *placer) placesAlone() bool { return true }
 
-func (pl *placer) reveal(y, h float32)              {}
+func (pl *placer) reveal(y, h float32) float32      { return 0 }
 func (pl *placer) bar() (float64, float64, float64) { return 0, 0, 0 }
 
 // Placer has p place the element's children (see Placer).

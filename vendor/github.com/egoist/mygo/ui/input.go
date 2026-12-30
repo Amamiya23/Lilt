@@ -987,9 +987,15 @@ func (e *engine) pointerDown(p Point, button, clicks int, mods Modifiers) {
 	e.countAt = noCount
 	e.menuRelease = nil
 	e.liftFocus.on = false
-	if e.tips != nil {
+	hadTips := e.tips != nil
+	if hadTips {
 		e.tips.pressed()
 	}
+	defer func() {
+		if !hadTips && e.tips != nil {
+			e.tips.clicked()
+		}
+	}()
 	// A press outside the layers dismisses them, and a modal one or a
 	// menu takes it.
 	if e.pressOutside(p) {
@@ -1180,6 +1186,9 @@ func (e *engine) pointerUp(p Point, button int, canceled bool, mods Modifiers) {
 		e.menuRelease = nil
 	}
 	if e.gesture != nil && e.gesture.release(p, canceled) {
+		if !canceled && e.tips != nil {
+			e.tips.clicked()
+		}
 		e.rehover()
 		return
 	}
@@ -1194,6 +1203,9 @@ func (e *engine) pointerUp(p Point, button int, canceled bool, mods Modifiers) {
 		if f := e.menuRelease; f != nil {
 			e.menuRelease = nil
 			e.handle(func() { f(p) })
+			if e.tips != nil {
+				e.tips.clicked()
+			}
 			e.rehover()
 		}
 		return
@@ -1217,6 +1229,9 @@ func (e *engine) pointerUp(p Point, button int, canceled bool, mods Modifiers) {
 		if x := e.ext[id]; x != nil && x.onClick != nil && !e.disabledIn(id, 0) && e.shown(id) {
 			e.click(x, e.pressMods)
 		}
+	}
+	if !canceled && e.tips != nil {
+		e.tips.clicked()
 	}
 	e.rehover()
 }
@@ -1478,9 +1493,20 @@ func (e *engine) key(k KeyEvent) bool {
 		return true
 	}
 	// The arrows that move the focus by where the elements are
-	// (SetSpatialFocus) or among a focus group's (FocusGroup), and the
-	// keys of overlays (OverlayShortcut).
-	if e.spatial != nil && e.spatial.key(k, false) || e.groupKeys != nil && e.groupKeys(k) || e.overlayKeys != nil && e.overlayKeys(k) {
+	// (SetSpatialFocus) or among a focus group's (FocusGroup).
+	if e.spatial != nil && e.spatial.key(k, false) || e.groupKeys != nil && e.groupKeys(k) {
+		return true
+	}
+	// A focused button takes Space and Enter before the shortcuts of
+	// overlays and the window's, as a dialog's default button's Enter; a
+	// toggle takes Space before them and Enter after, as a form's Enter
+	// submits.
+	if (k.Key == KeySpace || k.Key == KeyEnter) && k.Mods == 0 && e.focused != 0 && !(k.Key == KeyEnter && e.isToggle(e.focused)) &&
+		e.activateKey(k) {
+		return true
+	}
+	// The keys of overlays (OverlayShortcut).
+	if e.overlayKeys != nil && e.overlayKeys(k) {
 		return true
 	}
 	// Escape closes the layer on top, the menu key or Shift+F10 opens the
@@ -1505,13 +1531,6 @@ func (e *engine) key(k KeyEvent) bool {
 		if e.contextMenu(e.focused, Point{x, r.Y + min(r.H, 32)}, true) {
 			return true
 		}
-	}
-	// A focused button takes Space and Enter before the window's
-	// shortcuts, as a dialog's default button's Enter; a toggle takes
-	// Space before them and Enter after, as a form's Enter submits.
-	if (k.Key == KeySpace || k.Key == KeyEnter) && k.Mods == 0 && e.focused != 0 && !(k.Key == KeyEnter && e.isToggle(e.focused)) &&
-		e.activateKey(k) {
-		return true
 	}
 	if s := e.shortcutFor(k.Mods, k.Key); s != nil && !e.leavesToText(k) {
 		e.repeat = k.Repeat
@@ -1737,13 +1756,11 @@ func (e *engine) revealRect(id nodeID, r Rect, pad float32) {
 		px := min(pad*k, max((box.W-r.W)/2, 0))
 		py := min(pad*k, max((box.H-r.H)/2, 0))
 		if x.scroll.virt != nil {
-			// A virtual container scrolls itself; where the row lands is
-			// known once it has placed its rows again.
-			x.scroll.virt.reveal((r.Y-py-box.Y)/k, (r.H+2*py)/k)
+			r.Y -= x.scroll.virt.reveal((r.Y-py-box.Y)/k, (r.H+2*py)/k) * k
 			if s, ok := x.scroll.virt.(sideRevealer); ok {
-				s.revealX((r.X-px-box.X)/k, (r.W+2*px)/k)
+				r.X -= s.revealX((r.X-px-box.X)/k, (r.W+2*px)/k) * k
 			}
-			return
+			continue
 		}
 		var dx, dy float32
 		if sx, sy := e.style(p).scrolls(); sx || sy {

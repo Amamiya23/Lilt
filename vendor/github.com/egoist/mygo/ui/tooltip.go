@@ -17,6 +17,7 @@ import (
 type tipper interface {
 	update()
 	pressed()
+	clicked()
 	menuAsked()
 	scrolled(id nodeID)
 	opened(id nodeID)
@@ -393,10 +394,11 @@ type tipState struct {
 	// away is the element whose tip went as the wheel scrolled it, until
 	// the pointer moves on it, or the pointer and the focus leave it.
 	away nodeID
-	// muted says no tip shows: a right click opened a context menu, and the
-	// pointer has not moved off the spot, mutedAt, since it closed. What the
-	// click rebuilt under the pointer, or the menu took away and gave back,
-	// would otherwise show its tip as if newly hovered.
+	// muted says no tip shows: the pointer clicked, or a right click opened
+	// a context menu, and the pointer has not moved off the spot, mutedAt,
+	// since, or since the menu closed. What the click rebuilt or opened
+	// under the pointer, or the menu took away and gave back, would
+	// otherwise show its tip as if newly hovered.
 	muted   bool
 	mutedAt Point
 	// link and waitLink are the runs of a RichText whose tips show and
@@ -541,7 +543,7 @@ func (t *tipState) update() {
 	})
 }
 
-// pressSlop is how far the pointer moves after a right click before tips show
+// pressSlop is how far the pointer moves after a click before tips show
 // again, past the tremor of a hand on the button.
 const pressSlop = 4
 
@@ -609,16 +611,36 @@ func (t *tipState) layerOpened(l *layer) {
 	}
 }
 
+// unavailable reports whether the element under the pointer is one read as
+// unavailable, which keeps its tip as it is pressed, for it says why the
+// press does nothing; one opening a menu does not.
+func (t *tipState) unavailable() bool {
+	x := t.e.ext[t.hover]
+	return x != nil && x.accessDisabled && x.role != RoleMenuButton && x.more.onMenu == nil
+}
+
 func (t *tipState) pressed() {
-	if x := t.e.ext[t.hover]; x != nil && x.accessDisabled && x.role != RoleMenuButton && x.more.onMenu == nil {
-		// One read as unavailable keeps its tip, which says why its press
-		// does nothing; one opening a menu does not.
+	if t.unavailable() {
 		return
 	}
 	if t.hover != 0 {
 		t.dismissed = t.hover
 	}
+	t.muted, t.mutedAt = true, t.e.pointer
 	t.hide()
+}
+
+// clicked mutes the tips as the pointer finishes a click, for what the
+// click put under it, including when the window's first tooltip was made
+// during the press or click.
+func (t *tipState) clicked() {
+	if t.unavailable() {
+		return
+	}
+	t.muted, t.mutedAt = true, t.e.pointer
+	if t.waiting != 0 && !t.inMenuLayer(t.waiting) || t.shown != 0 && t.shown != t.focus && !t.inMenuLayer(t.shown) {
+		t.hide()
+	}
 }
 
 // menuAsked mutes the tips as the pointer opens a context menu.
@@ -708,6 +730,13 @@ func (t *tipState) scrolled(id nodeID) {
 		t.hide()
 	}
 	t.hidden = time.Time{}
+	if t.muted && !t.menuOpen() {
+		// What was under the pointer already stays without its tip.
+		t.muted = false
+		if t.hover != 0 {
+			t.away = t.hover
+		}
+	}
 	if waits {
 		t.hide()
 		t.update()

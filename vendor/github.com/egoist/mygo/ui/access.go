@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/egoist/mygo/internal/i18nlink"
 	"github.com/egoist/mygo/internal/l10n"
 	"github.com/egoist/mygo/internal/platform"
 )
@@ -372,7 +373,7 @@ func (e *engine) accessTreeIn(t *platform.AccessTree, tell bool) {
 			if leaf = n.kind != kindText && presentational(an.Role); leaf && an.Label == "" {
 				an.Label = e.innerText(id)
 			} else if an.Label == "" && n.kind != kindText && namedByContent(an.Role) {
-				// Rows, items, headers, headings, links and statuses are
+				// Rows, items, table cells, headers, headings, links and statuses are
 				// named by their content too, and show what is inside
 				// them, as a toast's button or a header's sort button.
 				an.Label = e.innerText(id)
@@ -455,7 +456,105 @@ func (e *engine) accessTreeIn(t *platform.AccessTree, tell bool) {
 		walk(l.root, -1, false, false, false, false, true, window)
 	}
 	e.gridChoice(t)
+	t.Words = e.accessTexts()
 	setPositions(t, e.accessDerivedNew)
+	if e.zUsed || e.matches != nil {
+		e.setAccessHitOrder(t)
+	}
+}
+
+// setAccessHitOrder fills t.HitOrder with the indices of t.Nodes in paint
+// order, back to front, when z-ordering (ZIndex, Sticky) or lifted elements
+// put a node above siblings that follow it in tree order. It leaves
+// t.HitOrder nil when tree order is already paint order.
+func (e *engine) setAccessHitOrder(t *platform.AccessTree) {
+	if len(t.Nodes) < 2 {
+		return
+	}
+	byID := make(map[nodeID]int, len(t.Nodes))
+	var synth map[int][]int
+	for i := range t.Nodes {
+		raw := t.Nodes[i].ID
+		if raw != 0 && raw < uint64(len(e.nodes)) {
+			byID[nodeID(raw)] = i
+		} else {
+			if synth == nil {
+				synth = map[int][]int{}
+			}
+			synth[t.Nodes[i].Parent] = append(synth[t.Nodes[i].Parent], i)
+		}
+	}
+	order := make([]int, 0, len(t.Nodes))
+	seen := make([]bool, len(t.Nodes))
+	var emitSynth func(parent int)
+	emitSynth = func(parent int) {
+		for _, si := range synth[parent] {
+			if !seen[si] {
+				seen[si] = true
+				order = append(order, si)
+				emitSynth(si)
+			}
+		}
+	}
+	var lifted []nodeID
+	var walk func(id, lift nodeID)
+	walk = func(id, lift nodeID) {
+		n := e.n(id)
+		if n.flags&(flagHidden|flagExiting) != 0 || e.style(id).Invisible || e.inertRoot(id) {
+			return
+		}
+		if x := e.ext[id]; x != nil && x.accessHidden {
+			return
+		}
+		if n.lifted && lift != id {
+			lifted = append(lifted, id)
+			return
+		}
+		if idx, ok := byID[id]; ok && !seen[idx] {
+			seen[idx] = true
+			order = append(order, idx)
+			emitSynth(idx)
+		}
+		if e.zUsed && n.kind != kindGroup && e.zOrdered(id) {
+			base := e.zKids(id)
+			for i := base; i < len(e.zBuf); i++ {
+				walk(e.zBuf[i], lift)
+			}
+			e.zBuf = e.zBuf[:base]
+			return
+		}
+		for c := n.first; c != 0; c = e.n(c).next {
+			walk(c, lift)
+		}
+	}
+	walkLayer := func(root nodeID) {
+		lifted = lifted[:0]
+		walk(root, 0)
+		for i := 0; i < len(lifted); i++ {
+			id := lifted[i]
+			walk(id, id)
+		}
+	}
+	start := 0
+	if m := e.topModal(); m >= 0 {
+		start = m
+	} else {
+		walkLayer(e.root)
+	}
+	for _, l := range e.layers[start:] {
+		walkLayer(l.root)
+	}
+	for i := range t.Nodes {
+		if !seen[i] {
+			order = append(order, i)
+		}
+	}
+	for i, idx := range order {
+		if i != idx {
+			t.HitOrder = order
+			return
+		}
+	}
 }
 
 // innerBox returns id's box in the window inside its border, where it
@@ -719,6 +818,25 @@ func cellRole(r platform.AccessRole) bool {
 	return r == platform.RoleCell || r == platform.RoleColumnHeader || r == platform.RoleRowHeader
 }
 
+// accessTexts returns localized names for roles that lack a native platform
+// control type, cached by (locale, catalog version) for sameAccess pointer identity.
+func (e *engine) accessTexts() *platform.AccessWords {
+	locale, version := (&Context{e: e}).Locale(), i18nlink.CatalogVersion.Load()
+	if e.accessWords == nil || e.accessWordsAt.locale != locale || e.accessWordsAt.version != version {
+		tx := l10n.In(locale)
+		e.accessWords = &platform.AccessWords{
+			ToggleSwitch: tx.ToggleSwitch(), MenuButton: tx.MenuButton(), RadioGroup: tx.RadioGroup(),
+			Dialog: tx.Dialog(), AlertDialog: tx.AlertDialog(), Popup: tx.Popup(), Heading: tx.Heading(),
+			Region: tx.Region(), Log: tx.Log(), Timer: tx.Timer(), Alert: tx.Alert(), Article: tx.Article(),
+			Deletion: tx.Deletion(), Insertion: tx.Insertion(), RowHeader: tx.RowHeader(), TabPanel: tx.TabPanel(),
+			SearchBox: tx.SearchBox(), Main: tx.Main(), Banner: tx.Banner(), ContentInfo: tx.ContentInfo(),
+			Complementary: tx.Complementary(),
+		}
+		e.accessWordsAt.locale, e.accessWordsAt.version = locale, version
+	}
+	return e.accessWords
+}
+
 // platformChoice says the choice among rows, items, tabs and cells as the
 // platforms read it: AccessChecked where AccessSelected says it.
 func platformChoice(t *platform.AccessTree) {
@@ -741,7 +859,7 @@ func platformChoice(t *platform.AccessTree) {
 // shows what is inside it too.
 func namedByContent(r platform.AccessRole) bool {
 	switch r {
-	case platform.RoleListItem, platform.RoleRow, platform.RoleTreeItem,
+	case platform.RoleListItem, platform.RoleRow, platform.RoleCell, platform.RoleTreeItem,
 		platform.RoleColumnHeader, platform.RoleRowHeader, platform.RoleHeading, platform.RoleLink, platform.RoleStatus, platform.RoleTooltip:
 		return true
 	}
@@ -1054,8 +1172,8 @@ func (e *engine) retellAccess() {
 // sameAccess reports whether tree b tells assistive technology what a
 // told: then nothing changed for it.
 func sameAccess(a, b *platform.AccessTree) bool {
-	if a.Focus != b.Focus || a.Selected != b.Selected || len(a.Nodes) != len(b.Nodes) ||
-		len(b.Announcements) > 0 || len(b.Alerts) > 0 {
+	if a.Focus != b.Focus || a.Selected != b.Selected || a.Words != b.Words || len(a.Nodes) != len(b.Nodes) ||
+		!slices.Equal(a.HitOrder, b.HitOrder) || len(b.Announcements) > 0 || len(b.Alerts) > 0 {
 		return false
 	}
 	for i := range b.Nodes {

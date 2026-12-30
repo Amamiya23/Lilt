@@ -3,6 +3,7 @@ package mobile
 import (
 	"math"
 	"runtime"
+	"slices"
 	"strconv"
 	"unicode/utf8"
 
@@ -284,14 +285,14 @@ func (s *surface) UpdateAccessibility(tree *platform.AccessTree) {
 		return
 	}
 	layout := old == nil || len(old.Nodes) != len(tree.Nodes) || old.Focus != tree.Focus
-	changed := layout
+	changed := layout || !slices.Equal(old.HitOrder, tree.HitOrder)
 	for i := range tree.Nodes {
 		if layout {
 			break
 		}
 		a, b := &old.Nodes[i], &tree.Nodes[i]
 		layout = a.ID != b.ID || a.Bounds != b.Bounds
-		changed = changed || layout || a.Label != b.Label || a.Value != b.Value || a.States != b.States ||
+		changed = changed || layout || a.Visible != b.Visible || a.Label != b.Label || a.Value != b.Value || a.States != b.States ||
 			a.Now != b.Now || a.Min != b.Min || a.Max != b.Max || a.Actions != b.Actions || a.Description != b.Description
 	}
 	if changed {
@@ -700,6 +701,15 @@ func (s *surface) accessTree() []byte {
 		return w.Buf
 	}
 	nodes := s.access.Nodes
+	var rank []int
+	if len(s.access.HitOrder) == len(nodes) {
+		rank = make([]int, len(nodes))
+		for order, idx := range s.access.HitOrder {
+			if idx >= 0 && idx < len(nodes) {
+				rank[idx] = order
+			}
+		}
+	}
 	covered := make([]bool, len(nodes))
 	emitted := make([]int, len(nodes))
 	for i := range nodes {
@@ -727,6 +737,10 @@ func (s *surface) accessTree() []byte {
 		}
 		covered[i] = inCovered || n.Label != "" && accessCoversContent(n.Role)
 		emitted[i] = int(n.ID)
+		order := i
+		if rank != nil {
+			order = rank[i]
+		}
 		w.Int(int(n.ID))
 		w.Int(parent)
 		w.Int(int(n.Role))
@@ -737,9 +751,14 @@ func (s *surface) accessTree() []byte {
 		w.Float(n.Bounds.Y)
 		w.Float(n.Bounds.W)
 		w.Float(n.Bounds.H)
+		w.Float(n.Visible.X)
+		w.Float(n.Visible.Y)
+		w.Float(n.Visible.W)
+		w.Float(n.Visible.H)
 		w.Int(int(n.States))
 		w.Int(int(n.Actions))
 		w.Int(n.Level)
+		w.Int(order)
 	}
 	return w.Buf
 }

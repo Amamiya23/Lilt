@@ -7,6 +7,7 @@ import (
 	"image"
 	"image/draw"
 	"os"
+	"slices"
 	"unsafe"
 
 	"github.com/ebitengine/purego"
@@ -390,6 +391,28 @@ func xFrameExtents(id uint64) (extents, bool) {
 	}
 	s := xScale()
 	return extents{left: int32(v[0]) / s, right: int32(v[1]) / s, top: int32(v[2]) / s, bottom: int32(v[3]) / s}, true
+}
+
+// xSupportsFrameExtents reports whether the running X11 window manager
+// advertises _NET_FRAME_EXTENTS in _NET_SUPPORTED on the root window.
+func xSupportsFrameExtents() bool {
+	if !xlib.ok || xlib.getWindowProperty == nil || xlib.errorTrapPush == nil || xlib.errorTrapPop == nil {
+		return false
+	}
+	want, ok := xatoms["_NET_FRAME_EXTENTS"]
+	if !ok {
+		if xlib.atom == nil {
+			return false
+		}
+		want = xatom("_NET_FRAME_EXTENTS")
+	}
+	if want == 0 {
+		return false
+	}
+	if _, ok := xatoms["_NET_SUPPORTED"]; !ok && xlib.atom == nil {
+		return false
+	}
+	return slices.Contains(xCardinals(xlib.root, "_NET_SUPPORTED"), want)
 }
 
 // xMove moves an X window to (x, y), in GDK's pixels: the window manager

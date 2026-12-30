@@ -616,8 +616,10 @@ type overlayShortcut struct {
 // element, an overlay's, which gets the keys the focused element and
 // those around it leave, wherever the focus is: the overlay on top
 // first, so that Escape closes the one on top, and before the window's
-// Shortcuts. It lasts as long as the element. An overlay of one's own
-// closes with it, as Popover and Dialog do:
+// Shortcuts. A button with the focus takes Enter and Space itself, as
+// Cancel in a dialog whose Enter confirms. It lasts as long as the
+// element. An overlay of one's own closes with it, as Popover and Dialog
+// do:
 //
 //	ui.Overlay(func() {
 //		ui.Column().Style(panel).OverlayShortcut(0, ui.KeyEscape, func() { open.Set(false) }).Children(content)

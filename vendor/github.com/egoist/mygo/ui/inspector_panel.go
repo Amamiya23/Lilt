@@ -54,6 +54,7 @@ func (in *inspector) buildPanel() {
 		if k.Key == KeyF && k.Mods == Cmd {
 			in.tab.Set(inspElements)
 			in.find.open.Set(true)
+			in.find.bar.Focus()
 			return true
 		}
 		return false

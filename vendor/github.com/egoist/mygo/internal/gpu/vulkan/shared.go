@@ -175,6 +175,33 @@ func (d *device) keep() {
 	devices.Unlock()
 }
 
+// DropKept gives back the device Prepare kept for a renderer that none
+// made, and would keep for one for as long as the process runs: every
+// window rendererless and hidden, as an app staying in the system tray
+// keeps them, asks for none (#4132). A renderer made after it draws on a
+// device made again, off the main thread, as Prepare would have one: the
+// next one makes a device where none is, rather than tell of the device
+// that went with the last renderer.
+func DropKept() {
+	prepared.Lock()
+	if prepared.busy {
+		prepared.drop = true
+		prepared.Unlock()
+		return
+	}
+	if prepared.err == nil {
+		prepared.done = false
+	}
+	prepared.Unlock()
+	devices.Lock()
+	d := devices.kept
+	devices.kept = nil
+	devices.Unlock()
+	if d != nil {
+		d.release()
+	}
+}
+
 // release lets go of the device, freeing it with its last renderer.
 func (d *device) release() {
 	devices.Lock()

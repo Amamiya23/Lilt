@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/internal/civil"
 	"github.com/egoist/mygo/internal/platform"
+	"github.com/egoist/mygo/internal/reactive"
 	"github.com/egoist/mygo/style"
 )
 
@@ -30,6 +31,7 @@ func timeLooks() *timeLook {
 			timeInputStyle: style.Of(
 				style.Direction(style.Horizontal), style.Align(style.Center), style.AlignSelf(style.Start), style.Padding(6, 8), style.MinHeight(28), style.NoShrink(true),
 				themedRadius(6), style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(style.Palette.Border),
+				style.FocusWithin(style.BorderColor(style.Palette.Accent)),
 				style.Invalid(style.BorderColor(style.Palette.Danger)),
 			),
 			timeSegmentStyle: style.Of(
@@ -61,6 +63,136 @@ type timeSegment struct {
 	typedAt time.Time
 }
 
+// TimeInputElement is a TimeInput: the group holding its hours, minutes
+// and half-of-the-day segments, which Style lays out and Disabled
+// disables, with methods to style its segments and separator and focus it.
+type TimeInputElement struct {
+	Element
+	ti *timeInput
+}
+
+// timeInput is the mutable state of a TimeInput across regional format
+// and language changes that rebuild its segments.
+type timeInput struct {
+	scope    *reactive.Owner
+	segs     []Element
+	sep      Element
+	segStyle []style.Attr
+	sepStyle []style.Attr
+}
+
+// SegmentStyle styles each segment of the time input (hours, minutes and,
+// in 12-hour formats, the half of the day) over the theme's look,
+// including state styles such as style.Focused (an empty style.Focused()
+// clears the default accent fill). Styles given here persist when the
+// user's regional format or language changes.
+//
+//	ui.TimeInput(alarm).SegmentStyle(
+//		s.Padding(2, 4),
+//		s.Focused(s.Background(tint), s.TextColor(s.Palette.Text)),
+//	)
+func (t *TimeInputElement) SegmentStyle(attrs ...style.Attr) *TimeInputElement {
+	if t == nil || t.ti == nil || len(attrs) == 0 || t.node() == 0 {
+		return t
+	}
+	ti := t.ti
+	ti.segStyle = append(ti.segStyle, attrs...)
+	apply := func() {
+		for _, seg := range ti.segs {
+			seg.Style(attrs...)
+		}
+	}
+	if ti.scope != nil {
+		ti.scope.Within(apply)
+	} else {
+		apply()
+	}
+	return t
+}
+
+// SeparatorStyle styles the separator between the hours and the minutes
+// over the theme's look. Styles given here persist when the user's
+// regional format or language changes.
+func (t *TimeInputElement) SeparatorStyle(attrs ...style.Attr) *TimeInputElement {
+	if t == nil || t.ti == nil || len(attrs) == 0 || t.node() == 0 {
+		return t
+	}
+	ti := t.ti
+	ti.sepStyle = append(ti.sepStyle, attrs...)
+	apply := func() {
+		ti.sep.Style(attrs...)
+	}
+	if ti.scope != nil {
+		ti.scope.Within(apply)
+	} else {
+		apply()
+	}
+	return t
+}
+
+// Focus gives the first segment the keyboard focus, as Element.Focus does.
+func (t *TimeInputElement) Focus(options ...FocusOptions) {
+	if len(options) > 1 {
+		panic("ui: Focus takes at most one FocusOptions")
+	}
+	if t == nil || t.ti == nil || len(t.ti.segs) == 0 {
+		return
+	}
+	t.ti.segs[0].Focus(options...)
+}
+
+// AutoFocus gives the first segment the keyboard focus as the frame that
+// first shows it lays out, as Element.AutoFocus does.
+func (t *TimeInputElement) AutoFocus(options ...FocusOptions) *TimeInputElement {
+	if len(options) > 1 {
+		panic("ui: AutoFocus takes at most one FocusOptions")
+	}
+	if t == nil || t.ti == nil {
+		return t
+	}
+	if id := t.node(); id != 0 {
+		e := t.c.e
+		e.beforeLayout = append(e.beforeLayout, func() {
+			if t.node() == 0 || len(t.ti.segs) == 0 {
+				return
+			}
+			first := t.ti.segs[0]
+			fid := first.node()
+			if fid == 0 || !e.shown(fid) || e.disabledIn(fid, 0) || e.inert(fid) {
+				return
+			}
+			first.Focus(options...)
+		})
+		e.wake()
+	}
+	return t
+}
+
+// Style sets the time input's style (including style.FocusWithin for its
+// border while a segment has the focus), as Element.Style does.
+func (t *TimeInputElement) Style(attrs ...style.Attr) *TimeInputElement {
+	if t != nil {
+		t.Element.Style(attrs...)
+	}
+	return t
+}
+
+// Label names the control for assistive technology, as Element.Label does.
+func (t *TimeInputElement) Label[V StringValue](v V) *TimeInputElement {
+	if t != nil {
+		t.Element.Label(v)
+	}
+	return t
+}
+
+// Disabled turns the control off while v is true, as Element.Disabled does.
+func (t *TimeInputElement) Disabled[V BoolValue](v V) *TimeInputElement {
+	if t != nil {
+		t.Element.Disabled(v)
+	}
+	return t
+}
+
 // TimeInput returns a field of the time of day of tm, in the hour cycle
 // of the user's regional formats (Context.Region): 15:04, or 3:04 PM with
 // the window's language's names of the halves of the day, before the
@@ -77,12 +209,13 @@ type timeSegment struct {
 // after the field's label and "hours", "minutes" and "AM/PM".
 //
 //	ui.Field("Alarm", func() { ui.TimeInput(alarm) })
-func TimeInput(tm *Signal[time.Time]) Element {
+func TimeInput(tm *Signal[time.Time]) *TimeInputElement {
 	c := cur()
 	e := c.e
 	f := c.formatsOf()
 	group := c.add(kindBox).baseStyle(timeLooks().timeInputStyle).Role(RoleGroup)
 	e.x(group.id).widget = timeGroup{}
+	ti := &timeInput{}
 	layout := NewMemo(func() timeFormat {
 		region, locale := f.get()
 		tf := timeFormat{twelve: region.HourCycle == 12}
@@ -97,14 +230,6 @@ func TimeInput(tm *Signal[time.Time]) Element {
 		tf.am, tf.pm = i18n.DayPeriods(locale, i18n.Abbreviated)
 		return tf
 	})
-	// within says a segment has the focus, which the field's border shows.
-	within := NewSignal(0)
-	group.Style(style.Dynamic(func() style.Attr {
-		if within.Get() > 0 {
-			return style.BorderColor(style.Palette.Accent)
-		}
-		return style.Attr{}
-	}))
 	set := func(h, m int) {
 		t := tm.Peek()
 		y, mo, d := t.Date()
@@ -116,6 +241,9 @@ func TimeInput(tm *Signal[time.Time]) Element {
 	}
 	group.Children(func() {
 		Dynamic(func() {
+			ti.scope = reactive.CurrentOwner()
+			ti.segs = ti.segs[:0]
+			ti.sep = Element{}
 			tf := layout.Get()
 			order := []int{0, 1}
 			if tf.twelve {
@@ -127,11 +255,20 @@ func TimeInput(tm *Signal[time.Time]) Element {
 			var segs [3]Element
 			for i, k := range order {
 				if k == 1 {
-					Text(tf.sep).Style(timeLooks().timeSepStyle)
+					sep := Text(tf.sep).baseStyle(timeLooks().timeSepStyle)
+					if len(ti.sepStyle) > 0 {
+						sep.Style(ti.sepStyle...)
+					}
+					ti.sep = sep
 				} else if i > 0 {
-					Box().Style(style.Width(4))
+					Box().baseStyle(style.Width(4))
 				}
-				segs[k] = timeSegmentView(c, f, tm, group, k, tf)
+				seg := timeSegmentView(c, f, tm, group, k, tf)
+				if len(ti.segStyle) > 0 {
+					seg.Style(ti.segStyle...)
+				}
+				segs[k] = seg
+				ti.segs = append(ti.segs, seg)
 			}
 			for i, k := range order {
 				seg, st := segs[k], &timeSegment{}
@@ -158,12 +295,6 @@ func TimeInput(tm *Signal[time.Time]) Element {
 					if digits != nil {
 						digits.on = in && e.byFinger
 					}
-					within.Update(func(n int) int {
-						if in {
-							return n + 1
-						}
-						return max(n-1, 0)
-					})
 				})
 				key := func(ev KeyEvent) bool {
 					if ev.Mods&^Shift != 0 {
@@ -310,7 +441,7 @@ func TimeInput(tm *Signal[time.Time]) Element {
 			}
 		})
 	})
-	return group
+	return &TimeInputElement{Element: group, ti: ti}
 }
 
 // digitsEditor is a TextInput's hours or minutes as the input method's:

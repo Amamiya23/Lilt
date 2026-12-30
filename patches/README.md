@@ -1,6 +1,6 @@
 # 本地依赖补丁
 
-仓库中的 `vendor/` 已包含 [MyGo v1.0.0-beta.18](https://github.com/egoist/mygo/releases/tag/v1.0.0-beta.18) 的 6 份补丁和 FLAC v1.0.14 的 1 份补丁。正常构建无需重复应用。
+仓库中的 `vendor/` 已包含 [MyGo v1.0.0-beta.19](https://github.com/egoist/mygo/releases/tag/v1.0.0-beta.19) 的 6 份补丁和 FLAC v1.0.14 的 1 份补丁。正常构建无需重复应用。
 
 ## 校验与重建
 
@@ -19,12 +19,12 @@ go run ./scripts/vendor-patches apply   # 重建整个 vendor，应用补丁并�
 
 | 补丁 | 用途 |
 | --- | --- |
-| `mygo-v1.0.0-beta.18-tray-check.patch` | Windows 11 自绘托盘菜单的勾选标记靠右，所有菜单项文字左对齐。透明菜单按绘制前后的颜色变化保留文字，兼容 GDI 未清零 Alpha 的情况（#30）。 |
-| `mygo-v1.0.0-beta.18-radix-color-swatches.patch` | ColorPicker / ColorWell 内置色块使用 Radix Colors 第 9 阶与黑色端点，保留自选色及透明度。 |
-| `mygo-v1.0.0-beta.18-linux-layer-drag.patch` | 以 GTK 4 提供的显示器逻辑坐标约束面板拖动，并在显示器几何变化后通知应用。 |
-| `mygo-v1.0.0-beta.18-window-state-settle.patch` | 允许桌面歌词在移动或调宽停稳后保存窗口状态。 |
-| `mygo-v1.0.0-beta.18-desktop-audio.patch` | 保留原采样率、可选预热、尾音排空及重开、ALSA 回退、暂停旧曲隔离、终止性 Shutdown、WSOLA 输出率步进，以及桌面高负载抗卡顿（Windows WASAPI MMCSS 实时线程优先级、事件驱动默认设备变更检测、免 `Gosched` 写入、无锁 `Position`/`Playing` 与 2 秒高优先级解码缓冲）。 |
-| `mygo-v1.0.0-beta.18-render-resource-lifetime.patch` | 跨开关复用闲置遮罩，为固定坐标裁剪保留可复用尺寸，让 D3D11、GL、Metal 和 Vulkan 清理退场的临时纹理及离屏层，并在 Windows D3D11 闲置或遮挡时回收离屏纹理、画布、临时模糊目标、闲置 CPU 遮罩并调用 `IDXGIDevice3::Trim`；闲置清理保留最新帧图片纹理以避免恢复窗口时同步重解码。 |
+| `mygo-v1.0.0-beta.19-tray-check.patch` | Windows 11 自绘托盘菜单的勾选标记靠右，所有菜单项文字左对齐。透明菜单按绘制前后的颜色变化保留文字，兼容 GDI 未清零 Alpha 的情况（#30）。 |
+| `mygo-v1.0.0-beta.19-radix-color-swatches.patch` | ColorPicker / ColorWell 内置色块使用 Radix Colors 第 9 阶与黑色端点，保留自选色及透明度。 |
+| `mygo-v1.0.0-beta.19-linux-layer-drag.patch` | 以 GTK 4 提供的显示器逻辑坐标约束面板拖动，并在显示器几何变化后通知应用。 |
+| `mygo-v1.0.0-beta.19-window-state-settle.patch` | 允许桌面歌词在移动或调宽停稳后保存窗口状态。 |
+| `mygo-v1.0.0-beta.19-desktop-audio.patch` | 保留原采样率、可选预热、尾音排空及重开、ALSA 回退、暂停旧曲隔离、终止性 Shutdown、WSOLA 输出率步进，以及桌面高负载抗卡顿（Windows WASAPI MMCSS 实时线程优先级、事件驱动默认设备变更检测、免 `Gosched` 写入、无锁 `Position`/`Playing` 与 2 秒高优先级解码缓冲）。 |
+| `mygo-v1.0.0-beta.19-render-resource-lifetime.patch` | 跨开关复用闲置遮罩，为固定坐标裁剪保留可复用尺寸，让 D3D11、GL、Metal 和 Vulkan 清理退场的临时纹理及离屏层，并在 Windows D3D11 闲置或遮挡时回收离屏纹理、画布、临时模糊目标、闲置 CPU 遮罩并调用 `IDXGIDevice3::Trim`；闲置清理保留最新帧图片纹理以避免恢复窗口时同步重解码。 |
 
 `windows-state-compat` 已迁回 [应用层窗口状态迁移](../internal/app/window_state.go)，在 MyGo 读取窗口状态前处理旧版 `windowsBounds`，优先保留有效的上游像素尺寸。
 MyGo 1.0 原生窗口的保留场景使用 `Kept` 路径，实测 `glyph-color-damage` 的逐操作比较分支零命中，已移除该补丁。旧版脏区面积的测量结果不适用于当前路径。
@@ -40,6 +40,11 @@ v0.9.2 已包含上游 Tester 同名内联链接目标修复（#1488）和解析
 
 `flac-v1.0.14-reuse-samples.patch` 允许连续播放复用每声道的整数样本缓冲。
 普通解码入口和 seek 探测仍使用独立的样本。
+
+## v1.0.0-beta.19 升级
+
+- Windows 和 Linux 窗口持续隐藏 30 秒后，上游释放渲染器，并在所有窗口都不再需要共享设备时释放设备（[#4914](https://github.com/egoist/mygo/pull/4914)）。本地补丁继续处理短时遮挡、可见窗口闲置和播放页收起时的资源回收。窗口重新显示时，已释放的渲染器由上游重建。
+- 渲染补丁按新版 D3D11 和 GL 源码重新生成，保留上游统一使用 `Present1` 的路径。其余 5 份 MyGo 补丁内容不变。
 
 ## v1.0.0-beta.18 升级
 

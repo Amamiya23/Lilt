@@ -109,8 +109,26 @@ type Application struct {
 }
 
 // updatedStart, when set (updater_start.go), judges a start after an
-// update, before anything else of the app's.
-var updatedStart func()
+// update, before anything else of the app's; updatedStartOnce ensures
+// Updater.JudgeStart and App.Run together run it at most once.
+var (
+	updatedStart     func()
+	updatedStartOnce sync.Once
+)
+
+// runUpdatedStart calls updatedStart at most once, skipping generate mode
+// so an app that calls Updater.JudgeStart before App.Run still writes its
+// TypeScript client without judging a start.
+func runUpdatedStart() {
+	if os.Getenv("MYGO_GENERATE") != "" {
+		return
+	}
+	updatedStartOnce.Do(func() {
+		if updatedStart != nil {
+			updatedStart()
+		}
+	})
+}
 
 // App is the application singleton.
 var App = &Application{readyCh: make(chan struct{}), Dock: &Dock{}, JumpList: &JumpList{}}
@@ -142,9 +160,7 @@ func (a *Application) Run() error {
 	a.running = true
 	a.mu.Unlock()
 	logCrashes()
-	if updatedStart != nil {
-		updatedStart()
-	}
+	runUpdatedStart()
 	go cleanUpdateLeftovers()
 
 	b := backend()

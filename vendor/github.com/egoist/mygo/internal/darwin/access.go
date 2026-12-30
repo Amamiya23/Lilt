@@ -921,18 +921,30 @@ func (s *surface) destroyAccess() {
 }
 
 // accessAt returns the innermost element at a point of the view, of
-// those that show there: not a row a scroll container cuts there.
+// those that show there: not a row a scroll container cuts there, and
+// respecting paint order when z-ordering puts a control over siblings
+// that follow it in tree order.
 func (s *surface) accessAt(x, y float64) id {
-	found := id(0)
-	for i := range s.access.Nodes {
+	if order := s.access.HitOrder; len(order) == len(s.access.Nodes) {
+		for i := len(order) - 1; i >= 0; i-- {
+			n := &s.access.Nodes[order[i]]
+			if n.Visible.Contains(x, y) {
+				if el := s.elements[n.ID]; el != nil {
+					return el.obj
+				}
+			}
+		}
+		return 0
+	}
+	for i := len(s.access.Nodes) - 1; i >= 0; i-- {
 		n := &s.access.Nodes[i]
 		if n.Visible.Contains(x, y) {
 			if el := s.elements[n.ID]; el != nil {
-				found = el.obj // later nodes are deeper or above
+				return el.obj
 			}
 		}
 	}
-	return found
+	return 0
 }
 
 // screenRect converts a rectangle of the view to the screen.

@@ -192,14 +192,15 @@ type window struct {
 	relayout bool
 	previous [2]int32
 	// framed tells that the window manager framed the window that shows,
-	// and frame is its frame as last seen, once seenFrame is set (see
-	// frameExtents). X11 only.
-	framed, seenFrame bool
-	frame             extents
-	state             uint32
-	minW, minH        int32
-	maxW, maxH        int32
-	aspect            float64
+	// frameKnown tells that _NET_FRAME_EXTENTS was read for it since it
+	// showed, and frame is its frame as last seen, once seenFrame is set
+	// (see frameExtents). X11 only.
+	framed, frameKnown, seenFrame bool
+	frame                         extents
+	state                         uint32
+	minW, minH                    int32
+	maxW, maxH                    int32
+	aspect                        float64
 
 	// captureMuted tells, by platform.CaptureKind, the capture that
 	// SetCaptureState muted, until it stops, which SetAudioMuted mutes
@@ -596,7 +597,7 @@ func (w *window) frameExtents() extents {
 	}
 	if id := w.xid(); id != 0 && w.framed && gtkWidgetGetMapped(w.win) {
 		if f, ok := xFrameExtents(id); ok {
-			w.frame, w.seenFrame = f, true
+			w.frame, w.frameKnown, w.seenFrame = f, true, true
 			const special = stateMaximized | stateFullscreen | stateTiled | stateIconified
 			if !w.undecorated() && w.state&special == 0 {
 				w.b.frames[resizable] = f
@@ -611,6 +612,22 @@ func (w *window) frameExtents() extents {
 		return extents{}
 	}
 	return w.b.frames[resizable]
+}
+
+// awaitingFrame reports whether a decorated X11 window that is showing
+// is still waiting for the window manager's real _NET_FRAME_EXTENTS.
+// Until those arrive, frameExtents returns a placeholder (zero on the
+// app's first window), and an early layout or ConfigureNotify before
+// reparenting must not mark the bounds request complete.
+func (w *window) awaitingFrame() bool {
+	if !w.b.onX11 || w.popover || w.frameKnown || w.undecorated() {
+		return false
+	}
+	const special = stateMaximized | stateFullscreen | stateTiled | stateIconified
+	if w.state&special != 0 {
+		return false
+	}
+	return xSupportsFrameExtents()
 }
 
 // contentInsets returns where the content is inside the window GTK sizes:
@@ -1064,7 +1081,7 @@ func (w *window) willShow() {
 	if gtkWidgetGetVisible(w.win) {
 		return
 	}
-	w.framed = false // until the window manager frames it again
+	w.framed, w.frameKnown = false, false // until the window manager frames it again
 	if !w.b.windowManager(w.win) {
 		return
 	}
@@ -2250,8 +2267,11 @@ func (w *window) atRequested() bool {
 	if id == 0 {
 		return false
 	}
-	x, y, ok := xOrigin(id)
 	f := w.frameExtents()
+	if w.awaitingFrame() || f != w.requestFrame {
+		return false
+	}
+	x, y, ok := xOrigin(id)
 	return ok && x-f.left == int32(r.X) && y-f.top == int32(r.Y)
 }
 
@@ -2291,7 +2311,11 @@ func (w *window) askMove(id uint64, x, y int32) {
 // Bounds then tells where the window is, as GTK 3 and Chromium take the
 // window manager's configure notify for the window's bounds.
 func (w *window) placedByWM() bool {
-	return w.b.onX11 && w.answered && !w.placeAgain
+	if !w.b.onX11 || !w.answered || w.placeAgain {
+		return false
+	}
+	f := w.frameExtents()
+	return !w.awaitingFrame() && (w.requested == nil || f == w.requestFrame)
 }
 
 // xConfigured takes an X11 configure notify of the window, the window
@@ -2306,6 +2330,9 @@ func (w *window) xConfigured(synthetic bool, serial uint64) {
 	}
 	if r := w.requested; r != nil {
 		f := w.frameExtents()
+		if w.awaitingFrame() {
+			return
+		}
 		if old := w.requestFrame; f != old {
 			// The window manager framed the window otherwise than
 			// expected as it placed it. It positions the frame, so the
@@ -2321,6 +2348,9 @@ func (w *window) xConfigured(synthetic bool, serial uint64) {
 				r.Width, r.Height = int(rw+f.left+f.right), int(rh+f.top+f.bottom)
 				w.requestFrame, w.previous = f, [2]int32{w.width, w.height}
 				gtkWindowSetDefaultSize(w.win, rw, rh)
+				if gtkWidgetGetWidth(w.win) == 0 {
+					w.relayout = true
+				}
 			}
 		}
 		rw, rh := w.size()

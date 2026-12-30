@@ -4005,3 +4005,375 @@ func UndoStep(step string) string {
 func (msgs Messages) UndoStep(step string) string {
 	return Catalog.Format(msgs.locale, "undoStep", map[string]any{"step": step})
 }
+
+// ToggleSwitch says "toggle switch"
+// in the language the app shows.
+//
+// What screen readers on Windows read as the role of a switch, which UI
+// Automation has no control type of its own for.
+func ToggleSwitch() string {
+	return Catalog.Say("toggleSwitch", nil)
+}
+
+// ToggleSwitch says "toggle switch"
+// in the language of msgs.
+//
+// What screen readers on Windows read as the role of a switch, which UI
+// Automation has no control type of its own for.
+func (msgs Messages) ToggleSwitch() string {
+	return Catalog.Format(msgs.locale, "toggleSwitch", nil)
+}
+
+// MenuButton says "menu button"
+// in the language the app shows.
+//
+// What screen readers on Windows read as the role of a button that opens a
+// menu.
+func MenuButton() string {
+	return Catalog.Say("menuButton", nil)
+}
+
+// MenuButton says "menu button"
+// in the language of msgs.
+//
+// What screen readers on Windows read as the role of a button that opens a
+// menu.
+func (msgs Messages) MenuButton() string {
+	return Catalog.Format(msgs.locale, "menuButton", nil)
+}
+
+// RadioGroup says "radio group"
+// in the language the app shows.
+//
+// What screen readers on Windows read as the role of a group of radio
+// buttons.
+func RadioGroup() string {
+	return Catalog.Say("radioGroup", nil)
+}
+
+// RadioGroup says "radio group"
+// in the language of msgs.
+//
+// What screen readers on Windows read as the role of a group of radio
+// buttons.
+func (msgs Messages) RadioGroup() string {
+	return Catalog.Format(msgs.locale, "radioGroup", nil)
+}
+
+// Dialog says "dialog"
+// in the language the app shows.
+//
+// What screen readers on Windows read as the role of a dialog.
+func Dialog() string {
+	return Catalog.Say("dialog", nil)
+}
+
+// Dialog says "dialog"
+// in the language of msgs.
+//
+// What screen readers on Windows read as the role of a dialog.
+func (msgs Messages) Dialog() string {
+	return Catalog.Format(msgs.locale, "dialog", nil)
+}
+
+// AlertDialog says "alert dialog"
+// in the language the app shows.
+//
+// What screen readers on Windows read as the role of a dialog that
+// interrupts with something important.
+func AlertDialog() string {
+	return Catalog.Say("alertDialog", nil)
+}
+
+// AlertDialog says "alert dialog"
+// in the language of msgs.
+//
+// What screen readers on Windows read as the role of a dialog that
+// interrupts with something important.
+func (msgs Messages) AlertDialog() string {
+	return Catalog.Format(msgs.locale, "alertDialog", nil)
+}
+
+// Popup says "popup"
+// in the language the app shows.
+//
+// What screen readers on Windows read as the role of a popup over the
+// content.
+func Popup() string {
+	return Catalog.Say("popup", nil)
+}
+
+// Popup says "popup"
+// in the language of msgs.
+//
+// What screen readers on Windows read as the role of a popup over the
+// content.
+func (msgs Messages) Popup() string {
+	return Catalog.Format(msgs.locale, "popup", nil)
+}
+
+// Heading says "heading"
+// in the language the app shows.
+//
+// What screen readers on Windows read as the role of a heading.
+func Heading() string {
+	return Catalog.Say("heading", nil)
+}
+
+// Heading says "heading"
+// in the language of msgs.
+//
+// What screen readers on Windows read as the role of a heading.
+func (msgs Messages) Heading() string {
+	return Catalog.Format(msgs.locale, "heading", nil)
+}
+
+// Region says "region"
+// in the language the app shows.
+//
+// What screen readers on Windows read as the role of a region, a landmark
+// with a name.
+func Region() string {
+	return Catalog.Say("region", nil)
+}
+
+// Region says "region"
+// in the language of msgs.
+//
+// What screen readers on Windows read as the role of a region, a landmark
+// with a name.
+func (msgs Messages) Region() string {
+	return Catalog.Format(msgs.locale, "region", nil)
+}
+
+// Log says "log"
+// in the language the app shows.
+//
+// What screen readers on Windows read as the role of a log, a live region
+// whose new content is read as it is added.
+func Log() string {
+	return Catalog.Say("log", nil)
+}
+
+// Log says "log"
+// in the language of msgs.
+//
+// What screen readers on Windows read as the role of a log, a live region
+// whose new content is read as it is added.
+func (msgs Messages) Log() string {
+	return Catalog.Format(msgs.locale, "log", nil)
+}
+
+// Timer says "timer"
+// in the language the app shows.
+//
+// What screen readers on Windows read as the role of a timer, a live region
+// of the time passed.
+func Timer() string {
+	return Catalog.Say("timer", nil)
+}
+
+// Timer says "timer"
+// in the language of msgs.
+//
+// What screen readers on Windows read as the role of a timer, a live region
+// of the time passed.
+func (msgs Messages) Timer() string {
+	return Catalog.Format(msgs.locale, "timer", nil)
+}
+
+// Alert says "alert"
+// in the language the app shows.
+//
+// What screen readers on Windows read as the role of an alert, a live
+// region read at once.
+func Alert() string {
+	return Catalog.Say("alert", nil)
+}
+
+// Alert says "alert"
+// in the language of msgs.
+//
+// What screen readers on Windows read as the role of an alert, a live
+// region read at once.
+func (msgs Messages) Alert() string {
+	return Catalog.Format(msgs.locale, "alert", nil)
+}
+
+// Article says "article"
+// in the language the app shows.
+//
+// What screen readers on Windows read as the role of an article, a
+// self-contained piece of content.
+func Article() string {
+	return Catalog.Say("article", nil)
+}
+
+// Article says "article"
+// in the language of msgs.
+//
+// What screen readers on Windows read as the role of an article, a
+// self-contained piece of content.
+func (msgs Messages) Article() string {
+	return Catalog.Format(msgs.locale, "article", nil)
+}
+
+// Deletion says "deletion"
+// in the language the app shows.
+//
+// What screen readers on Windows read as the role of content removed from a
+// document.
+func Deletion() string {
+	return Catalog.Say("deletion", nil)
+}
+
+// Deletion says "deletion"
+// in the language of msgs.
+//
+// What screen readers on Windows read as the role of content removed from a
+// document.
+func (msgs Messages) Deletion() string {
+	return Catalog.Format(msgs.locale, "deletion", nil)
+}
+
+// Insertion says "insertion"
+// in the language the app shows.
+//
+// What screen readers on Windows read as the role of content added to a
+// document.
+func Insertion() string {
+	return Catalog.Say("insertion", nil)
+}
+
+// Insertion says "insertion"
+// in the language of msgs.
+//
+// What screen readers on Windows read as the role of content added to a
+// document.
+func (msgs Messages) Insertion() string {
+	return Catalog.Format(msgs.locale, "insertion", nil)
+}
+
+// RowHeader says "row header"
+// in the language the app shows.
+//
+// What screen readers on Windows read as the role of a table's row header.
+func RowHeader() string {
+	return Catalog.Say("rowHeader", nil)
+}
+
+// RowHeader says "row header"
+// in the language of msgs.
+//
+// What screen readers on Windows read as the role of a table's row header.
+func (msgs Messages) RowHeader() string {
+	return Catalog.Format(msgs.locale, "rowHeader", nil)
+}
+
+// TabPanel says "tab panel"
+// in the language the app shows.
+//
+// What screen readers on Windows read as the role of the content a tab
+// shows.
+func TabPanel() string {
+	return Catalog.Say("tabPanel", nil)
+}
+
+// TabPanel says "tab panel"
+// in the language of msgs.
+//
+// What screen readers on Windows read as the role of the content a tab
+// shows.
+func (msgs Messages) TabPanel() string {
+	return Catalog.Format(msgs.locale, "tabPanel", nil)
+}
+
+// Main says "main"
+// in the language the app shows.
+//
+// What screen readers on Windows read as the main landmark, the window's
+// main content.
+func Main() string {
+	return Catalog.Say("main", nil)
+}
+
+// Main says "main"
+// in the language of msgs.
+//
+// What screen readers on Windows read as the main landmark, the window's
+// main content.
+func (msgs Messages) Main() string {
+	return Catalog.Format(msgs.locale, "main", nil)
+}
+
+// Banner says "banner"
+// in the language the app shows.
+//
+// What screen readers on Windows read as the banner landmark, a page's
+// header.
+func Banner() string {
+	return Catalog.Say("banner", nil)
+}
+
+// Banner says "banner"
+// in the language of msgs.
+//
+// What screen readers on Windows read as the banner landmark, a page's
+// header.
+func (msgs Messages) Banner() string {
+	return Catalog.Format(msgs.locale, "banner", nil)
+}
+
+// ContentInfo says "content information"
+// in the language the app shows.
+//
+// What screen readers on Windows read as the content information landmark,
+// a page's footer.
+func ContentInfo() string {
+	return Catalog.Say("contentInfo", nil)
+}
+
+// ContentInfo says "content information"
+// in the language of msgs.
+//
+// What screen readers on Windows read as the content information landmark,
+// a page's footer.
+func (msgs Messages) ContentInfo() string {
+	return Catalog.Format(msgs.locale, "contentInfo", nil)
+}
+
+// Complementary says "complementary"
+// in the language the app shows.
+//
+// What screen readers on Windows read as the complementary landmark, an
+// aside.
+func Complementary() string {
+	return Catalog.Say("complementary", nil)
+}
+
+// Complementary says "complementary"
+// in the language of msgs.
+//
+// What screen readers on Windows read as the complementary landmark, an
+// aside.
+func (msgs Messages) Complementary() string {
+	return Catalog.Format(msgs.locale, "complementary", nil)
+}
+
+// SearchBox says "search box"
+// in the language the app shows.
+//
+// What screen readers on Windows read as the role of a text field for
+// searching.
+func SearchBox() string {
+	return Catalog.Say("searchBox", nil)
+}
+
+// SearchBox says "search box"
+// in the language of msgs.
+//
+// What screen readers on Windows read as the role of a text field for
+// searching.
+func (msgs Messages) SearchBox() string {
+	return Catalog.Format(msgs.locale, "searchBox", nil)
+}

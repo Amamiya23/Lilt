@@ -1639,13 +1639,12 @@ func (r *Renderer) forget() {
 }
 
 // Software reports whether the context draws on the CPU, as Mesa's
-// llvmpipe (where MYGO_GPU=1 has Linux draw with OpenGL anyway) and the
-// SwiftShader of browsers without a GPU, for ui's Painter.Accelerated.
+// llvmpipe (in offscreen tests) and the SwiftShader of browsers without
+// a GPU, for ui's Painter.Accelerated.
 func (r *Renderer) Software() bool { return r.software }
 
 // softwareRenderer reports whether a context's renderer string names a
-// renderer drawing on the CPU (internal/linux's softwareGL, which picks
-// whether surfaces draw with OpenGL, knows Mesa's).
+// renderer drawing on the CPU.
 func softwareRenderer(name string) bool {
 	n := strings.ToLower(name)
 	for _, s := range []string{"llvmpipe", "softpipe", "swrast", "software rasterizer", "swiftshader", "basic render driver"} {

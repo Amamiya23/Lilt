@@ -116,7 +116,6 @@ const (
 	factoryMakeWindowAssoc     = 8
 	factoryCreateSwapChainHwnd = 15
 	factoryCreateSwapChainComp = 24 // CreateSwapChainForComposition
-	scPresent                  = 8
 	scPresent1                 = 22 // IDXGISwapChain1
 	scSetBackgroundColor       = 25 // IDXGISwapChain1
 	scGetBuffer                = 9
@@ -503,6 +502,13 @@ const (
 
 // noPartial draws every frame whole, for measurements that compare.
 var noPartial = os.Getenv("MYGO_PARTIAL") == "0"
+
+// partialDisabled reports whether MYGO_PARTIAL=0 disabled partial redraws,
+// either at process start or at runtime (for example via os.Setenv in main
+// before App.Run).
+func partialDisabled() bool {
+	return noPartial || os.Getenv("MYGO_PARTIAL") == "0"
+}
 
 // New creates a renderer drawing into the window hwnd, on the GPU or, when
 // there is none, with Windows' software rasterizer (WARP). Its frames are
@@ -2211,13 +2217,19 @@ var resizeBuffersCall = func(swapChain, n, w, h, flags uintptr) uintptr {
 	return call(swapChain, scResizeBuffers, n, w, h, 0, flags)
 }
 
-// presentCall calls Present, or Present1 with params when the frame drew
-// in part; tests replace it.
+// fullPresentParams is an empty DXGI_PRESENT_PARAMETERS, which presents the
+// whole frame through Present1 so the swap chain never alternates between
+// Present and Present1 (overlay hooks such as GamePP and RTSS detour both
+// and thrash when an app switches between them).
+var fullPresentParams presentParameters
+
+// presentCall calls IDXGISwapChain1::Present1, with params when the frame
+// drew in part or fullPresentParams when it drew whole; tests replace it.
 var presentCall = func(swapChain, sync, flags uintptr, params *presentParameters) uintptr {
-	if params != nil {
-		return call(swapChain, scPresent1, sync, flags, uintptr(unsafe.Pointer(params)))
+	if params == nil {
+		params = &fullPresentParams
 	}
-	return call(swapChain, scPresent, sync, flags)
+	return call(swapChain, scPresent1, sync, flags, uintptr(unsafe.Pointer(params)))
 }
 
 // FrameInfo describes the last frame for MYGO_FRAME_STATS.

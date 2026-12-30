@@ -20,9 +20,16 @@ var (
 		return style.Of(style.Overflow(style.Scroll), style.Padding(8), style.Gap(8))
 	}}
 	gridCellStyle = &lazyStyle{make: func() style.Attr {
-		return style.Of(style.Grow(1), style.Width(0), themedRadius(6), style.Padding(6), style.Align(style.Center), style.Justify(style.Center), style.Overflow(style.Clip))
+		return style.Of(themedRadius(6), style.Padding(6), style.Align(style.Center), style.Justify(style.Center), style.Overflow(style.Clip))
 	}}
 )
+
+// gridRowStyle sizes a GridView row as cols equal column tracks and one
+// row track, so cells in full and partially filled rows share the same
+// border-box width regardless of their padding or borders.
+func gridRowStyle(cols int) style.Attr {
+	return style.Of(style.Columns(style.Repeat(cols, style.Fr(1))), style.Rows(style.Tracks(style.Fr(1))), style.Align(style.Stretch))
+}
 
 // GridElement is a GridView.
 type GridElement[T any, K comparable] struct {
@@ -101,7 +108,7 @@ func GridView[T any, K comparable, V ListValue[T]](items V, key func(T) K, cell 
 	v.role = 0
 	v.same = func(a, b gridChunk) bool { return a == b }
 	v.at = func(i int) gridChunk { return gridChunk{i * g.cols, g.cols, g.gen} }
-	v.rowStyle = e.styles.styleID(style.Direction(style.Horizontal), style.Align(style.Stretch))
+	v.rowStyle = e.styles.styleID(gridRowStyle(g.cols))
 	t := &e.styles
 	v.chosen = chosenStyles{t.styleID(gridCellStyle.get()), t.styleID(gridCellStyle.get(), chosenDim.get()), t.styleID(gridCellStyle.get(), chosenFocus.get())}
 	v.columns = func(w, gap float32) {
@@ -122,6 +129,7 @@ func GridView[T any, K comparable, V ListValue[T]](items V, key func(T) K, cell 
 		// The rows in view keep their first items.
 		first := v.anchor * g.cols
 		g.cols = cols
+		v.rowStyle = e.styles.styleID(gridRowStyle(cols))
 		v.count(g.rows())
 		v.anchor, v.off, v.keyed = first/cols, 0, false
 	}
@@ -129,11 +137,7 @@ func GridView[T any, K comparable, V ListValue[T]](items V, key func(T) K, cell 
 		// Over the row's style as an app's is: the gap follows the theme's
 		// Spacing as the grid's does, not once more in the row.
 		Element{c: c, id: r.node, gen: e.n(r.node).gen}.Style(style.Gap(g.gap))
-		for j := r.item.start; j < r.item.start+r.item.cols; j++ {
-			if j >= len(g.items) {
-				Box().Style(style.Grow(1), style.Width(0))
-				continue
-			}
+		for j := r.item.start; j < min(r.item.start+r.item.cols, len(g.items)); j++ {
 			g.placeCell(c, r.node, j, same, cell)
 		}
 	}
