@@ -787,8 +787,8 @@ type itemFill struct {
 // WinUI's Acrylic tint over the material. What draw draws goes over the
 // veil's own color instead, opaque, so that ClearType blends its strokes
 // with the background the shell's menus draw theirs over, and covers the
-// material as they do: the pixels that drawing leaves no alpha to, which
-// are the ones GDI and the icons paint, take the item's.
+// material as they do. Compare colors against the undrawn card because
+// GDI can leave the alpha byte untouched when it draws text.
 func paintItem(dc uintptr, r rect, f itemFill, plate *rect, radius float64, draw func(img *bitmap, r rect)) {
 	w, h := r.Right-r.Left, r.Bottom-r.Top
 	if w <= 0 || h <= 0 {
@@ -846,18 +846,20 @@ func paintItem(dc uintptr, r rect, f itemFill, plate *rect, radius float64, draw
 	for i, k := range black.px {
 		black.px[i] = unblend(k, white.px[i])
 	}
-	white.free()
+	defer white.free()
 	card := newBitmap(dc, w, h)
 	if card == nil {
 		return
 	}
 	defer card.free()
 	back(card, f.veil.color, true)
+	// The white pass is no longer needed. Reuse it for the background.
+	copy(white.px, card.px)
 	procGdiFlush.Call()
 	draw(card, rect{0, 0, w, h})
 	procGdiFlush.Call()
 	for i, px := range card.px {
-		if px>>24 == 0 {
+		if (px^white.px[i])&0xFFFFFF != 0 {
 			black.px[i] = px | 0xFF000000
 		}
 	}
