@@ -175,7 +175,7 @@ func (a *app) mobileLibraryLikedHero() {
 				s.Background(white.Alpha(0.22)), s.Pressed(s.Scale(0.92)),
 				ui.Animate(&ui.Transition{Animation: ui.Snappy, Pose: true}),
 			)
-			play.Children(func() { ui.Icon(iconPlay).Style(s.Width(14), s.Height(14), s.Margin(0, 0, 0, 2)) })
+			play.Children(func() { ui.Icon(iconPlay).Style(s.Width(14), s.Height(14)) })
 			play.OnClick(a.action(a.mobilePlayLiked))
 		})
 		ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(2), s.Align(s.Start)).Children(func() {

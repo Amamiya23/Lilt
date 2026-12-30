@@ -361,7 +361,7 @@ func (a *app) mobileDailyCard(width float32) {
 						})
 						return
 					}
-					ui.Icon(iconPlay).Style(s.Width(13), s.Height(13), s.Margin(0, 0, 0, 2))
+					ui.Icon(iconPlay).Style(s.Width(13), s.Height(13))
 				})
 			})
 			play.OnClick(func() {
@@ -513,7 +513,7 @@ func (a *app) mobileRadioCard(width float32) {
 						})
 						return
 					}
-					ui.Icon(iconPlay).Style(s.Width(13), s.Height(13), s.Margin(0, 0, 0, 2))
+					ui.Icon(iconPlay).Style(s.Width(13), s.Height(13))
 				})
 			})
 		})
