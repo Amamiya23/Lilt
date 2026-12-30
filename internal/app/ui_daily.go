@@ -654,8 +654,18 @@ func (a *app) dailyPicks(songs []qqmusic.Track, allowHover func() bool) {
 			current := a.homeTrackCurrent(tr)
 			hovered := glide.background(row, p, current.Get, allowHover)
 			revealed := rowHoverReveal(row, hovered)
+			playTrack := func() {
+				if cur := a.pl.Current(); cur != nil && cur.ID == tr.ID {
+					a.pl.TogglePlay()
+				} else {
+					a.pl.PlayQueue(songs, i)
+				}
+			}
 			row.Children(func() {
 				slot := ui.Box().Style(style.Width(18), style.Height(18)).Style(style.Align(style.Center), style.Justify(style.Center))
+				if a.canPlay(tr) {
+					slot.OnClick(playTrack)
+				}
 				playAlpha := ui.AnimateTo(func() float32 {
 					return b2f(!current.Get() && revealed() && a.canPlay(tr))
 				}, ui.Animation{Duration: rowHoverFadeDuration})
@@ -678,13 +688,7 @@ func (a *app) dailyPicks(songs []qqmusic.Track, allowHover func() bool) {
 					a.artistLinks(tr, white.Alpha(0.64), white).Style(style.FontSize(11.5), style.MaxLines(1))
 				})
 			})
-			row.OnClick(func() {
-				if cur := a.pl.Current(); cur != nil && cur.ID == tr.ID {
-					a.pl.TogglePlay()
-				} else {
-					a.pl.PlayQueue(songs, i)
-				}
-			})
+			a.bindTrackPlay(row, nil, playTrack)
 		}
 	})
 }

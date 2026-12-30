@@ -25,6 +25,7 @@ const (
 	segmentLyricsMode
 	segmentDesktopLyricsLines
 	segmentTaskbarMaterial
+	segmentTrackPlay
 	segmentLocal
 	segmentArtist
 	segmentFMMode

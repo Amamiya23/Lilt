@@ -322,14 +322,19 @@ func (a *app) songShelfRow(shelf *qqmusic.SongShelf, i int, allowHover func() bo
 	row := ui.Row().Style(style.Height(76), style.Padding(6), style.Gap(3), style.Radius(8), style.Align(style.Center)).ContextMenu(a.songItems(tr, 0))
 	hovered := (*hoverGlideTarget)(nil).background(row, p, current.Get, allowHover)
 	row.Children(func() {
+		playTrack := func() { a.playShelfSong(shelf, i) }
 		b := ui.ButtonBase().Key("song").Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(10), style.Align(style.Center)).Label(tr.Name).
-			Disabled(!a.canPlay(tr)).OnClick(func() { a.playShelfSong(shelf, i) })
+			Disabled(!a.canPlay(tr))
+		a.bindTrackPlay(b, nil, playTrack)
 		revealed := rowHoverReveal(b, hovered)
 		if !a.canPlay(tr) {
 			b.Style(ui.LiveOpacity(0.42))
 		}
 		b.Children(func() {
 			coverSlot := ui.Box().Style(style.Width(48), style.Height(48)).Style(style.Radius(6))
+			if a.canPlay(tr) {
+				coverSlot.OnClick(playTrack)
+			}
 			overlayAlpha := ui.AnimateTo(func() float32 {
 				return b2f(current.Get() || (revealed() && a.canPlay(tr)))
 			}, ui.Animation{Duration: rowHoverFadeDuration})
