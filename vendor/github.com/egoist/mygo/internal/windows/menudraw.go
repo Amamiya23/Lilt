@@ -103,7 +103,8 @@ type menuLook struct {
 	radio     bool
 	// column is whether the menu has a column for the marks of checkable
 	// items, which all its items leave room for.
-	column bool
+	column        bool
+	trailingMarks bool
 	// icon is the item's icon, and icons whether the menu has a column
 	// for icons, after that of the marks (menuicon.go).
 	icon  *platform.MenuIcon
@@ -685,14 +686,20 @@ func (b *Backend) drawItem(hwnd uintptr, l *menuLook, d *drawItemStruct) {
 			procSelectObject.Call(dc, old)
 		}
 		if l.column {
+			markX := x
+			if l.trailingMarks {
+				markX = right - toPx(16, dpi)
+				right -= toPx(menuMarkColumn, dpi)
+			} else {
+				x += toPx(menuMarkColumn, dpi)
+			}
 			if state&odsChecked != 0 {
 				g := uint16(glyphCheck)
 				if l.radio {
 					g = glyphBullet
 				}
-				glyph(g, rect{x, r.Top, x + toPx(16, dpi), r.Bottom}, fore)
+				glyph(g, rect{markX, r.Top, markX + toPx(16, dpi), r.Bottom}, fore)
 			}
-			x += toPx(menuMarkColumn, dpi)
 		}
 		if l.icons {
 			box := toPx(platform.MenuIconSize, dpi)

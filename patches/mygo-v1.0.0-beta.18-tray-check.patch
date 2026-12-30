@@ -1,0 +1,54 @@
+diff --git a/internal/windows/menudraw.go b/internal/windows/menudraw.go
+index 19be33c..44c4b00 100644
+--- a/internal/windows/menudraw.go
++++ b/internal/windows/menudraw.go
+@@ -103,7 +103,8 @@ type menuLook struct {
+ 	radio     bool
+ 	// column is whether the menu has a column for the marks of checkable
+ 	// items, which all its items leave room for.
+-	column bool
++	column        bool
++	trailingMarks bool
+ 	// icon is the item's icon, and icons whether the menu has a column
+ 	// for icons, after that of the marks (menuicon.go).
+ 	icon  *platform.MenuIcon
+@@ -685,14 +686,20 @@ func (b *Backend) drawItem(hwnd uintptr, l *menuLook, d *drawItemStruct) {
+ 			procSelectObject.Call(dc, old)
+ 		}
+ 		if l.column {
++			markX := x
++			if l.trailingMarks {
++				markX = right - toPx(16, dpi)
++				right -= toPx(menuMarkColumn, dpi)
++			} else {
++				x += toPx(menuMarkColumn, dpi)
++			}
+ 			if state&odsChecked != 0 {
+ 				g := uint16(glyphCheck)
+ 				if l.radio {
+ 					g = glyphBullet
+ 				}
+-				glyph(g, rect{x, r.Top, x + toPx(16, dpi), r.Bottom}, fore)
++				glyph(g, rect{markX, r.Top, markX + toPx(16, dpi), r.Bottom}, fore)
+ 			}
+-			x += toPx(menuMarkColumn, dpi)
+ 		}
+ 		if l.icons {
+ 			box := toPx(platform.MenuIconSize, dpi)
+diff --git a/internal/windows/tray.go b/internal/windows/tray.go
+index 82a7eda..3f5a5f0 100644
+--- a/internal/windows/tray.go
++++ b/internal/windows/tray.go
+@@ -379,6 +379,12 @@ func (t *tray) PopUpMenu(m *platform.Menu) {
+ 	}
+ 	menu := t.b.buildMenu(m, false, id, nil, monitorDPI(monitorAt(int(pt.X), int(pt.Y))))
+ 	defer procDestroyMenu.Call(menu)
++	// Keep tray labels aligned with the leading padding, like a select menu.
++	for _, item := range t.b.menus.looks {
++		if item.menu == menu {
++			item.trailingMarks = true
++		}
++	}
+ 	if cmd := t.b.trackPopup(menu, t.b.appHwnd, pt, flags, exclude); cmd != 0 {
+ 		t.b.menuCommand(cmd, nil)
+ 	}

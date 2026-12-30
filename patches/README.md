@@ -1,6 +1,6 @@
 # 本地依赖补丁
 
-仓库中的 `vendor/` 已包含 [MyGo v1.0.0-beta.18](https://github.com/egoist/mygo/releases/tag/v1.0.0-beta.18) 的 5 份补丁和 FLAC v1.0.14 的 1 份补丁。正常构建无需重复应用。
+仓库中的 `vendor/` 已包含 [MyGo v1.0.0-beta.18](https://github.com/egoist/mygo/releases/tag/v1.0.0-beta.18) 的 6 份补丁和 FLAC v1.0.14 的 1 份补丁。正常构建无需重复应用。
 
 ## 校验与重建
 
@@ -19,6 +19,7 @@ go run ./scripts/vendor-patches apply   # 重建整个 vendor，应用补丁并�
 
 | 补丁 | 用途 |
 | --- | --- |
+| `mygo-v1.0.0-beta.18-tray-check.patch` | Windows 11 自绘托盘菜单的勾选标记靠右，所有菜单项文字左对齐。 |
 | `mygo-v1.0.0-beta.18-radix-color-swatches.patch` | ColorPicker / ColorWell 内置色块使用 Radix Colors 第 9 阶与黑色端点，保留自选色及透明度。 |
 | `mygo-v1.0.0-beta.18-linux-layer-drag.patch` | 以 GTK 4 提供的显示器逻辑坐标约束面板拖动，并在显示器几何变化后通知应用。 |
 | `mygo-v1.0.0-beta.18-window-state-settle.patch` | 允许桌面歌词在移动或调宽停稳后保存窗口状态。 |

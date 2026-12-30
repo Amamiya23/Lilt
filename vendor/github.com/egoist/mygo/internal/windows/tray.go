@@ -379,6 +379,12 @@ func (t *tray) PopUpMenu(m *platform.Menu) {
 	}
 	menu := t.b.buildMenu(m, false, id, nil, monitorDPI(monitorAt(int(pt.X), int(pt.Y))))
 	defer procDestroyMenu.Call(menu)
+	// Keep tray labels aligned with the leading padding, like a select menu.
+	for _, item := range t.b.menus.looks {
+		if item.menu == menu {
+			item.trailingMarks = true
+		}
+	}
 	if cmd := t.b.trackPopup(menu, t.b.appHwnd, pt, flags, exclude); cmd != 0 {
 		t.b.menuCommand(cmd, nil)
 	}
