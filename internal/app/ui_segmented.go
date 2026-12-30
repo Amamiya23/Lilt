@@ -27,7 +27,6 @@ const (
 	segmentTaskbarMaterial
 	segmentLocal
 	segmentArtist
-	segmentFMMode
 	segmentLoginChannel
 	segmentLiked
 	segmentPurchased

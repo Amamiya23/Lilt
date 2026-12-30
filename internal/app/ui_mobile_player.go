@@ -2,6 +2,7 @@ package app
 
 import (
 	"math"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/plugins/glass"
@@ -436,11 +437,54 @@ func (a *app) mobilePlayer(mode *ui.Signal[int], reveal *ui.Animated) {
 	})
 }
 
-// mobileRadioChip names the radio playing above the track, and leaves it on tap.
+// mobileRadioChip names the radio playing above the track. FM splits the glass
+// capsule into a mode switcher and an exit button; heart mode leaves on tap.
 func (a *app) mobileRadioChip(name string) {
-	icon, label, exit := iconRadio, "电台", "退出电台"
+	if strings.HasPrefix(name, "fm:") {
+		pill := ui.Row().Key("radio-chip-bar").Style(
+			s.Height(30), s.Radius(999), s.Align(s.Center), s.AlignSelf(s.Center),
+			s.Margin(0, 0, 6, 0), s.Overflow(s.Clip),
+			s.Shadow(s.BoxShadow{Y: 2, Blur: 10, Spread: -3, Color: radixInk.Alpha(0.12)}),
+		).Material(glass.Blur{Radius: 22})
+		pill.Draw(func(p *ui.Painter, r ui.Rect) {
+			radius := r.H / 2
+			p.FillGradient(r, ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
+				{Color: white.Alpha(0.16), At: 0},
+				{Color: white.Alpha(0.08), At: 1},
+			}}, radius)
+			p.Border(r, white.Alpha(0.16), 0.5, radius)
+		})
+		pill.Children(func() {
+			ui.ButtonBase().Key("radio-switch").Label("切换电台模式").Style(
+				s.Height(30), s.Padding(0, 9, 0, 12), s.Gap(5), s.Align(s.Center),
+				s.Radius(999, 0, 0, 999), s.TextColor(white),
+				s.Pressed(s.Background(white.Alpha(0.14))),
+				ui.Animate(&ui.Transition{Animation: ui.Snappy, Colors: true}),
+			).OnClick(a.action(a.mobileOpenFMChoices)).Children(func() {
+				ui.Icon(iconRadio).Style(s.Width(12), s.Height(12), s.NoShrink(true), s.TextColor(white.Alpha(0.86)))
+				ui.Text(func() string {
+					a.viewRevision()
+					if pending, ok := a.fmPendingScene(); ok {
+						return "调频中 · " + pending.Name
+					}
+					return radioLabel(name)
+				}).Style(s.FontSize(11.5), s.FontWeight(600), s.LetterSpacing(0.25), s.SingleLine(true), s.MaxWidth(210), s.Ellipsis("…"), s.TextColor(white.Alpha(0.94)))
+				ui.Icon(iconDown).Style(s.Width(11), s.Height(11), s.NoShrink(true), s.TextColor(white.Alpha(0.74)))
+			})
+			ui.Box().Style(s.Width(1), s.Height(12), s.Background(white.Alpha(0.18)))
+			ui.ButtonBase().Key("radio-chip").Label("退出电台").Tooltip("退出电台").Style(
+				s.Width(32), s.Height(30), s.Padding(0, 2, 0, 0), s.Align(s.Center), s.Justify(s.Center),
+				s.Radius(0, 999, 999, 0), s.Pressed(s.Background(white.Alpha(0.16))),
+				ui.Animate(&ui.Transition{Animation: ui.Snappy, Colors: true}),
+			).OnClick(a.action(a.exitRadio)).Children(func() {
+				ui.Icon(iconX).Style(s.Width(10), s.Height(10), s.TextColor(white.Alpha(0.76)))
+			})
+		})
+		return
+	}
+	icon, label, exit := iconRadio, radioLabel(name), "退出电台"
 	if name == heartRadio {
-		icon, label, exit = iconHeartFill, "心动模式", "退出心动模式"
+		icon, exit = iconHeartFill, "退出心动模式"
 	}
 	pressed := ui.NewSignal(false)
 	chip := ui.ButtonBase().Key("radio-chip").Label(exit).Tooltip(exit).Style(

@@ -46,12 +46,6 @@ type Comments struct {
 	More        bool
 }
 
-const (
-	FMDefault  = "DEFAULT"
-	FMFamiliar = "FAMILIAR"
-	FMExplore  = "EXPLORE"
-)
-
 // QQ does not expose these NetEase contracts. The QQ UI omits their entries.
 func FMTrash(int64) error                                    { return ErrUnsupported }
 func HeartMode(int64, int64, int64) ([]Track, error)         { return nil, ErrUnsupported }

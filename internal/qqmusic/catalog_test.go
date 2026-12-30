@@ -885,7 +885,7 @@ func TestPersonalRadioTrackIdentity(t *testing.T) {
 		}
 		return map[string]any{"tracks": []map[string]any{{"id": 42, "mid": "qqRadioMid", "title": "Radio", "interval": 120}}}
 	})
-	tracks, err := PersonalFM(FMDefault)
+	tracks, err := PersonalFM(FMDefault, false)
 	if err != nil {
 		t.Fatal(err)
 	}

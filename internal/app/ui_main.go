@@ -337,6 +337,8 @@ func (a *app) load(r route) {
 		}
 	case pageSquare:
 		a.loadSquare()
+	case pageFM:
+		a.loadFMScenes()
 	}
 }
 

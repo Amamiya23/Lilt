@@ -315,7 +315,7 @@ func TestMobileHomeRadioCard(t *testing.T) {
 	posts := make(chan func(), 1)
 	a.postFn = func(fn func()) { posts <- fn }
 	oldFM := personalFM
-	personalFM = func(string) ([]qqmusic.Track, error) { return tracks, nil }
+	personalFM = func(string, bool) ([]qqmusic.Track, error) { return tracks, nil }
 	defer func() { personalFM = oldFM }()
 	tt := ui.NewTester(a.view, 390, 844)
 	defer tt.Close()
@@ -338,8 +338,8 @@ func TestMobileHomeRadioCard(t *testing.T) {
 	}
 
 	clickRadio()
-	if a.radioStarting != fmRadio(qqmusic.FMDefault) {
-		t.Fatalf("radio card did not start FM: %q", a.radioStarting)
+	if a.radioStarting() != fmRadio(qqmusic.FMDefault) {
+		t.Fatalf("radio card did not start FM: %q", a.radioStarting())
 	}
 	if !tt.HasText("正在调频…") {
 		t.Fatal("radio card did not show tuning state")
@@ -372,6 +372,107 @@ func TestMobileHomeRadioCard(t *testing.T) {
 	clickRadio()
 	if !a.nowPlaying {
 		t.Fatal("clicking playing radio card did not open Now Playing")
+	}
+}
+
+// Opening the mode picker must not resume the card's paused radio, and selecting a scene replaces its queue.
+func TestMobileHomeRadioMode(t *testing.T) {
+	a := catalogApp()
+	a.mobile = true
+	a.profile = &qqmusic.Profile{UserID: 1}
+	tracks := a.artists[7].profile.Songs
+	a.daily = tracks
+	a.pl.Cue(tracks[:3])
+	a.pl.AttachRadio(fmRadio(qqmusic.FMDefault), func(func([]qqmusic.Track)) {})
+	scene := qqmusic.FMScene{Mode: "6097", Name: "国风"}
+	oldScenes := fetchFMScenes
+	defer func() { fetchFMScenes = oldScenes }()
+	fetchFMScenes = func() (*qqmusic.FMSceneList, error) {
+		group := qqmusic.FMGroup{Title: "音乐风格", Scenes: []qqmusic.FMScene{scene}}
+		return &qqmusic.FMSceneList{Groups: []qqmusic.FMGroup{group}}, nil
+	}
+	posts := make(chan func(), 1)
+	a.postFn = func(fn func()) { posts <- fn }
+	oldFM := personalFM
+	personalFM = func(mode string, refill bool) ([]qqmusic.Track, error) {
+		if mode != scene.Mode || refill {
+			t.Errorf("unexpected FM request: mode=%q refill=%v", mode, refill)
+		}
+		return tracks[3:], nil
+	}
+	defer func() { personalFM = oldFM }()
+	tt := ui.NewTester(a.view, 390, 844)
+	defer tt.Close()
+	picker, ok := tt.Find("切换电台模式")
+	if !ok || picker.Center().X >= 390 {
+		t.Fatalf("mode picker is out of reach on the initial strip: %v", picker)
+	}
+	tt.FingerDown(picker.Center())
+	tt.FingerUp(picker.Center())
+	tt.Advance(time.Second)
+	if !a.fmSheetOpen || a.pl.Playing() || a.radioStarting() != "" || a.nowPlaying {
+		t.Fatalf("opening picker affected playback: open=%v playing=%v starting=%q player=%v", a.fmSheetOpen, a.pl.Playing(), a.radioStarting(), a.nowPlaying)
+	}
+	wait(t, posts, "FM picker")()
+	tt.Frame()
+	if err := tt.Click(scene.Name); err != nil {
+		t.Fatal(err)
+	}
+	wait(t, posts, "FM scene")()
+	tt.Advance(time.Second)
+	if a.fmSheetOpen || a.fmDisplayScene().Mode != scene.Mode || a.pl.Current() == nil || a.pl.Current().ID != tracks[3].ID {
+		t.Fatalf("scene switch: open=%v radio=%q track=%v", a.fmSheetOpen, a.pl.Radio(), a.pl.Current())
+	}
+}
+
+// Tapping the mobile radio card's play/pause button used to trigger a full page rebuild and snap the hero strip back to the start.
+func TestMobileHomeRadioPlayToggleKeepsStripScroll(t *testing.T) {
+	a := catalogApp()
+	a.mobile = true
+	a.profile = &qqmusic.Profile{UserID: 1}
+	tracks := a.artists[7].profile.Songs
+	a.daily = tracks
+	a.pl.Cue(tracks[:3])
+	a.pl.AttachRadio(fmRadio(qqmusic.FMDefault), func(func([]qqmusic.Track)) {})
+	tt := ui.NewTester(a.view, 390, 844)
+	defer tt.Close()
+
+	before, ok := tt.Find("电台")
+	if !ok {
+		t.Fatal("missing radio card")
+	}
+	// Swipe the hero strip left so the radio card sits fully in view.
+	y := before.Center().Y
+	tt.FingerDown(ui.Point{X: 340, Y: y})
+	tt.FingerMove(ui.Point{X: 120, Y: y})
+	tt.FingerUp(ui.Point{X: 120, Y: y})
+	tt.Advance(600 * time.Millisecond)
+
+	scrolled, ok := tt.Find("电台")
+	if !ok || scrolled.X >= before.X-40 {
+		t.Fatalf("hero strip did not scroll to radio card: before=%v after=%v", before, scrolled)
+	}
+	playBtn, ok := tt.Find("播放电台")
+	if !ok {
+		t.Fatal("missing radio play button")
+	}
+	pagesBefore := a.pageChanges
+	tt.FingerDown(playBtn.Center())
+	tt.FingerUp(playBtn.Center())
+	tt.Advance(200 * time.Millisecond)
+
+	after, ok := tt.Find("电台")
+	if !ok {
+		t.Fatal("missing radio card after play toggle")
+	}
+	if a.pageChanges != pagesBefore {
+		t.Fatalf("radio play toggle rebuilt mobile home page: pageChanges %d -> %d", pagesBefore, a.pageChanges)
+	}
+	if abs32(after.X-scrolled.X) > 1 {
+		t.Fatalf("hero strip jumped after tapping play: X %.1f -> %.1f", scrolled.X, after.X)
+	}
+	if !a.pl.Playing() || a.nowPlaying {
+		t.Fatalf("unexpected playback state after toggle: playing=%v nowPlaying=%v", a.pl.Playing(), a.nowPlaying)
 	}
 }
 

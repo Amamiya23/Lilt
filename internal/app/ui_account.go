@@ -564,6 +564,8 @@ func (a *app) signedIn(prof *qqmusic.Profile) {
 	a.purchasedScroll = [2]listScrollState{}
 	a.searches = map[route]*searchData{}
 	a.square = squareState{gen: a.square.gen + 1}
+	a.fmScenes, a.fmLoading, a.fmSheetOpen = nil, false, false
+	a.pendingRadio = nil
 	if samePreview {
 		if a.route.page != pageHome && a.route.page != pageDaily {
 			a.load(a.route)

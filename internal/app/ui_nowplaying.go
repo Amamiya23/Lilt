@@ -752,9 +752,13 @@ func (a *app) choosePane(i int) {
 	a.refreshView()
 }
 
-// radioChip says which radio plays, over the title: a click on it, or on
-// its cross, leaves the radio, playing on the song.
+// radioChip says which radio plays, over the title. FM offers an inline mode
+// switcher beside its exit button; heart mode leaves on click.
 func (a *app) radioChip(name string) {
+	if strings.HasPrefix(name, "fm:") {
+		a.fmNowPlayingChipBar(name)
+		return
+	}
 	icon, exit := iconRadio, "退出电台"
 	if name == heartRadio {
 		icon, exit = iconHeartFill, "退出心动模式"
@@ -771,6 +775,82 @@ func (a *app) radioChip(name string) {
 		ui.Icon(iconX).Style(mygostyle.Width(11), mygostyle.Height(11), ui.LiveOpacity(cross))
 	})
 	chip.OnClick(a.action(a.exitRadio))
+}
+
+func (a *app) fmNowPlayingChipBar(name string) {
+	open := ui.NewSignal(false)
+	ui.Watch(func() bool {
+		a.viewRevision()
+		return a.npOpenFlag()
+	}, func(shown, _ bool) {
+		if !shown {
+			open.Set(false)
+		}
+	})
+	ui.Row().Key("radio-chip-bar").Style(
+		mygostyle.Height(26), mygostyle.Radius(999), mygostyle.Align(mygostyle.Center),
+		mygostyle.AlignSelf(mygostyle.Start), mygostyle.Margin(0, 0, 6, 0),
+		mygostyle.Background(white.Alpha(0.10)), mygostyle.BorderWidth(0.5), mygostyle.BorderColor(white.Alpha(0.16)),
+		mygostyle.Overflow(mygostyle.Clip),
+	).Children(func() {
+		sw := ui.ButtonBase().Key("radio-switch").Label("切换电台模式").Tooltip("切换电台模式").FocusRing(false).Style(
+			mygostyle.Height(26), mygostyle.Padding(0, 7, 0, 9), mygostyle.Gap(5),
+			mygostyle.Align(mygostyle.Center), mygostyle.Radius(999, 0, 0, 999),
+		)
+		buttonFeedback(sw, white.Alpha(0.84), white, white.Alpha(0.10), white.Alpha(0.16), 0.98, false)
+		sw.Children(func() {
+			ui.Icon(iconRadio).Style(mygostyle.Width(12), mygostyle.Height(12), mygostyle.NoShrink(true))
+			ui.Text(func() string {
+				a.viewRevision()
+				if pending, ok := a.fmPendingScene(); ok {
+					return "调频中 · " + pending.Name
+				}
+				return radioLabel(name)
+			}).Style(mygostyle.FontSize(11.5), mygostyle.FontWeight(650), mygostyle.LetterSpacing(0.25),
+				mygostyle.SingleLine(true), mygostyle.MaxWidth(200), mygostyle.Ellipsis("…"))
+			ui.Icon(iconDown).Style(mygostyle.Width(10.5), mygostyle.Height(10.5), mygostyle.NoShrink(true), mygostyle.Rotate(func() float32 {
+				if open.Get() {
+					return 180
+				}
+				return 0
+			}), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 150 * time.Millisecond}, Pose: true}))
+		})
+		sw.OnClick(a.action(func() {
+			next := !open.Peek()
+			if next {
+				a.loadFMScenes()
+			}
+			open.Set(next)
+		}))
+
+		ui.PopoverBase(sw, open, func(panel ui.Element) {
+			panel.Key("np-fm-popover").Style(mygostyle.Enter(mygostyle.Y(-6), mygostyle.Scale(0.96), mygostyle.Opacity(0)), npPopoverMotion())
+			ui.Column().Style(
+				mygostyle.Width(368), mygostyle.MaxHeight(410), npGlassSurfaceAttrs(),
+				mygostyle.Exit(mygostyle.Y(-4), mygostyle.Scale(0.97), mygostyle.Opacity(0)), npPopoverMotion(),
+			).Material(glass.Blur{Radius: 28}).Children(func() {
+				ui.Row().Style(mygostyle.Padding(14, 16, 10, 16), mygostyle.Align(mygostyle.Center), mygostyle.Gap(8)).Children(func() {
+					ui.Icon(iconRadio).Style(mygostyle.Width(14), mygostyle.Height(14), mygostyle.TextColor(white.Alpha(0.75)))
+					ui.Text("切换电台").Style(mygostyle.Grow(1), mygostyle.FontSize(13), mygostyle.FontWeight(650), mygostyle.TextColor(white.Alpha(0.94)))
+				})
+				ui.Box().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(1), mygostyle.Background(white.Alpha(0.08)))
+				a.fmNowPlayingChoices(open)
+			})
+		}, ui.Placement{Side: ui.SideBottom, Align: mygostyle.Start, Offset: 8})
+
+		ui.Box().Style(mygostyle.Width(1), mygostyle.Height(12), mygostyle.Background(white.Alpha(0.16)))
+
+		exit := ui.ButtonBase().Key("radio-chip").Label("退出电台").Tooltip("退出电台").FocusRing(false).Style(
+			mygostyle.Width(28), mygostyle.Height(26), mygostyle.Padding(0, 2, 0, 0),
+			mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center),
+			mygostyle.Radius(0, 999, 999, 0),
+		)
+		buttonFeedback(exit, white.Alpha(0.72), white, white.Alpha(0.12), white.Alpha(0.18), 0.94, false)
+		exit.Children(func() {
+			ui.Icon(iconX).Style(mygostyle.Width(10.5), mygostyle.Height(10.5))
+		})
+		exit.OnClick(a.action(a.exitRadio))
+	})
 }
 
 // qualityBadge marks a lossless stream subtly so it blends with the cover backdrop.

@@ -845,7 +845,7 @@ func TestOperationsRenewExpiredSession(t *testing.T) {
 					t.Fatal(err)
 				}
 			case "radio":
-				tracks, err := PersonalFM(FMDefault)
+				tracks, err := PersonalFM(FMDefault, false)
 				if err != nil || len(tracks) != 1 || tracks[0].ID != 101 {
 					t.Fatalf("radio did not recover: tracks=%d err=%v", len(tracks), err)
 				}

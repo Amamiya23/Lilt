@@ -517,6 +517,9 @@ func (p *Player) endRadio() {
 // Radio returns the name of the radio playing, or "".
 func (p *Player) Radio() string { return p.radio }
 
+// RadioContains reports whether a refill would skip this song as a duplicate.
+func (p *Player) RadioContains(id int64) bool { return p.radioIDs[id] != 0 }
+
 // refill asks the radio for more once the queue is near its end.
 func (p *Player) refill() {
 	if p.feed == nil || p.feeding || !p.awaiting && p.at < len(p.order)-2 {
@@ -562,7 +565,7 @@ func (p *Player) indexRadioQueue() {
 func (p *Player) appendTracks(tracks []qqmusic.Track) {
 	added := false
 	for _, t := range tracks {
-		if p.radioIDs[t.ID] == 0 {
+		if !p.RadioContains(t.ID) {
 			p.radioIDs[t.ID] = 1
 			p.order = append(p.order, len(p.queue))
 			p.queue = append(p.queue, t)

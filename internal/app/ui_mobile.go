@@ -441,6 +441,7 @@ func (a *app) mobileView() {
 	a.mobileBatchPlaylistSheet()
 	a.mobileBatchConfirmSheet()
 	ui.DynamicOn(func() bool { a.viewRevision(); return a.pal.dark }, func(bool) {
+		a.mobileFMChoicesSheet()
 		a.mobileUpdateSheet()
 		a.loginDialog()
 		a.signOutDialog()

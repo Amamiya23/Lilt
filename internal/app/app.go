@@ -231,8 +231,10 @@ type app struct {
 	queuePopup   *ui.ScrollState
 	queuePopupAt int // the floating queue's last followed row, reset when opened
 
-	fmMode        int    // the FM mode chosen, in fmModes
-	radioStarting string // the radio asked for its first songs, or ""
+	fmScenes     *qqmusic.FMSceneList
+	fmLoading    bool
+	fmSheetOpen  bool
+	pendingRadio *radioRequest
 
 	scrub      float64
 	scrubbing  bool
@@ -301,12 +303,9 @@ func (a *app) refreshView() {
 	a.refreshBindings()
 }
 
-// Catalog pages bind playback locally. FM presents the live player itself.
+// Catalog and FM pages bind playback locally so ticks do not rebuild the page.
 func (a *app) pageRevision() uint64 {
-	rev := a.viewRevision()
-	if a.route.page == pageFM {
-		return rev
-	}
+	a.viewRevision()
 	return a.pageChanges
 }
 
@@ -457,6 +456,16 @@ func (a *app) action(fn func()) func() {
 		}
 		fn()
 		a.refreshView()
+	}
+}
+
+func (a *app) playbackAction(fn func()) func() {
+	return func() {
+		if a.cacheMoving {
+			return
+		}
+		fn()
+		a.refreshBindings()
 	}
 }
 

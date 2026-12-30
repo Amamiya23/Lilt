@@ -11,20 +11,6 @@ import (
 	"sync"
 )
 
-func PersonalFM(mode string) ([]Track, error) {
-	if mode != FMDefault {
-		return nil, ErrUnsupported
-	}
-	if sessionSnapshot().MusicKey == "" {
-		return nil, errors.New("请先登录 QQ 音乐")
-	}
-	var data object
-	if err := rpc("music.radioProxy.MbTrackRadioSvr", "get_radio_track", map[string]any{"id": 99, "firstplay": 1, "num": 15}, &data); err != nil {
-		return nil, err
-	}
-	return convertTracks(objects(data, "tracks")), nil
-}
-
 type commentCursor struct {
 	sequence    string
 	page, total int
