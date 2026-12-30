@@ -131,7 +131,7 @@ func TestFMRetryCoverFallback(t *testing.T) {
 	}
 	var picked qqmusic.FMScene
 	tt := ui.NewTester(func() {
-		a.fmChoices(34, func(scene qqmusic.FMScene) { picked = scene })
+		a.fmChoices(func(scene qqmusic.FMScene) { picked = scene })
 	}, 420, 300)
 	defer tt.Close()
 	pick := func(scene qqmusic.FMScene) {
