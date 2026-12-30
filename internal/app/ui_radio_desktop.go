@@ -387,7 +387,7 @@ func (a *app) fmRetryDefault(choose func(qqmusic.FMScene)) {
 			}
 			return p.muted
 		}
-		ui.Icon(kubaiLine("radio")).Style(style.Width(15), style.Height(15), style.NoShrink(true), style.TextColor(col))
+		kubaiAnimatedIcon("radio", 15, col, hover)
 		ui.Text(scene.Name).Style(style.FontSize(13), style.FontWeight(500), style.SingleLine(true))
 	})
 }
@@ -498,17 +498,7 @@ func (a *app) fmSceneTile(scene qqmusic.FMScene, choose func(qqmusic.FMScene)) {
 					}
 					return p.muted
 				}
-				c := ui.Current()
-				ui.Icon(kubaiLine(fmIconName(scene))).Style(
-					style.Width(17), style.Height(17), style.NoShrink(true), style.TextColor(col),
-					style.Y(func() float32 {
-						if !c.Preferences().ReduceMotion && hover.Get() {
-							return -1
-						}
-						return 0
-					}),
-					ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 160 * time.Millisecond}, Colors: true, Pose: true}),
-				)
+				kubaiAnimatedIcon(fmIconName(scene), 17, col, hover)
 			})
 			a.fmActiveDot(status, 5.5)
 		})
@@ -591,17 +581,7 @@ func (a *app) fmGenreCell(scene qqmusic.FMScene, compact bool, choose func(qqmus
 			}
 			return p.muted
 		}
-		c := ui.Current()
-		ui.Icon(kubaiLine(fmIconName(scene))).Style(
-			style.Width(17), style.Height(17), style.NoShrink(true), style.TextColor(col),
-			style.Y(func() float32 {
-				if !c.Preferences().ReduceMotion && hover.Get() {
-					return -1
-				}
-				return 0
-			}),
-			ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 160 * time.Millisecond}, Colors: true, Pose: true}),
-		)
+		kubaiAnimatedIcon(fmIconName(scene), 17, col, hover)
 		ui.Text(scene.Name).Style(
 			style.Grow(1), style.Shrink(1), style.MinWidth(0),
 			style.FontSize(13), style.SingleLine(true), style.Ellipsis("…"),
@@ -979,7 +959,6 @@ func (a *app) fmModeButton(scene qqmusic.FMScene, choose func(qqmusic.FMScene)) 
 	).OnClick(a.action(func() { choose(scene) }))
 	b.OnHover(hover.Set)
 	b.Children(func() {
-
 		col := func() style.Color {
 			st := status.Get()
 			if st.current() || st == fmSceneTuning || hover.Get() {
@@ -987,17 +966,7 @@ func (a *app) fmModeButton(scene qqmusic.FMScene, choose func(qqmusic.FMScene)) 
 			}
 			return p.muted
 		}
-		c := ui.Current()
-		ui.Icon(kubaiLine(fmIconName(scene))).Style(
-			style.Width(15.5), style.Height(15.5), style.NoShrink(true), style.TextColor(col),
-			style.Y(func() float32 {
-				if !c.Preferences().ReduceMotion && hover.Get() {
-					return -1
-				}
-				return 0
-			}),
-			ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 160 * time.Millisecond}, Colors: true, Pose: true}),
-		)
+		kubaiAnimatedIcon(fmIconName(scene), 15.5, col, hover)
 		ui.Text(fmModeLabel(scene.Name)).Style(
 			style.FontSize(13), style.SingleLine(true),
 			style.FontWeight(func() style.Weight {
