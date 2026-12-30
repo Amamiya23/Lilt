@@ -648,16 +648,16 @@ func (a *app) fmNowPlayingChoices(open *ui.Signal[bool]) {
 			return
 		}
 		ui.ScrollView().Key("np-fm-scroll").ScrollbarStyle(glassScrollbarStyle()).Style(
-			style.Grow(1), style.MinHeight(0), style.Padding(10, 14, 14, 14), style.Gap(12),
+			style.Grow(1), style.MinHeight(0), style.Padding(9, 10, 9, 10), style.Gap(6),
 		).Children(func() {
 			for _, group := range st.scenes.Groups {
 				if len(group.Scenes) == 0 {
 					continue
 				}
 				cols := min(4, len(group.Scenes))
-				ui.Column().Key(group.Title).Style(style.Gap(6)).Children(func() {
-					ui.Text(group.Title).Style(style.FontSize(11.5), style.FontWeight(600), style.LetterSpacing(0.3), style.TextColor(white.Alpha(0.54)))
-					ui.Box().Style(style.Columns(style.Repeat(cols, style.Fr(1))), style.Gap(5)).Children(func() {
+				ui.Column().Key(group.Title).Style(style.Gap(4)).Children(func() {
+					ui.Text(group.Title).Style(style.FontSize(11), style.FontWeight(500), style.TextColor(radixWhite(9)))
+					ui.Box().Style(style.Columns(style.Repeat(cols, style.Fr(1))), style.Gap(4)).Children(func() {
 						for _, scene := range group.Scenes {
 							a.fmNowPlayingCell(scene, open)
 						}
@@ -674,7 +674,7 @@ func (a *app) fmNowPlayingCell(scene qqmusic.FMScene, open *ui.Signal[bool]) {
 		return a.fmSceneStatus(scene.Mode)
 	})
 	b := ui.ButtonBase().Key(scene.Mode).Label(scene.Name).Style(
-		style.Height(30), style.Padding(0, 8, 0, 10), style.Gap(4), style.Radius(9),
+		style.Height(27), style.Padding(0, 5), style.Gap(2), style.Radius(7),
 		style.Align(style.Center), style.Justify(style.SpaceBetween), style.BorderWidth(0.5),
 		style.Background(func() style.Color {
 			switch st := status.Get(); {
@@ -719,7 +719,7 @@ func (a *app) fmNowPlayingCell(scene qqmusic.FMScene, open *ui.Signal[bool]) {
 	b.Children(func() {
 		ui.Text(scene.Name).Style(
 			style.Grow(1), style.Shrink(1), style.MinWidth(0),
-			style.FontSize(12), style.SingleLine(true), style.Ellipsis("…"),
+			style.FontSize(11.5), style.SingleLine(true), style.Ellipsis("…"),
 			style.Dynamic(func() style.Attr {
 				if status.Get().current() {
 					return style.FontWeight(650)
@@ -727,8 +727,11 @@ func (a *app) fmNowPlayingCell(scene qqmusic.FMScene, open *ui.Signal[bool]) {
 				return style.FontWeight(500)
 			}),
 		)
-		ui.Box().Style(style.Width(12), style.Height(12), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-			ui.DynamicOn(status.Get, func(st fmSceneState) {
+		ui.DynamicOn(status.Get, func(st fmSceneState) {
+			if st == fmSceneIdle {
+				return
+			}
+			ui.Box().Style(style.Width(12), style.Height(12), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
 				switch st {
 				case fmScenePlaying:
 					a.fmMiniBars(white)

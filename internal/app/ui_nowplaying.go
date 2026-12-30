@@ -420,7 +420,7 @@ func (a *app) nowPlayingBody(track func() *qqmusic.Track, selectedPane func() in
 					ui.Column().Style(mygostyle.Grow(1), mygostyle.Shrink(1), mygostyle.MinWidth(0), mygostyle.Gap(4)).Children(func() {
 						ui.DynamicOn(func() string { a.viewRevision(); return pl.Radio() }, func(radio string) {
 							if radio != "" {
-								a.radioChip(radio)
+								a.radioChip(radio, coverSize)
 							}
 						})
 						musicText(tr.Name).Style(mygostyle.FontSize(22), mygostyle.FontWeight(700), mygostyle.LetterSpacing(-0.3), mygostyle.SingleLine(true))
@@ -762,9 +762,9 @@ func npPillSurface() mygostyle.Attr {
 
 // radioChip says which radio plays, over the title. FM offers an inline mode
 // switcher beside its exit button; heart mode leaves on click.
-func (a *app) radioChip(name string) {
+func (a *app) radioChip(name string, coverSize float32) {
 	if strings.HasPrefix(name, "fm:") {
-		a.fmNowPlayingChipBar(name)
+		a.fmNowPlayingChipBar(name, coverSize)
 		return
 	}
 	icon, exit := iconRadio, "退出电台"
@@ -785,7 +785,7 @@ func (a *app) radioChip(name string) {
 	chip.OnClick(a.action(a.exitRadio))
 }
 
-func (a *app) fmNowPlayingChipBar(name string) {
+func (a *app) fmNowPlayingChipBar(name string, coverSize float32) {
 	open := ui.NewSignal(false)
 	ui.Watch(func() bool {
 		a.viewRevision()
@@ -830,20 +830,24 @@ func (a *app) fmNowPlayingChipBar(name string) {
 			open.Set(next)
 		}))
 
+		// Align with the chip. Its 36px top margin minus the popup gap
+		// leaves 28px below the cover. The wall has no cover above the chip.
+		const gap = 8
+		width, maxHeight, side := float32(328), float32(328), ui.SideBottom
+		if coverSize > 0 {
+			width = max(260, coverSize*0.9)
+			maxHeight = max(220, coverSize*0.85+36-gap)
+			side = ui.SideTop
+		}
 		ui.PopoverBase(sw, open, func(panel ui.Element) {
-			panel.Key("np-fm-popover").Style(mygostyle.Enter(mygostyle.Y(-6), mygostyle.Scale(0.96), mygostyle.Opacity(0)), npPopoverMotion())
+			panel.Key("np-fm-popover").Style(mygostyle.Enter(mygostyle.Y(6), mygostyle.Scale(0.96), mygostyle.Opacity(0)), npPopoverMotion())
 			ui.Column().Style(
-				mygostyle.Width(368), mygostyle.MaxHeight(410), npGlassSurfaceAttrs(),
-				mygostyle.Exit(mygostyle.Y(-4), mygostyle.Scale(0.97), mygostyle.Opacity(0)), npPopoverMotion(),
+				mygostyle.Width(width), mygostyle.MaxHeight(maxHeight), npGlassSurfaceAttrs(),
+				mygostyle.Exit(mygostyle.Y(4), mygostyle.Scale(0.97), mygostyle.Opacity(0)), npPopoverMotion(),
 			).Material(glass.Blur{Radius: 28}).Children(func() {
-				ui.Row().Style(mygostyle.Padding(14, 16, 10, 16), mygostyle.Align(mygostyle.Center), mygostyle.Gap(8)).Children(func() {
-					ui.Icon(iconRadio).Style(mygostyle.Width(14), mygostyle.Height(14), mygostyle.TextColor(white.Alpha(0.75)))
-					ui.Text("切换电台").Style(mygostyle.Grow(1), mygostyle.FontSize(13), mygostyle.FontWeight(650), mygostyle.TextColor(white.Alpha(0.94)))
-				})
-				ui.Box().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(1), mygostyle.Background(white.Alpha(0.08)))
 				a.fmNowPlayingChoices(open)
 			})
-		}, ui.Placement{Side: ui.SideBottom, Align: mygostyle.Start, Offset: 8})
+		}, ui.Placement{Side: side, Align: mygostyle.Start, Offset: gap})
 
 		ui.Box().Style(mygostyle.Width(1), mygostyle.Height(10), mygostyle.Background(radixWhite(4)))
 

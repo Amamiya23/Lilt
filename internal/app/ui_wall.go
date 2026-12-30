@@ -151,7 +151,7 @@ func (a *app) wallSong(tr *qqmusic.Track, art *artwork, top, h float32) {
 		a.npRise(ui.Column().Style(s.Width(440), s.Shrink(1), s.MinWidth(0), s.Gap(4)), 1).Children(func() {
 			ui.DynamicOn(func() string { a.viewRevision(); return pl.Radio() }, func(radio string) {
 				if radio != "" {
-					a.radioChip(radio)
+					a.radioChip(radio, 0)
 				}
 			})
 			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
