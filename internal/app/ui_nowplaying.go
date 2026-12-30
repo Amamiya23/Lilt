@@ -752,11 +752,12 @@ func (a *app) choosePane(i int) {
 	a.refreshView()
 }
 
-// npPillSurface keeps floating controls legible over the tinted cover.
-func npPillSurface() mygostyle.Attr {
-	return mygostyle.Of(
-		mygostyle.Radius(999),
-		mygostyle.Background(radixWhite(2)),
+// npPill sits closer to the cover than a transient notification.
+func npPill() ui.Element {
+	c := ui.Current()
+	look := ui.NewMemo(func() toastStyle { return toastStyleFor(c.Theme(), true) })
+	return pillSurface(ui.Row(), pillRadius, look.Get).Style(
+		mygostyle.Shadow(mygostyle.BoxShadow{Y: 3, Blur: 10, Spread: -2, Color: radixBlack(4)}),
 	)
 }
 
@@ -795,8 +796,8 @@ func (a *app) fmNowPlayingChipBar(name string, coverSize float32) {
 			open.Set(false)
 		}
 	})
-	ui.Row().Key("radio-chip-bar").Style(
-		mygostyle.Height(26), npPillSurface(), mygostyle.Align(mygostyle.Center),
+	npPill().Key("radio-chip-bar").Style(
+		mygostyle.Height(26), mygostyle.Align(mygostyle.Center),
 		mygostyle.AlignSelf(mygostyle.Start), mygostyle.Margin(0, 0, 6, 0),
 		mygostyle.Overflow(mygostyle.Clip),
 	).Children(func() {
@@ -804,7 +805,7 @@ func (a *app) fmNowPlayingChipBar(name string, coverSize float32) {
 			mygostyle.Height(26), mygostyle.Padding(0, 8, 0, 10), mygostyle.Gap(6),
 			mygostyle.Align(mygostyle.Center), mygostyle.Radius(999, 0, 0, 999),
 		)
-		buttonFeedback(sw, radixWhite(11), white, radixWhite(2), radixWhite(3), 0.98, false)
+		buttonFeedback(sw, radixSage(true, 12), white, radixWhite(2), radixWhite(3), 0.98, false)
 		sw.Children(func() {
 			ui.Icon(iconRadio).Style(mygostyle.Width(12), mygostyle.Height(12), mygostyle.NoShrink(true))
 			ui.Text(func() string {
@@ -1451,13 +1452,12 @@ func lyricsFollowButton(up func() bool, frameSize ui.Reader[ui.Size]) ui.Element
 		}),
 		mygostyle.Justify(mygostyle.Center), mygostyle.Enter(in), mygostyle.Exit(in), enterExit).PassThrough(true).
 		Children(func() {
-			// A material replaces its own background, so blur behind the button.
-			ui.Row().Style(mygostyle.Radius(999)).Material(glass.Blur{Radius: 28}).Children(func() {
-				hot := mygostyle.Of(mygostyle.Background(radixWhite(3)), mygostyle.TextColor(white))
-				b = ui.ButtonBase().Style(npPillSurface(), mygostyle.Height(32), mygostyle.Padding(0, 14, 0, 12),
-					mygostyle.Gap(6), mygostyle.Align(mygostyle.Center), mygostyle.TextColor(radixWhite(12)),
+			npPill().Children(func() {
+				hot := mygostyle.Of(mygostyle.Background(radixWhite(2)), mygostyle.TextColor(white))
+				b = ui.ButtonBase().Style(mygostyle.Radius(pillRadius), mygostyle.Height(32), mygostyle.Padding(0, 14, 0, 12),
+					mygostyle.Gap(6), mygostyle.Align(mygostyle.Center),
 					mygostyle.Hover(hot), mygostyle.FocusVisible(hot),
-					mygostyle.Pressed(mygostyle.Background(radixWhite(4)), mygostyle.Scale(0.96)),
+					mygostyle.Pressed(mygostyle.Background(radixWhite(3)), mygostyle.Scale(0.96)),
 					ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 140 * time.Millisecond}, Colors: true, Pose: true})).FocusRing(false).
 					Label(label).Tooltip(label)
 				b.Children(func() {

@@ -34,7 +34,7 @@ var toastFade = ui.Animation{Duration: 200 * time.Millisecond}
 type toastStyle struct {
 	fill, edge, text, muted, shadow s.Color
 	action, actionHover             s.Color
-	blur                            float32
+	blur, borderWidth               float32
 }
 
 func toastStyleFor(t *ui.Theme, npOpen bool) toastStyle {
@@ -49,6 +49,7 @@ func toastStyleFor(t *ui.Theme, npOpen bool) toastStyle {
 			action:      t.Accent.Mix(fg, 0.3),
 			actionHover: radixWhite(2),
 			blur:        16,
+			borderWidth: 0.5,
 		}
 	}
 	if t.Dark {
@@ -62,6 +63,7 @@ func toastStyleFor(t *ui.Theme, npOpen bool) toastStyle {
 			action:      t.Accent.Mix(fg, 0.25),
 			actionHover: radixSage(true, 4),
 			blur:        14,
+			borderWidth: 0.5,
 		}
 	}
 	return toastStyle{
@@ -73,8 +75,22 @@ func toastStyleFor(t *ui.Theme, npOpen bool) toastStyle {
 		action:      t.Accent,
 		actionHover: radixSage(false, 3),
 		blur:        14,
+		borderWidth: 1,
 	}
 }
+
+// pillSurface shares the frosted outline across notifications and controls.
+// Keep interactive fills on children: the blur replaces the host background.
+func pillSurface(el ui.Element, radius float32, look func() toastStyle) ui.Element {
+	return el.Style(s.Radius(radius),
+		s.Background(func() s.Color { return look().fill }),
+		s.BorderWidth(func() float32 { return look().borderWidth }),
+		s.BorderColor(func() s.Color { return look().edge }),
+		s.TextColor(func() s.Color { return look().text }),
+	).MaterialFunc(func() ui.Material { return glass.Blur{Radius: look().blur} })
+}
+
+const pillRadius = 999
 
 // toastViewport places and styles the app's toasts using MyGo's
 // ToastViewportBase so they stay clear of playback bars across pages without
@@ -97,22 +113,15 @@ func placeToastViewport(npOpen func() bool, swipeDismiss bool, insets func() (fl
 			s.Left(func() float32 { left, _ := insets(); return left }),
 			s.Bottom(func() float32 { _, bottom := insets(); return bottom }))
 	}, func(ts ui.ToastParts) {
-		radius, padY := float32(999), float32(9)
+		radius, padY := float32(pillRadius), float32(9)
 		if ts.Description != "" {
 			radius, padY = 12, 10
 		}
-		ts.Root.Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(12), s.Padding(padY, 16), s.Radius(radius),
+		pillSurface(ts.Root, radius, look.Get).Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(12), s.Padding(padY, 16),
 			s.MaxWidth(func() s.Length {
 				left, _ := insets()
 				return s.Px(max(0, c.Size().Get().Width-left-c.Theme().Space(12)))
 			}),
-			s.Background(func() s.Color { return look.Get().fill }), s.BorderWidth(func() float32 {
-				if c.Theme().Dark || npOpen() {
-					return 0.5
-				}
-				return 1
-			}),
-			s.BorderColor(func() s.Color { return look.Get().edge }), s.TextColor(func() s.Color { return look.Get().text }),
 			s.Shadow(func() s.BoxShadow {
 				if c.Theme().Dark || npOpen() {
 					return s.BoxShadow{Y: 8, Blur: 24, Spread: -4, Color: look.Get().shadow}
@@ -121,7 +130,7 @@ func placeToastViewport(npOpen func() bool, swipeDismiss bool, insets func() (fl
 			}),
 			s.Enter(s.Y(6), s.Opacity(0)), s.Exit(s.Opacity(0)),
 			ui.Animate(&ui.Transition{Animation: toastFade, Position: true, Size: true, Colors: true, Shadow: true, Pose: true, Opacity: true}),
-		).MaterialFunc(func() ui.Material { return glass.Blur{Radius: look.Get().blur} })
+		)
 		if swipeDismiss {
 			attachToastLeftSwipe(ts)
 		}
