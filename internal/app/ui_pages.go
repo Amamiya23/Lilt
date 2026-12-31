@@ -27,8 +27,12 @@ func (a *app) heading(title, sub string) {
 		if sub != "" {
 			ui.Text(sub).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(a.pal.muted), style.LetterSpacing(0.4))
 		}
-		ui.Text(title).Style(style.FontSize(30), style.FontWeight(700), style.LetterSpacing(-0.6))
+		headingTitle(title)
 	})
+}
+
+func headingTitle(title string) {
+	ui.Text(title).Style(style.FontSize(30), style.FontWeight(700), style.LetterSpacing(-0.6))
 }
 
 func (a *app) section(title string) ui.Element {

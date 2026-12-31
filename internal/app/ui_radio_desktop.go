@@ -22,13 +22,10 @@ func (a *app) fmPage() {
 		return style.Pad(top+pageGap, pagePad, bottom+48, pagePad)
 	})).ScrollbarInsets(style.Pad(top, 0, bottom, 0)).Children(func() {
 		ui.Row().Style(
-			style.Width(style.Fill), style.Height(36), style.Margin(0, 0, 16, 0),
+			style.Width(style.Fill), style.Margin(0, 0, 18, 0),
 			style.Align(style.Center), style.Justify(style.SpaceBetween), style.Gap(12),
 		).Children(func() {
-			ui.Text("电台").Style(
-				style.FontSize(24), style.FontWeight(700), style.LineHeight(1.2),
-				style.LetterSpacing(-0.6), style.TextColor(func() style.Color { a.viewRevision(); return a.pal.text }),
-			)
+			headingTitle("电台")
 			ui.Show(func() bool {
 				a.viewRevision()
 				_, ok := a.fmActiveScene()
