@@ -2298,7 +2298,7 @@ func TestMobileSettingsAbout(t *testing.T) {
 	if checks != 1 || a.update.state != updateAvailable || a.update.release == nil || a.update.release.Version != "9.9.9" || !a.update.sheetOpen {
 		t.Fatalf("manual check = %d, state = %v, sheetOpen = %v, release = %+v", checks, a.update.state, a.update.sheetOpen, a.update.release)
 	}
-	if err := tt.Click("立即下载 · 18.0 MB"); err != nil {
+	if err := tt.Click("立即更新"); err != nil {
 		t.Fatal(err)
 	}
 	runUpdatePost(t, posted)

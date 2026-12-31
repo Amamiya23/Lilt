@@ -223,13 +223,18 @@ func TestMobileUpdateAndroidFlowAndPermissionResume(t *testing.T) {
 		t.Fatal("settled update sheet requests continuous frames")
 	}
 
-	// Start download, verify progress, then cancel cleanly.
-	if err := tt.Click("立即下载 · 18.0 MB"); err != nil {
+	// Start download, verify connecting + live progress states, then cancel cleanly.
+	if err := tt.Click("立即更新"); err != nil {
 		t.Fatal(err)
+	}
+	// Before the first byte arrives, show connecting copy instead of a bare "/ 18.0 MB · 0%".
+	tt.Frame()
+	if !tt.HasText("正在连接…") || tt.HasText("/ 18.0 MB · 0%") {
+		t.Fatalf("connecting state did not render cleanly: downloaded=%d total=%d", a.update.downloaded, a.update.total)
 	}
 	runUpdatePost(t, posted)
 	tt.Frame()
-	if a.update.state != updateDownloading || !tt.HasText("9.0 MB / 18.0 MB · 50%") {
+	if a.update.state != updateDownloading || !tt.HasText("正在下载 · 50%") || !tt.HasText("9.0 / 18.0 MB") {
 		t.Fatalf("download progress state=%v downloaded=%d/%d", a.update.state, a.update.downloaded, a.update.total)
 	}
 	if err := tt.Click("取消下载"); err != nil {
@@ -242,7 +247,7 @@ func TestMobileUpdateAndroidFlowAndPermissionResume(t *testing.T) {
 	}
 
 	// Start second download and finish it -> hits ErrInstallPermission.
-	if err := tt.Click("立即下载 · 18.0 MB"); err != nil {
+	if err := tt.Click("立即更新"); err != nil {
 		t.Fatal(err)
 	}
 	runUpdatePost(t, posted)
@@ -334,6 +339,26 @@ func TestMobileUpdateIOSPromptAndDismissal(t *testing.T) {
 	}
 }
 
+// Progress formatting never emits a leading slash at 0 bytes and condenses same-unit MB pairs cleanly.
+func TestMobileUpdateProgressFormatting(t *testing.T) {
+	const total int64 = 276 * (1 << 20) / 10
+	if got := mobileUpdateProgressText(0, total, 0); got != "连接中…" {
+		t.Fatalf("0-byte progress text = %q, want %q", got, "连接中…")
+	}
+	if got := mobileUpdateSizePair(0, total); got != "" {
+		t.Fatalf("0-byte size pair = %q, want empty", got)
+	}
+	if got := mobileUpdateSizePair(420<<10, total); got != "420 KB / 27.6 MB" {
+		t.Fatalf("mixed-unit size pair = %q", got)
+	}
+	if got := mobileUpdateSizePair(9<<20, 18<<20); got != "9.0 / 18.0 MB" {
+		t.Fatalf("MB size pair = %q", got)
+	}
+	if got := mobileUpdateProgressText(18<<20, 18<<20, 1); got != "18.0 MB / 18.0 MB · 100%" {
+		t.Fatalf("completed progress text = %q", got)
+	}
+}
+
 // With NM_FRAMES set, captures mobile update sheet states and the settings update card in light and dark mode.
 func TestMobileUpdateFrames(t *testing.T) {
 	if os.Getenv("NM_FRAMES") == "" {
@@ -365,8 +390,12 @@ func TestMobileUpdateFrames(t *testing.T) {
 	}{
 		{"android-available-light", "android", false, pageLibrary, updateAvailable, true, false, 0, ""},
 		{"android-available-dark", "android", true, pageLibrary, updateAvailable, true, false, 0, ""},
+		{"android-connecting-light", "android", false, pageLibrary, updateDownloading, true, false, 0, ""},
 		{"android-downloading-light", "android", false, pageLibrary, updateDownloading, true, false, 0.58, ""},
+		{"android-downloading-dark", "android", true, pageLibrary, updateDownloading, true, false, 0.58, ""},
+		{"android-ready-light", "android", false, pageLibrary, updateReady, true, false, 1, ""},
 		{"android-permission-dark", "android", true, pageLibrary, updateReady, true, true, 1, ""},
+		{"android-failed-light", "android", false, pageLibrary, updateFailed, true, false, 0, "下载超时，请检查网络后重试"},
 		{"ios-available-light", "ios", false, pageLibrary, updateAvailable, true, false, 0, ""},
 		{"settings-update-light", "android", false, pageSettings, updateAvailable, false, false, 0, ""},
 		{"settings-update-dark", "android", true, pageSettings, updateAvailable, false, false, 0, ""},
