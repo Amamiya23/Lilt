@@ -161,7 +161,7 @@ func (a *app) mobileFMRetry(choose func(qqmusic.FMScene)) {
 func (a *app) mobileFMGroupSection(group qqmusic.FMGroup, maxCols int, choose func(qqmusic.FMScene)) {
 	p := a.pal
 	cols := min(maxCols, len(group.Scenes))
-	ui.Column().Key("mobile-group-" + group.Title).Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
+	ui.Column().Key("mobile-group-"+group.Title).Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
 		ui.Text(group.Title).Style(s.FontSize(13), s.FontWeight(650), s.TextColor(p.muted))
 		ui.Box().Style(s.Columns(s.Repeat(cols, s.Fr(1))), s.Gap(8)).Children(func() {
 			for _, scene := range group.Scenes {
@@ -185,8 +185,8 @@ func (a *app) mobileFMSceneCell(scene qqmusic.FMScene, choose func(qqmusic.FMSce
 	pendingBg := radixGreen(p.dark, 3)
 
 	b := ui.ButtonBase().Key(scene.Mode).Label(scene.Name).Style(
-		s.Height(44), s.Padding(0, 11, 0, 13), s.Gap(6),
-		s.Align(s.Center), s.Justify(s.SpaceBetween), s.Radius(12),
+		s.Height(44), s.Padding(0, 10), s.Gap(6),
+		s.Align(s.Center), s.Radius(12),
 		s.Background(func() s.Color {
 			switch st := status.Get(); {
 			case st.current():
@@ -212,6 +212,22 @@ func (a *app) mobileFMSceneCell(scene qqmusic.FMScene, choose func(qqmusic.FMSce
 	).OnClick(a.playbackAction(func() { choose(scene) }))
 
 	b.Children(func() {
+		ui.Box().Style(s.Width(16), s.Height(16), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+			ui.DynamicOn(status.Get, func(st fmSceneState) {
+				switch st {
+				case fmSceneIdle:
+					ui.Icon(kubaiLine(fmIconName(scene))).Style(s.Width(16), s.Height(16))
+				case fmScenePlaying:
+					a.fmMiniBars(white)
+				case fmSceneBuffering:
+					ui.Box().Style(s.Width(6), s.Height(6), s.Radius(999), s.Background(white.Alpha(0.8)))
+				case fmScenePaused:
+					ui.Icon(iconPause).Style(s.Width(12), s.Height(12))
+				case fmSceneTuning:
+					ui.Box().Style(s.Width(6), s.Height(6), s.Radius(999), s.Background(radixGreen(p.dark, 9)))
+				}
+			})
+		})
 		ui.Text(scene.Name).Style(
 			s.Grow(1), s.Shrink(1), s.MinWidth(0),
 			s.FontSize(13.5), s.SingleLine(true), s.Ellipsis("…"),
@@ -222,19 +238,5 @@ func (a *app) mobileFMSceneCell(scene qqmusic.FMScene, choose func(qqmusic.FMSce
 				return s.FontWeight(550)
 			}),
 		)
-		ui.Box().Style(s.Width(14), s.Height(14), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-			ui.DynamicOn(status.Get, func(st fmSceneState) {
-				switch st {
-				case fmScenePlaying:
-					a.fmMiniBars(white)
-				case fmSceneBuffering:
-					ui.Box().Style(s.Width(6), s.Height(6), s.Radius(999), s.Background(white.Alpha(0.8)))
-				case fmScenePaused:
-					ui.Icon(iconPause).Style(s.Width(10), s.Height(10), s.TextColor(white.Alpha(0.88)))
-				case fmSceneTuning:
-					ui.Box().Style(s.Width(6), s.Height(6), s.Radius(999), s.Background(radixGreen(p.dark, 9)))
-				}
-			})
-		})
 	})
 }

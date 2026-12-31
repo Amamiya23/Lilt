@@ -310,6 +310,93 @@ func (a *app) startHeartMode() {
 	}()
 }
 
+func fmIconName(scene qqmusic.FMScene) string {
+	switch scene.Mode {
+	case qqmusic.FMDefault:
+		return "radio"
+	case qqmusic.FMExplore:
+		return "compass"
+	case qqmusic.FMFamiliar:
+		return "heart"
+	}
+	name := strings.ToLower(strings.TrimSpace(scene.Name))
+	has := func(keys ...string) bool {
+		for _, key := range keys {
+			if strings.Contains(name, key) {
+				return true
+			}
+		}
+		return false
+	}
+	switch {
+	case has("默认", "推荐"):
+		return "radio"
+	case has("探索", "发现"):
+		return "compass"
+	case has("熟悉", "心动", "喜欢"):
+		return "heart"
+	case has("专注", "学习", "工作", "办公"):
+		return "focus"
+	case has("放假", "假期", "假日", "周末", "度假"):
+		return "beach-umbrella"
+	case has("旅行", "通勤", "出行", "驾驶", "开车", "旅途", "公路"):
+		return "plane"
+	case has("深夜", "emo", "失眠", "夜晚", "午夜", "晚安", "睡眠", "睡觉"):
+		return "moon-star"
+	case has("提神", "运动", "健身", "跑步", "能量", "活力", "燃"):
+		return "zap"
+	case has("放松", "治愈", "冥想", "休闲", "助眠", "舒缓"):
+		return "waves"
+	case has("咖啡", "下午茶", "茶馆", "午后"):
+		return "coffee"
+	case has("dj", "舞曲", "蹦迪", "动感"):
+		return "disc"
+	case has("热门", "热歌", "飙升", "爆款"):
+		return "flame"
+	case has("新歌", "新碟", "新品", "新声"):
+		return "sparkles"
+	case has("粤语", "港乐", "粤"):
+		return "mic"
+	case has("kpop", "韩流", "韩国", "韩语"):
+		return "star"
+	case has("r&b", "rnb", "灵魂", "蓝调"):
+		return "headphones"
+	case has("小众", "宝藏", "独立", "indie"):
+		return "gem"
+	case has("年代", "金曲", "怀旧", "复古", "老歌", "时光"):
+		return "clock"
+	case has("lofi", "lo-fi", "低保真"):
+		return "coffee"
+	case has("ai", "尝鲜", "科技", "未来", "实验"):
+		return "wand"
+	case has("经典", "翻唱", "再绎", "致敬"):
+		return "history"
+	case has("欧美", "western", "英文", "国际", "海外"):
+		return "globe"
+	case has("国风", "古风", "中式", "民乐", "古韵"):
+		return "mountain"
+	case has("古典", "classical", "钢琴", "器乐"):
+		return "music"
+	case has("电音", "电子", "edm", "舞池"):
+		return "audio-lines"
+	case has("说唱", "rap", "hiphop", "嘻哈"):
+		return "mic"
+	case has("摇滚", "rock", "金属", "朋克"):
+		return "zap"
+	case has("爵士", "jazz"):
+		return "coffee"
+	case has("轻音乐", "纯音乐", "轻听"):
+		return "waves"
+	case has("民谣", "folk"):
+		return "music"
+	case has("流行", "pop"):
+		return "star"
+	case has("acg", "二次元", "动漫", "游戏"):
+		return "sparkles"
+	}
+	return "music"
+}
+
 // fmSceneState keeps currently playing/paused/buffering separate from an
 // in-flight target channel so the UI never announces a switch before it succeeds.
 type fmSceneState uint8
