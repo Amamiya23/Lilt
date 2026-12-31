@@ -1,5 +1,24 @@
 # 更新日志
 
+## 0.8.3
+
+- 焕新电台页面，支持按场景和曲风选台，播放页也能直接切台
+- 最近播放支持跨设备同步 QQ 音乐，并可自动上报听歌记录
+- 歌单新建与编辑支持设置封面、简介和标签，评论区新增点赞功能
+- 进度条支持悬停预览时间，优化歌词排版与移动端顶部滚动过渡
+- 修复任务栏歌词切歌空白与 Windows 菜单异常，优化切歌流畅度
+
+> 感谢 [@CWalkene](https://github.com/CWalkene) 对本版本的贡献（PR #24、#25）。
+
+### 下载指南
+
+| 处理器架构 | Windows | macOS | Linux | Android | iOS |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| amd64 | [安装包 .exe](https://github.com/Amamiya23/Lilt/releases/download/v0.8.3/lilt-setup-0.8.3-amd64.exe) | [安装包 .dmg](https://github.com/Amamiya23/Lilt/releases/download/v0.8.3/lilt-0.8.3-amd64.dmg) | [.deb](https://github.com/Amamiya23/Lilt/releases/download/v0.8.3/lilt_0.8.3_amd64.deb) · [.tar.gz](https://github.com/Amamiya23/Lilt/releases/download/v0.8.3/lilt-0.8.3-linux-amd64.tar.gz) | — | — |
+| arm64 | [安装包 .exe](https://github.com/Amamiya23/Lilt/releases/download/v0.8.3/lilt-setup-0.8.3-arm64.exe) | [安装包 .dmg](https://github.com/Amamiya23/Lilt/releases/download/v0.8.3/lilt-0.8.3-arm64.dmg) | [.deb](https://github.com/Amamiya23/Lilt/releases/download/v0.8.3/lilt_0.8.3_arm64.deb) · [.tar.gz](https://github.com/Amamiya23/Lilt/releases/download/v0.8.3/lilt-0.8.3-linux-arm64.tar.gz) | [安装包 .apk](https://github.com/Amamiya23/Lilt/releases/download/v0.8.3/lilt-0.8.3-android-arm64.apk) | [安装包 .ipa](https://github.com/Amamiya23/Lilt/releases/download/v0.8.3/lilt-0.8.3-ios-arm64.ipa) |
+
+> Linux：Ubuntu / Debian 等支持 deb 的发行版选 `.deb`，其他发行版选 `.tar.gz`；iOS `.ipa` 为未签名包，需通过自签工具或 TrollStore 安装。
+
 ## 0.8.2
 
 - 统一全端进度条与音量条视觉，支持标准与波浪样式并优化手机拖动
