@@ -78,13 +78,13 @@ func (d *taskbarLyrics) lyricCanvas(c *ui.Context) {
 		}
 		current, previous, offset = taskbarLyricLayout{}, taskbarLyricLayout{}, 0
 		canvas.Repaint()
-		if content.text == "" || content.index < 0 && !d.a.pl.Instrumental() {
-			// Loading and prelude frames show nothing. Only scroll from a
-			// visible lyric, so the first line is already in place on arrival.
+		if content.text == "" {
 			state = desktopLyricViewState{}
 			return next
 		}
-		state.step(track.ID, track.MID, d.revision, content, position, now, playing, c.Preferences().ReduceMotion || !playing)
+		// Replace track details in place. Only scroll between actual lyrics.
+		reduced := c.Preferences().ReduceMotion || !playing || content.index < 0 || state.current.index < 0
+		state.step(track.ID, track.MID, d.revision, content, position, now, playing, reduced)
 		size := c.Size().Peek()
 		rightAligned, dark = d.placement.rightAligned, d.dark
 		inset = taskbarLyricsCoverInset
@@ -199,15 +199,29 @@ func (d *taskbarLyrics) cover(inline bool) {
 }
 
 func (d *taskbarLyrics) content(position time.Duration) desktopLyricContent {
-	if d.a.pl.Current() == nil {
+	track := d.a.pl.Current()
+	if track == nil {
 		return desktopLyricContent{index: -1}
 	}
 	lines, loaded := d.a.pl.Lyrics()
-	translation := d.translationPolicy.get(lines, taskbarLyricsTranslation)
 	if loaded && d.a.pl.Instrumental() {
 		return desktopLyricContent{index: -1, text: "纯音乐，请欣赏"}
 	}
-	return lyricAt(lines, loaded, position, true, translation)
+	if !loaded || len(lines) == 0 {
+		title, artist := track.Name, track.ArtistNames()
+		if title == "" {
+			title, artist = artist, ""
+		}
+		return desktopLyricContent{index: -1, text: title, preview: artist}
+	}
+	// Select the first pair during the intro, but keep the real playback
+	// position for the next wakeup, word highlighting and scrolling.
+	translation := d.translationPolicy.get(lines, taskbarLyricsTranslation)
+	content := lyricAt(lines, true, max(position, lines[0].At), true, translation)
+	if position < lines[0].At {
+		content.next = lines[0].At - position
+	}
+	return content
 }
 
 // Han lyrics without a translation use current/next even when they contain none
@@ -242,6 +256,7 @@ type taskbarLyricLayout struct {
 	progressX, progress                           float32
 	secondaryProgressX, secondaryProgress         float32
 	secondaryAlpha                                float32
+	waiting                                       bool
 	preview                                       bool
 	activeRow                                     int
 	words, secondaryWords                         *lyricWordGeometry
@@ -258,6 +273,7 @@ func (cache *externalLyricLayoutCache) taskbarLayout(content desktopLyricContent
 	}
 	layout := cache.fittedTaskbarLayout(content, height, families)
 	layout.activeRow = content.activeRow
+	layout.waiting = position < content.line.At
 	color := radixGray(dark, 12)
 	if layout.words != nil {
 		layout.wordColors = make([]s.Color, len(content.line.Words))
@@ -367,7 +383,11 @@ func (layout taskbarLyricLayout) draw(p *ui.Painter, r ui.Rect, dark bool, offse
 			p.Text(layout.outline, x+offset.X, y+offset.Y, outline)
 		}
 		if layout.words == nil {
-			p.Text(layout.text, x, y, radixGray(dark, 12))
+			color := radixGray(dark, 12)
+			if layout.waiting {
+				color = color.Alpha(desktopLyricsRestAlpha)
+			}
+			p.Text(layout.text, x, y, color)
 		} else {
 			layout.words.draw(p, x, y, radixGray(dark, 12), layout.wordColors)
 		}
@@ -381,6 +401,8 @@ func (layout taskbarLyricLayout) draw(p *ui.Painter, r ui.Rect, dark bool, offse
 					alpha = desktopLyricsRestAlpha
 				}
 				color = color.Alpha(alpha)
+			} else if layout.waiting {
+				color = color.Alpha(desktopLyricsRestAlpha)
 			}
 			x = taskbarLyricDrawX(r.X, r.W, w, progressX, rightAligned)
 			y += layout.originalHeight + 1

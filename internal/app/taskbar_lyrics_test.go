@@ -346,6 +346,7 @@ func TestTaskbarLyricsCoverFollowsCurrentTrack(t *testing.T) {
 	a.art.add(redKey, &artwork{bmp: taskbarCoverBitmap(color.RGBA{R: 255, A: 255})})
 	a.art.busy[blueKey] = &artRequest{} // Keep the pending cover offline until this test supplies it.
 	track := *a.pl.Current()
+	track.Name = "" // Isolate cover pixels from the no-lyrics title.
 	track.Album.PicURL = redURL
 	a.pl.Cue([]qqmusic.Track{track})
 	tt := ui.NewTester(d.view, 280, 42)
