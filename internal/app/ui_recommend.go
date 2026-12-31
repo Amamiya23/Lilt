@@ -367,7 +367,7 @@ func (a *app) songShelfPage() {
 		return
 	}
 	a.trackRows(shelf.Tracks, true, func() {
-		ui.Column().Style(style.Padding(0, 12, 26, 12), style.Gap(8)).Children(func() {
+		ui.Column().Style(style.Padding(0, 0, 26, 0), style.Gap(8)).Children(func() {
 			songShelfTitle(shelf.Title).Style(style.FontSize(28), style.FontWeight(700), style.LetterSpacing(-0.6), style.MaxLines(3), style.LineHeight(1.25))
 			ui.Textf("%d 首歌曲", len(shelf.Tracks)).Style(style.FontSize(13), style.TextColor(a.pal.muted))
 			ui.Row().Style(style.Gap(10), style.Margin(8, 0, 0, 0), style.Align(style.Center)).Children(func() {

@@ -16,6 +16,9 @@ import (
 const chartIDBase int64 = 1 << 60
 const songChartType int64 = 10005
 
+// IsChartID identifies a chart before its playlist details have loaded.
+func IsChartID(id int64) bool { return id >= chartIDBase }
+
 var ErrUnsupported = errors.New("QQ 音乐暂不支持此功能")
 
 func FeaturedPlaylists(limit int) ([]Playlist, error) {
@@ -61,7 +64,7 @@ func Charts() ([]Playlist, error) {
 }
 
 func PlaylistDetail(id int64) (*Playlist, error) {
-	if id >= chartIDBase {
+	if IsChartID(id) {
 		var data object
 		comm := map[string]any{"ct": 24, "cv": 0}
 		if err := rpcWithComm("musicToplist.ToplistInfoServer", "GetDetail", map[string]any{"topid": id - chartIDBase, "offset": 0, "num": 100, "period": ""}, &data, comm, nil); err != nil {

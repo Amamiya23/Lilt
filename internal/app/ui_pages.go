@@ -430,12 +430,13 @@ func (a *app) trackRowsWithKey(key any, state *listScrollState, tracks []qqmusic
 	}
 	var glide *hoverGlideTarget
 	var allowHover func() bool
+	bleed := a.pageInset() - a.listInset()
 	headerHeight := ui.NewSignal(state.headerHeight)
 	currentRow := ui.NewSignal(ui.Element{})
 	list := ui.List(items, func(i int) int { return i }, func(i int, _ ui.ListRow) {
 		switch {
 		case i == 0:
-			heading := ui.Column().Style(style.Padding(pageGap, 0, 0, 0)).Children(header)
+			heading := ui.Column().Style(style.Padding(pageGap, bleed, 0, bleed)).Children(header)
 			ui.Watch(heading.Size().Get, func(size, _ ui.Size) {
 				if size.Height > 0 {
 					state.headerHeight = size.Height
@@ -445,7 +446,12 @@ func (a *app) trackRowsWithKey(key any, state *listScrollState, tracks []qqmusic
 		case i == len(items)-1:
 			ui.Box().Style(style.Height(32))
 		case i > len(tracks):
-			footer[i-len(tracks)-1]()
+			foot := footer[i-len(tracks)-1]
+			if a.mobile {
+				foot()
+			} else {
+				ui.Column().Style(style.Padding(0, bleed)).Children(foot)
+			}
 		default:
 			ui.DynamicOn(func() bool { return current.Get() == i-1 }, func(active bool) {
 				row := a.trackRow(tracks, i-1, pid, active, covers, wide, glide, allowHover)
@@ -509,6 +515,26 @@ func (a *app) nowPlayingBars(color style.Color) {
 	})
 }
 
+// Chart IDs are known even while the playlist skeleton is visible.
+func (a *app) rankedTracks() bool {
+	if a.route.page != pagePlaylist {
+		return false
+	}
+	pl := a.playlists[a.route.id]
+	return qqmusic.IsChartID(a.route.id) || pl != nil && pl.UpdateFreq != ""
+}
+
+func trackIndexAlign(ranked bool) style.Attr {
+	if ranked {
+		return style.Align(style.End)
+	}
+	return style.Align(style.Start)
+}
+
+func trackIndexSlot(ranked bool) ui.Element {
+	return ui.Column().Style(style.Width(24), style.Height(20), trackIndexAlign(ranked), style.Justify(style.Center))
+}
+
 func (a *app) trackRow(tracks []qqmusic.Track, i int, pid int64, playing, covers, wide bool, glide *hoverGlideTarget, allowHover func() bool) ui.Element {
 	return a.trackRowWithSource(tracks, i, pid, playing, covers, wide, glide, allowHover, a.route.page == pageSearch && a.route.kind == searchMine)
 }
@@ -524,7 +550,7 @@ func (a *app) trackRowWithSource(tracks []qqmusic.Track, i int, pid int64, playi
 	selected := func() bool {
 		return selectable && a.isTrackSelected(tr)
 	}
-	row := ui.ButtonBase().Style(style.Height(trackRowHeight), style.Padding(0, 12, 0, 12), style.Gap(14), style.Radius(10), style.Align(style.Center)).
+	row := ui.ButtonBase().Style(style.Height(trackRowHeight), style.Padding(0, trackBleed), style.Gap(14), style.Radius(10), style.Align(style.Center)).
 		FocusRing(false).Label(tr.Name).ContextMenu(func(m *ui.Menu) {
 		if selectable && a.selectionActivePeek() && a.isTrackSelectedPeek(tr) {
 			a.batchSongItems(tracks, pid)(m)
@@ -579,8 +605,9 @@ func (a *app) trackRowWithSource(tracks []qqmusic.Track, i int, pid int64, playi
 			row.Style(ui.LiveOpacity(0.42))
 		}
 	}
+	ranked := covers && a.rankedTracks()
 	row.Children(func() {
-		if search {
+		if covers && !ranked {
 			if selectable {
 				ui.Show(a.selectionActive, func() {
 					a.selectionCheckbox(selected)
@@ -610,7 +637,7 @@ func (a *app) trackRowWithSource(tracks []qqmusic.Track, i int, pid int64, playi
 				})
 			})
 		} else {
-			ui.Box().Style(style.Width(26), style.Height(20), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+			trackIndexSlot(ranked).Children(func() {
 				drawIndex := func() {
 					if playing {
 						a.nowPlayingBars(p.accent)
@@ -619,9 +646,12 @@ func (a *app) trackRowWithSource(tracks []qqmusic.Track, i int, pid int64, playi
 					playAlpha := ui.AnimateTo(func() float32 {
 						return b2f(revealed() && a.canPlay(tr))
 					}, ui.Animation{Duration: rowHoverFadeDuration})
-					ui.Textf("%d", i+1).Style(style.FontSize(13), style.FontFeatures("tnum"), style.TextColor(p.faint),
+					index := ui.Textf("%d", i+1).Style(style.FontSize(13), style.FontFeatures("tnum"), style.TextColor(p.faint), style.SingleLine(true),
 						ui.LiveOpacity(func() float32 { return 1 - playAlpha.Get() })).Hidden(func() bool { return playAlpha.Get() >= 0.99 })
-					ui.Box().Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center),
+					if ranked && i < 3 {
+						index.Style(style.FontWeight(700), style.TextColor(p.accent))
+					}
+					ui.Column().Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill), trackIndexAlign(ranked), style.Justify(style.Center),
 						ui.LiveOpacity(playAlpha)).PassThrough(true).Children(func() {
 						ui.Icon(iconPlay).Style(style.Width(13), style.Height(13), style.TextColor(p.text))
 					})

@@ -300,7 +300,7 @@ func (a *app) hotSearchRows(hot []qqmusic.HotSearchItem, twoCols bool, bindRow f
 }
 
 func (a *app) searchSection(title string, kind qqmusic.SearchType, more bool) {
-	ui.Row().Style(s.Align(s.Center), s.Padding(16, 12, 10, 12)).Children(func() {
+	ui.Row().Style(s.Align(s.Center), s.Padding(16, 0, 10, 0)).Children(func() {
 		ui.Text(title).Style(s.FontSize(18), s.FontWeight(600), s.Grow(1))
 		if more {
 			ui.ButtonBase().Label("查看全部" + title).OnClick(a.action(func() { a.searchTab(kind) })).Children(func() { ui.Text("查看全部 ›").Style(s.FontSize(13), s.TextColor(a.pal.muted)) })
@@ -324,7 +324,7 @@ func (a *app) overview(q string) {
 					cur := a.pl.Current()
 					return cur != nil && cur.ID == tracks[i].ID
 				}, func(active bool) {
-					a.trackRowWithSource(tracks, i, 0, active, true, wide, glide, allow, mine)
+					a.trackRowWithSource(tracks, i, 0, active, true, wide, glide, allow, mine).Style(s.Margin(0, -trackBleed))
 				})
 			}
 		}
@@ -440,7 +440,7 @@ func (a *app) entityStrip(e searchEntity) {
 	if e.target.page == pageArtist {
 		radius = 999
 	}
-	ui.ButtonBase().Label("查看"+e.kind).OnHover(hover.Set).Style(s.Padding(12), s.Gap(20), s.Align(s.Center), s.Radius(12), s.Hover(s.Background(p.hover))).OnClick(a.action(func() { a.open(e.target) })).Children(func() {
+	ui.ButtonBase().Label("查看"+e.kind).OnHover(hover.Set).Style(s.Margin(0, -trackBleed), s.Padding(trackBleed), s.Gap(20), s.Align(s.Center), s.Radius(12), s.Hover(s.Background(p.hover))).OnClick(a.action(func() { a.open(e.target) })).Children(func() {
 		a.liftingCover(hover.Get).Style(s.Width(80), s.Height(80), s.Radius(radius)).Children(func() {
 			a.coverFill(e.photo, 200, radius)
 			ui.Show(hover.Get, func() {

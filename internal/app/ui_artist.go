@@ -329,14 +329,24 @@ func (a *app) scrollPageRows(content func(allowHover func() bool, glide *hoverGl
 func (a *app) pageScroll(state *ui.ScrollState) ui.Element {
 	top, bottom := a.insets()
 	a.setPageScroll(state)
-	return ui.ScrollView().Key(a.route).TrackScroll(state).Style(style.Grow(1), style.Padding(top+pageGap, a.listInset(), bottom+32, a.listInset())).ScrollbarInsets(style.Pad(top, 0, bottom, 0))
+	return ui.ScrollView().Key(a.route).TrackScroll(state).Style(style.Grow(1), style.Padding(top+pageGap, a.pageInset(), bottom+32, a.pageInset())).ScrollbarInsets(style.Pad(top, 0, bottom, 0))
 }
+
+func (a *app) pageInset() float32 {
+	if a.mobile {
+		return a.mobileListInset()
+	}
+	return pagePad
+}
+
+// Desktop row backgrounds extend past the content on both sides.
+const trackBleed = 12
 
 func (a *app) listInset() float32 {
 	if a.mobile {
 		return a.mobileListInset()
 	}
-	return pagePad - 12
+	return pagePad - trackBleed
 }
 
 // listPageWithKey gives album grids the same row shell as track lists, keeping

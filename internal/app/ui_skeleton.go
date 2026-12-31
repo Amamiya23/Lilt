@@ -151,7 +151,7 @@ func (a *app) playlistCardsSkeleton(s shimmer, n int, min float32, freq bool) {
 // the header, which may hold blocks of its own.
 func (a *app) trackSkeleton(s shimmer, covers bool, header func()) {
 	top, bottom := a.insets()
-	inset := a.listInset()
+	inset := a.pageInset()
 	ui.Column().Key("skeleton").Style(style.Grow(1), style.Padding(top+pageGap, inset, bottom+32, inset)).Children(func() {
 		a.trackSkeletonRows(s, covers, header)
 	})
@@ -166,10 +166,13 @@ func (a *app) trackSkeletonRows(s shimmer, covers bool, header func()) {
 		a.mobileTrackSkeletonRows(s, h)
 		return
 	}
-	wide := w-sidebarWidth > 820
-	for i := range max(8, int(h/54)) {
-		ui.Row().Key(i).Style(style.Height(54), style.NoShrink(true), style.Padding(0, 12, 0, 12), style.Gap(14), style.Align(style.Center)).Children(func() {
-			ui.Box().Style(style.Width(26), style.Align(style.Center), style.Justify(style.Center)).Children(func() { s.text(13, 1.3).Style(style.Width(12)) })
+	ranked := covers && a.rankedTracks()
+	wide := w-sidebarWidth > 820 && a.route.page != pageAlbum || a.route.page == pageSearch && a.route.kind != searchMine
+	for i := range max(8, int(h/trackRowHeight)) {
+		ui.Row().Key(i).Style(style.Height(trackRowHeight), style.NoShrink(true), style.Gap(14), style.Align(style.Center)).Children(func() {
+			if !covers || ranked {
+				trackIndexSlot(ranked).Children(func() { s.text(13, 1.3).Style(style.Width(12)) })
+			}
 			if covers {
 				s.bone(6).Style(style.Width(38), style.Height(38))
 			}

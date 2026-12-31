@@ -271,7 +271,7 @@ func (a *app) localDownloadingPage() {
 		list := ui.List(items, func(it downloadListItem) int64 { return it.key }, func(it downloadListItem, _ ui.ListRow) {
 			switch {
 			case it.isHeader:
-				a.localDownloadingHeader(tasks)
+				ui.Column().Style(s.Padding(0, trackBleed)).Children(func() { a.localDownloadingHeader(tasks) })
 			case it.isEmpty:
 				a.empty("暂无下载任务")
 			case it.isSpacer:

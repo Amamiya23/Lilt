@@ -120,7 +120,7 @@ func (a *app) userPage() {
 // userRow is a user in a list, opening their page.
 func (a *app) userRow(u *qqmusic.User, allowHover func() bool, glide *hoverGlideTarget) {
 	p := a.pal
-	row := ui.ButtonBase().Style(style.Padding(10, 12), style.Gap(14), style.Radius(10), style.Align(style.Center)).FocusRing(false).Label(u.Nickname)
+	row := ui.ButtonBase().Style(style.Margin(0, -trackBleed), style.Padding(10, trackBleed), style.Gap(14), style.Radius(10), style.Align(style.Center)).FocusRing(false).Label(u.Nickname)
 	hovered := glide.background(row, p, func() bool { return false }, allowHover)
 	metaColor := func() style.Color {
 		if hovered() {
