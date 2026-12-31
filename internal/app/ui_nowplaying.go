@@ -1565,8 +1565,21 @@ func (a *app) queueTracks(scroll **ui.ScrollState, lastAt *int, p palette, land 
 		if tr.PaidPlay || !tr.Playable() {
 			row.Style(ui.LiveOpacity(a.queueTrackOpacity(tr)))
 		}
+		playTrack := func() {
+			if a.canPlay(tr) {
+				if playing() {
+					pl.TogglePlay()
+				} else {
+					pl.Jump(i)
+				}
+			}
+		}
 		row.Children(func() {
-			ui.Box().Style(mygostyle.Width(42), mygostyle.Height(42), mygostyle.NoShrink(true)).Children(func() {
+			cover := ui.Box().Style(mygostyle.Width(42), mygostyle.Height(42), mygostyle.NoShrink(true))
+			if tr.Playable() {
+				cover.OnClick(playTrack)
+			}
+			cover.Children(func() {
 				a.cover(tr.Album.PicURL, 96, 42, 7)
 				if tr.Playable() {
 					show := ui.AnimateTo(func() float32 { return b2f(reveal() && a.canPlay(tr)) }, ui.Animation{Duration: rowHoverFadeDuration})
@@ -1611,15 +1624,7 @@ func (a *app) queueTracks(scroll **ui.ScrollState, lastAt *int, p palette, land 
 			})
 			ui.Text(clock(tr.Length())).Style(mygostyle.FontSize(12), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(p.faint))
 		})
-		row.OnClick(func() {
-			if a.canPlay(tr) {
-				if playing() {
-					pl.TogglePlay()
-				} else {
-					pl.Jump(i)
-				}
-			}
-		})
+		a.bindTrackPlay(row, nil, playTrack)
 	}).RowHeight(queuePaneRowHeight)
 	view := list.Element.Key("queue").TrackScroll(*scroll).Style(mygostyle.Grow(1), mygostyle.MinHeight(0),
 		mygostyle.TextColor(p.text), mygostyle.Gap(queuePaneRowGap))

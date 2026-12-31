@@ -579,6 +579,42 @@ func (a *app) trackRowWithSource(tracks []qqmusic.Track, i int, pid int64, playi
 			row.Style(ui.LiveOpacity(0.42))
 		}
 	}
+	handleSelectionClick := func() bool {
+		if !selectable {
+			return false
+		}
+		mods := ui.Current().Modifiers()
+		if mods&ui.Shift != 0 {
+			a.selectRangeTo(tracks, i)
+			return true
+		}
+		if mods&ui.Cmd != 0 {
+			a.toggleSelectIndex(tracks, i)
+			return true
+		}
+		if a.selectionActivePeek() {
+			a.toggleSelectIndex(tracks, i)
+			return true
+		}
+		return false
+	}
+	playTrack := func() {
+		if a.canPlay(tr) {
+			if playing {
+				a.pl.TogglePlay()
+			} else if search {
+				a.pl.PlayNow(*tr)
+			} else {
+				a.pl.PlayQueue(tracks, i)
+			}
+		}
+	}
+	quickPlay := func() {
+		if handleSelectionClick() {
+			return
+		}
+		playTrack()
+	}
 	row.Children(func() {
 		if search {
 			if selectable {
@@ -589,7 +625,8 @@ func (a *app) trackRowWithSource(tracks []qqmusic.Track, i int, pid int64, playi
 			ui.Box().Style(style.Width(38), style.Height(38)).Children(func() {
 				a.cover(tr.Album.PicURL, 96, 38, 6)
 				ui.Show(func() bool { return !(selectable && a.selectionActive()) && (playing || revealed() && a.canPlay(tr)) }, func() {
-					ui.Box().Style(style.Position(style.Absolute), style.Width(38), style.Height(38), style.Radius(6), style.Background(radixInk.Alpha(.5)), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+					ui.Box().Style(style.Position(style.Absolute), style.Width(38), style.Height(38), style.Radius(6), style.Background(radixInk.Alpha(.5)), style.Align(style.Center), style.Justify(style.Center)).
+						OnClick(quickPlay).Children(func() {
 						ui.DynamicOn(func() *ui.SVG {
 							a.viewRevision()
 							if !playing || !a.pl.Playing() {
@@ -612,18 +649,24 @@ func (a *app) trackRowWithSource(tracks []qqmusic.Track, i int, pid int64, playi
 		} else {
 			ui.Box().Style(style.Width(26), style.Height(20), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
 				drawIndex := func() {
-					if playing {
-						a.nowPlayingBars(p.accent)
-						return
+					slot := ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center))
+					if a.canPlay(tr) || selectable {
+						slot.OnClick(quickPlay)
 					}
-					playAlpha := ui.AnimateTo(func() float32 {
-						return b2f(revealed() && a.canPlay(tr))
-					}, ui.Animation{Duration: rowHoverFadeDuration})
-					ui.Textf("%d", i+1).Style(style.FontSize(13), style.FontFeatures("tnum"), style.TextColor(p.faint),
-						ui.LiveOpacity(func() float32 { return 1 - playAlpha.Get() })).Hidden(func() bool { return playAlpha.Get() >= 0.99 })
-					ui.Box().Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center),
-						ui.LiveOpacity(playAlpha)).PassThrough(true).Children(func() {
-						ui.Icon(iconPlay).Style(style.Width(13), style.Height(13), style.TextColor(p.text))
+					slot.Children(func() {
+						if playing {
+							a.nowPlayingBars(p.accent)
+							return
+						}
+						playAlpha := ui.AnimateTo(func() float32 {
+							return b2f(revealed() && a.canPlay(tr))
+						}, ui.Animation{Duration: rowHoverFadeDuration})
+						ui.Textf("%d", i+1).Style(style.FontSize(13), style.FontFeatures("tnum"), style.TextColor(p.faint),
+							ui.LiveOpacity(func() float32 { return 1 - playAlpha.Get() })).Hidden(func() bool { return playAlpha.Get() >= 0.99 })
+						ui.Box().Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center),
+							ui.LiveOpacity(playAlpha)).PassThrough(true).Children(func() {
+							ui.Icon(iconPlay).Style(style.Width(13), style.Height(13), style.TextColor(p.text))
+						})
 					})
 				}
 				if selectable {
@@ -693,33 +736,51 @@ func (a *app) trackRowWithSource(tracks []qqmusic.Track, i int, pid int64, playi
 		}
 		ui.Text(clock(tr.Length())).Style(style.FontSize(12.5), style.FontFeatures("tnum"), style.TextColor(p.faint), style.Width(44), style.TextAlign(style.End))
 	})
-	row.OnClick(func() {
-		if selectable {
-			mods := ui.Current().Modifiers()
-			if mods&ui.Shift != 0 {
-				a.selectRangeTo(tracks, i)
-				return
+	a.bindTrackPlay(row, handleSelectionClick, playTrack)
+	return row
+}
+
+// bindTrackPlay wires a desktop track row to play on single or double click
+// according to a.settings.DoubleClickPlay. Keyboard activation (Enter/Space)
+// and touch taps always activate immediately, and onBeforeClick (if non-nil)
+// runs first so multi-select clicks are never gated by double-click mode.
+func (a *app) bindTrackPlay(row ui.Element, onBeforeClick func() bool, onPlay func()) {
+	var (
+		pointerClick  bool
+		pointerClicks int
+		pointerKind   ui.PointerType
+	)
+	row.OnPointer(func(ev ui.PointerEvent) {
+		switch ev.Kind {
+		case ui.PointerPress, ui.PointerRelease:
+			if ev.Button == 0 {
+				pointerClick = true
+				pointerClicks = ev.Clicks
+				pointerKind = ev.Pointer
 			}
-			if mods&ui.Cmd != 0 {
-				a.toggleSelectIndex(tracks, i)
-				return
-			}
-			if a.selectionActivePeek() {
-				a.toggleSelectIndex(tracks, i)
-				return
-			}
-		}
-		if a.canPlay(tr) {
-			if playing {
-				a.pl.TogglePlay()
-			} else if search {
-				a.pl.PlayNow(*tr)
-			} else {
-				a.pl.PlayQueue(tracks, i)
-			}
+		case ui.PointerCancel:
+			pointerClick = false
+			pointerClicks = 0
 		}
 	})
-	return row
+	row.OnKey(func(ui.KeyEvent) bool {
+		pointerClick = false
+		return false
+	})
+	row.OnClick(func() {
+		fromPointer := pointerClick
+		clicks := pointerClicks
+		kind := pointerKind
+		pointerClick = false
+		pointerClicks = 0
+		if onBeforeClick != nil && onBeforeClick() {
+			return
+		}
+		if a.settings.DoubleClickPlay && fromPointer && kind != ui.PointerTouch && (clicks < 2 || clicks%2 != 0) {
+			return
+		}
+		onPlay()
+	})
 }
 
 func (a *app) liftingCover(hovered func() bool) ui.Element {

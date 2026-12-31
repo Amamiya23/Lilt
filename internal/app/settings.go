@@ -80,6 +80,9 @@ type settings struct {
 	Volume float64 `json:"volume"`
 	// PlaybackFade smooths pause, resume and application shutdown.
 	PlaybackFade bool `json:"playbackFade"`
+	// DoubleClickPlay requires a double click on desktop track rows to start
+	// or toggle playback instead of a single click.
+	DoubleClickPlay bool `json:"doubleClickPlay,omitempty"`
 	// ReportPlayHistory reports listening activity to QQ Music for cloud
 	// Recent Plays and Annual Listening Report. Nil defaults to enabled.
 	ReportPlayHistory *bool `json:"reportPlayHistory,omitempty"`

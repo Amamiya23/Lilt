@@ -281,6 +281,17 @@ func (a *app) settingsContent(dark bool) {
 				a.redraw()
 			})
 		})
+		row("列表播放方式", "双击播放时，单击左侧播放图标或按回车仍可直接播放", func() {
+			i := 0
+			if s.DoubleClickPlay {
+				i = 1
+			}
+			a.segments(segmentTrackPlay, &i, func() {
+				s.DoubleClickPlay = i == 1
+				s.save()
+				a.redraw()
+			}, "单击", "双击")
+		})
 		row("播放操作淡入淡出", "", func() {
 			settingSwitch(&s.PlaybackFade).Key("playback-fade").Label("切换播放操作淡入淡出").OnChange(func() {
 				s.save()
