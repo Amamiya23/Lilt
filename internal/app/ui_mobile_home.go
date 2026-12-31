@@ -388,22 +388,6 @@ func (a *app) mobileRadioCard(width float32) {
 		s.Align(s.Stretch), s.Justify(s.SpaceBetween), s.TextColor(radixPaper), s.Overflow(s.Clip),
 		s.Background(base),
 	)
-	tint := ui.NewMemo(func() s.Color {
-		a.viewRevision()
-		a.artRevision()
-		if !strings.HasPrefix(pl.Radio(), "fm:") {
-			return s.Color{}
-		}
-		tr := pl.Current()
-		if tr == nil {
-			return s.Color{}
-		}
-		art := a.art.get(qqmusic.Sized(tr.Album.PicURL, 240), artTint)
-		if art == nil || art.failed || !art.tint.IsSet() {
-			return s.Color{}
-		}
-		return art.tint
-	})
 	card.OnClick(a.playbackAction(func() {
 		switch {
 		case !strings.HasPrefix(pl.Radio(), "fm:"):
@@ -415,18 +399,13 @@ func (a *app) mobileRadioCard(width float32) {
 		}
 	}))
 	card.Children(func() {
-		backdrop := ui.Box().PassThrough(true).Style(fullPlaybackLayer()).Draw(func(p *ui.Painter, r ui.Rect) {
-			sky := radixCyan9.Mix(white, 0.34)
-			azure := radixBlue9.Mix(radixPurple9, 0.20)
-			ground := base
-			if t := tint.Peek(); t.IsSet() {
-				ground = ground.Mix(t, 0.14)
-				sky = sky.Mix(t, 0.12)
-			}
+		sky := radixCyan9.Mix(white, 0.34)
+		azure := radixBlue9.Mix(radixPurple9, 0.20)
+		ui.Box().PassThrough(true).Style(fullPlaybackLayer()).Draw(func(p *ui.Painter, r ui.Rect) {
 			p.FillGradient(r, ui.LinearGradient{Angle: 122, Stops: []ui.GradientStop{
-				{Color: ground.Mix(sky, 0.34), At: 0},
-				{Color: ground, At: 0.52},
-				{Color: ground.Mix(azure, 0.38), At: 1},
+				{Color: base.Mix(sky, 0.34), At: 0},
+				{Color: base, At: 0.52},
+				{Color: base.Mix(azure, 0.38), At: 1},
 			}}, mobileHeroRadius)
 			p.FillRadialGradient(r, ui.RadialGradient{
 				Center: ui.Point{X: 0.84, Y: 0.16}, Radius: 170,
@@ -437,10 +416,6 @@ func (a *app) mobileRadioCard(width float32) {
 				Stops: []ui.GradientStop{{Color: azure.Alpha(0.32), At: 0}, {Color: azure.Alpha(0), At: 1}},
 			}, mobileHeroRadius)
 			p.Border(r, white.Alpha(0.22), 1, mobileHeroRadius)
-		})
-		ui.Effect(func() {
-			tint.Get()
-			backdrop.Repaint()
 		})
 		ui.Row().Style(s.Align(s.Center), s.Gap(7), s.Height(36), s.MinWidth(0)).Children(func() {
 			winW := ui.Current().Size().Peek().Width
