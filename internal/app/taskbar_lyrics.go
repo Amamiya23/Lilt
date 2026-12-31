@@ -58,6 +58,9 @@ func (a *app) syncTaskbarLyrics() {
 	if !supportsTaskbarLyrics() {
 		return
 	}
+	if a.pl != nil {
+		a.pl.SetLyricsPrefetch(a.settings.TaskbarLyrics && !a.quitting)
+	}
 	if !a.settings.TaskbarLyrics || a.quitting {
 		if d := a.taskbarLyrics; d != nil {
 			a.taskbarLyrics = nil

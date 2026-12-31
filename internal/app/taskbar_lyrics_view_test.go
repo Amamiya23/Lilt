@@ -22,23 +22,34 @@ func taskbarLyricsViewFixture() (*app, *taskbarLyrics) {
 	return a, d
 }
 
-// The first lyric after a prelude used to start completely outside the canvas until another update.
+// Preview the first pair at rest, then highlight it in place on the scheduled wakeup.
 func TestTaskbarLyricsFirstLineAfterPrelude(t *testing.T) {
 	a, d := taskbarLyricsViewFixture()
+	a.pl.SetLyrics(lyrics.Build("", "", "[1000,2000]我们(1000,2000)\n[4000,2000]明天(4000,2000)"))
 	a.pl.Hold(time.Second - 100*time.Millisecond)
 	tt := ui.NewTester(d.view, 280, 42)
-	if taskbarFrameHasInk(tt.Image()) {
-		t.Fatal("showed lyrics before the first timestamp")
+	content := d.content(a.pl.Position())
+	if !taskbarFrameHasInk(tt.Image()) || content.text != "我们" || content.preview != "明天" || content.next != 100*time.Millisecond {
+		t.Fatalf("missing prelude pair or incorrect wakeup: %+v", content)
+	}
+	var cache externalLyricLayoutCache
+	layout := cache.taskbarLayoutDefault(content, a.pl.Position(), d.dark, 42)
+	if !layout.waiting || layout.progressX != 0 || layout.wordColors[0] != radixGray(d.dark, 12).Alpha(desktopLyricsRestAlpha) {
+		t.Fatal("preview advanced the first word before the line started")
 	}
 
 	// Advance only the audio clock. The scheduled lyric boundary must wake the canvas.
 	before := tt.Stats().Painted
-	a.pl.Hold(time.Second)
+	a.pl.Hold(1100 * time.Millisecond)
 	for i := 0; i < 10 && tt.Stats().Painted == before; i++ {
 		tt.Frame()
 	}
-	if !taskbarFrameHasInk(tt.Image()) {
-		t.Fatal("first lyric was blank at its scheduled wakeup")
+	if tt.Stats().Painted == before || !taskbarFrameHasInk(tt.Image()) {
+		t.Fatal("first lyric did not repaint at its scheduled wakeup")
+	}
+	active := cache.taskbarLayoutDefault(d.content(a.pl.Position()), a.pl.Position(), d.dark, 42)
+	if active.waiting || active.progressX <= 0 || active.wordColors[0] == layout.wordColors[0] {
+		t.Fatal("first word did not begin highlighting")
 	}
 }
 
@@ -61,13 +72,13 @@ func TestTaskbarLyricsAdvancesAfterHiddenMount(t *testing.T) {
 
 	tt.SetWindowHidden(false)
 	tt.Frame()
-	if taskbarFrameHasInk(tt.Image()) {
-		t.Fatal("showing the taskbar skipped the prelude")
+	if !taskbarFrameHasInk(tt.Image()) {
+		t.Fatal("showing the taskbar lost the prelude preview")
 	}
-	// Only the scheduled wakeup can reveal the first line without a playback event.
+	before = tt.Stats().Painted
 	a.pl.Hold(time.Second)
 	tt.Advance(150 * time.Millisecond)
-	if !taskbarFrameHasInk(tt.Image()) {
+	if tt.Stats().Painted == before || !taskbarFrameHasInk(tt.Image()) {
 		t.Fatal("taskbar lyrics did not resume after showing the window")
 	}
 }
@@ -349,14 +360,14 @@ func TestTaskbarLyricsInstrumental(t *testing.T) {
 	a.pl.SetLyrics(nil)
 	a.redraw()
 	tt.Frame()
-	if a.pl.Instrumental() || taskbarFrameHasInk(tt.Image()) {
+	if a.pl.Instrumental() || d.content(0).text != a.pl.Current().Name || !taskbarFrameHasInk(tt.Image()) {
 		t.Fatal("missing lyrics retained the previous instrumental status")
 	}
 }
 
-// A new track without lyrics, the prelude, and a hidden/disabled host must erase the old song's pixels.
+// A hidden/disabled host or empty queue must erase the old song's pixels.
 func TestTaskbarLyricsClearsUnavailableContent(t *testing.T) {
-	for _, reason := range []string{"missing", "prelude", "hidden", "disabled", "no-track"} {
+	for _, reason := range []string{"hidden", "disabled", "no-track"} {
 		t.Run(reason, func(t *testing.T) {
 			a, d := taskbarLyricsViewFixture()
 			tt := ui.NewTester(d.view, 280, 42)
@@ -365,12 +376,6 @@ func TestTaskbarLyricsClearsUnavailableContent(t *testing.T) {
 				t.Fatal("fixture did not paint lyrics")
 			}
 			switch reason {
-			case "missing":
-				a.pl.SetLyrics(nil)
-				a.redraw()
-			case "prelude":
-				a.pl.Seek(0)
-				a.redraw()
 			case "hidden":
 				d.hide()
 			case "disabled":
@@ -427,6 +432,8 @@ func TestTaskbarLyricsFrames(t *testing.T) {
 		rightAligned                bool
 		hideCover                   bool
 	}{
+		{"details-dark", "", "", "", 280, 42, true, 0, false, false},
+		{"prelude-light", "[00:05]我们一起听音乐\n[00:12]让歌声陪伴远方", "", "", 240, 28, false, 0, false, false},
 		{"chinese-dark", "", "", "[1000,9000]我们一起(1000,4000)听音乐(5000,5000)\n[12000,4000]让歌声陪伴远方(12000,4000)", 280, 42, true, 3 * time.Second, false, false},
 		{"chinese-row2-dark", "", "", "[1000,4000]我们一起(1000,2000)听音乐(3000,2000)\n[6000,6000]让歌声(6000,3000)陪伴远方(9000,3000)", 280, 42, true, 7500 * time.Millisecond, false, false},
 		{"chinese-row2-long-dark", "", "", "[1000,2000]我们(1000,2000)\n[4000,10000]我们一起走过漫长道路(4000,5000)直到音乐带我们走向远方(9000,5000)", 160, 42, true, 11 * time.Second, false, false},
@@ -449,6 +456,9 @@ func TestTaskbarLyricsFrames(t *testing.T) {
 			d.dark = scene.dark
 			d.placement.rightAligned = scene.rightAligned
 			a.settings.TaskbarLyricsHideCover = scene.hideCover
+			if scene.name == "details-dark" {
+				a.pl.Cue([]qqmusic.Track{{ID: 7, Name: "测试歌曲", Artists: []qqmusic.Artist{{Name: "测试歌手"}}}})
+			}
 			if scene.rightAligned && !scene.hideCover {
 				a.pl.Cue([]qqmusic.Track{{ID: 7, Name: "测试歌曲", Duration: 60000, Album: qqmusic.Album{PicURL: "https://example.invalid/cover.jpg"}}})
 			}

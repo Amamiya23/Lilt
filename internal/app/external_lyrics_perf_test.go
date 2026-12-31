@@ -171,28 +171,29 @@ func TestDesktopLyricsDoubleLineFrameBudget(t *testing.T) {
 	}
 }
 
-// Lyrics arriving after playback started used to animate the hidden loading message over the first line.
+// Late lyrics should replace track details immediately, without scrolling from the title.
 func TestTaskbarLyricsLateArrival(t *testing.T) {
 	a := newTestApp()
 	a.settings.TaskbarLyrics = true
 	d := &taskbarLyrics{a: a, visible: true}
-	a.pl.Cue([]qqmusic.Track{{ID: 7, Duration: 60000}})
+	a.pl.Cue([]qqmusic.Track{{ID: 7, Name: "歌曲", Artists: []qqmusic.Artist{{Name: "歌手"}}, Duration: 60000}})
 	a.pl.Hold(time.Second)
 	tt := ui.NewTester(d.view, 280, 42)
-	if taskbarFrameHasInk(tt.Image()) {
-		t.Fatal("painted a placeholder while waiting for lyrics")
+	if got := d.content(a.pl.Position()); !taskbarFrameHasInk(tt.Image()) || got.text != "歌曲" || got.preview != "歌手" {
+		t.Fatalf("missing track details while waiting for lyrics: %+v", got)
 	}
 
+	details := tt.Stats().Painted
 	a.pl.SetLyrics(lyrics.Build("[00:00]第一句\n[00:02]第二句", "", ""))
 	a.redraw()
 	tt.Frame()
-	if !taskbarFrameHasInk(tt.Image()) {
+	if tt.Stats().Painted == details || !taskbarFrameHasInk(tt.Image()) || d.content(a.pl.Position()).text != "第一句" {
 		t.Fatal("lyrics did not appear on arrival")
 	}
 	before := tt.Stats().Painted
 	tt.Advance(500 * time.Millisecond)
 	if tt.Stats().Painted != before {
-		t.Error("animated a transition from an undisplayed placeholder")
+		t.Error("animated a transition from track details")
 	}
 	a.pl.Hold(2 * time.Second)
 	tt.Advance(600 * time.Millisecond)
