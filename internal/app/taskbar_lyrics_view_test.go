@@ -202,7 +202,7 @@ func TestTaskbarLyricsTwoLineContent(t *testing.T) {
 			if content.preview != tc.preview || content.translation != tc.translated {
 				t.Fatalf("wrong secondary sentence: preview=%q translation=%q", content.preview, content.translation)
 			}
-			for _, height := range []int{28, 42} {
+			for _, height := range []int{24, 28, 42} {
 				tt := ui.NewTester(func() {
 					var cache externalLyricLayoutCache
 					layout := cache.taskbarLayoutDefault(content, a.pl.Position(), d.dark, float32(height))
@@ -210,9 +210,25 @@ func TestTaskbarLyricsTwoLineContent(t *testing.T) {
 						if layout.secondary == nil {
 							t.Fatal("compact layout discarded the second sentence")
 						}
-						secondaryHeight := layout.secondary.Height
-						if secondaryHeight != layout.originalHeight || layout.height > float32(height) {
-							t.Fatalf("rows differ in size or exceed taskbar: first=%v second=%v total=%v available=%d", layout.originalHeight, secondaryHeight, layout.height, height)
+						// Native text metrics may differ even when both rows request
+						// the same size; the allocated slots, not their raw shaped
+						// heights, must be equal. Include the outline in the fit.
+						wantRowHeight := max(layout.text.Height, layout.outline.Height, layout.secondary.Height, layout.secondaryOutline.Height)
+						if layout.rowHeight != wantRowHeight || layout.height != 2*wantRowHeight+taskbarLyricRowGap || layout.height > float32(height)-2 {
+							t.Fatalf("unequal row slots or overflow: row=%v want=%v total=%v available=%d", layout.rowHeight, wantRowHeight, layout.height, height)
+						}
+						top := (float32(height) - layout.height) / 2
+						for i, layers := range [2][2]*ui.TextLayout{{layout.text, layout.outline}, {layout.secondary, layout.secondaryOutline}} {
+							rowTop := top + float32(i)*(layout.rowHeight+taskbarLyricRowGap)
+							for _, layer := range layers {
+								y := layout.rowY(top, i, layer)
+								mid, wantMid := y+layer.Height/2, rowTop+layout.rowHeight/2
+								if layer.Params.Style.FontSize() != layout.text.Params.Style.FontSize() ||
+									y < rowTop-0.001 || y+layer.Height > rowTop+layout.rowHeight+0.001 ||
+									mid < wantMid-0.001 || mid > wantMid+0.001 {
+									t.Fatalf("row %d does not center equal sized text within its slot: y=%v rowTop=%v layerHeight=%v", i, y, rowTop, layer.Height)
+								}
+							}
 						}
 					} else if layout.secondary != nil {
 						t.Fatal("foreign song without translation borrowed the next sentence")

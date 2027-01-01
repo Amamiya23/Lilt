@@ -61,8 +61,9 @@ func (cache *externalLyricLayoutCache) fittedTaskbarLayout(content desktopLyricC
 		} else {
 			layout.text = layout.outline
 		}
-		layout.width, layout.originalHeight = layout.text.Width, layout.text.Height
-		layout.height = layout.originalHeight
+		layout.width = layout.text.Width
+		layout.rowHeight = max(layout.text.Height, layout.outline.Height)
+		layout.height = layout.rowHeight
 		if secondary != "" {
 			if !preview {
 				font.Family = families.translation
@@ -75,18 +76,26 @@ func (cache *externalLyricLayoutCache) fittedTaskbarLayout(content desktopLyricC
 				layout.secondary = layout.secondaryOutline
 			}
 			layout.secondaryWidth = layout.secondary.Width
-			layout.height += layout.secondary.Height + 1
+			// Font fallback can give equally sized text different measured
+			// line heights. Reserve two equal slots using the taller row.
+			layout.rowHeight = max(layout.rowHeight, layout.secondary.Height, layout.secondaryOutline.Height)
+			layout.height = 2*layout.rowHeight + taskbarLyricRowGap
 		}
 		return layout
 	}
-	layout := shape(16)
-	if layout.height > max(1, height-2) {
+	size := float32(16)
+	layout := shape(size)
+	available := max(1, height-2) // room for the contrasting outline
+	for layout.height > available && size > 1 {
 		gap := float32(0)
 		if layout.secondary != nil {
-			gap = 1
+			gap = taskbarLyricRowGap
 		}
-		// Preserve both lines and the existing compact-height fitting formula.
-		layout = shape(max(1, 16*max(1, height-2-gap)/(layout.height-gap)))
+		// Fit both rows at the same size. Font metrics may be rounded by
+		// the shaping engine, so verify the fitted result and shrink further
+		// if necessary rather than assuming linear scaling.
+		size = max(1, min(size-0.25, size*max(1, available-gap)/(layout.height-gap)))
+		layout = shape(size)
 	}
 	copy(fitted.entries[1:], fitted.entries[:lyricLayoutCacheLimit-1])
 	fitted.entries[0] = taskbarLyricLayoutEntry{key: key, layout: layout}
