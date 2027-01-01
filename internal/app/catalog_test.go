@@ -7,6 +7,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -163,13 +164,24 @@ func TestSearchEditMenu(t *testing.T) {
 	if a.query != "" || tt.Clipboard() != "春日影" {
 		t.Fatalf("cut left query %q, clipboard %q", a.query, tt.Clipboard())
 	}
-	choose("撤销")
+	// MyGo follows the platform's context-menu conventions: Windows
+	// includes Undo, while macOS and Linux expose it via the keyboard.
+	if runtime.GOOS == "windows" {
+		choose("撤销")
+	} else {
+		tt.Key(ui.Cmd, ui.KeyZ)
+	}
+	if a.query != "春日影" || !a.searchBox.Focused() {
+		t.Fatalf("undo left query %q, focus %v", a.query, a.searchBox.Focused())
+	}
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
 	if a.route.query != "春日影" {
 		t.Fatalf("submitted %q after undo", a.route.query)
 	}
-	wait(t, asked, "songs")
+	if got := wait(t, asked, "songs"); got != (searchRequest{"春日影", qqmusic.SearchSongs, 0}) {
+		t.Fatalf("search after undo = %+v", got)
+	}
 }
 
 // Find replaces the query, Escape dismisses suggestions before reverting, and clear returns to history.

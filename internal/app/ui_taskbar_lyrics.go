@@ -251,16 +251,16 @@ func taskbarLyricsTranslation(lines []lyrics.Line) bool {
 }
 
 type taskbarLyricLayout struct {
-	text, outline, secondary, secondaryOutline    *ui.TextLayout
-	width, secondaryWidth, height, originalHeight float32
-	progressX, progress                           float32
-	secondaryProgressX, secondaryProgress         float32
-	secondaryAlpha                                float32
-	waiting                                       bool
-	preview                                       bool
-	activeRow                                     int
-	words, secondaryWords                         *lyricWordGeometry
-	wordColors, secondaryWordColors               []s.Color
+	text, outline, secondary, secondaryOutline *ui.TextLayout
+	width, secondaryWidth, height, rowHeight   float32
+	progressX, progress                        float32
+	secondaryProgressX, secondaryProgress      float32
+	secondaryAlpha                             float32
+	waiting                                    bool
+	preview                                    bool
+	activeRow                                  int
+	words, secondaryWords                      *lyricWordGeometry
+	wordColors, secondaryWordColors            []s.Color
 }
 
 func (cache *externalLyricLayoutCache) taskbarLayoutDefault(content desktopLyricContent, position time.Duration, dark bool, height float32) taskbarLyricLayout {
@@ -368,19 +368,29 @@ func taskbarLyricDrawX(x, available, width, progressX float32, rightAligned bool
 	return x + taskbarLyricOffset(width, available, progressX)
 }
 
+const taskbarLyricRowGap float32 = 1
+
+// Center a shaped layer in its allocated row, preserving the font's natural
+// ascent and descent (which can differ for different scripts or fonts).
+func (layout taskbarLyricLayout) rowY(top float32, row int, layer *ui.TextLayout) float32 {
+	return top + float32(row)*(layout.rowHeight+taskbarLyricRowGap) + (layout.rowHeight-layer.Height)/2
+}
+
 var taskbarLyricOutlineOffsets = [4]ui.Point{{X: -0.5}, {X: 0.5}, {Y: -0.5}, {Y: 0.5}}
 
 func (layout taskbarLyricLayout) draw(p *ui.Painter, r ui.Rect, dark bool, offsetY float32, rightAligned bool) {
 	if layout.text == nil {
 		return
 	}
-	y := r.Y + (r.H-layout.height)/2 + offsetY
+	top := r.Y + (r.H-layout.height)/2 + offsetY
+	y := layout.rowY(top, 0, layout.text)
+	outlineY := layout.rowY(top, 0, layout.outline)
 	x := taskbarLyricDrawX(r.X, r.W, layout.width, layout.progressX, rightAligned)
 	outline := radixGray(dark, 1).Alpha(0.8)
 	p.Clip(r, 0, func() {
 		// A fine contrasting edge remains legible on translucent taskbars.
 		for _, offset := range taskbarLyricOutlineOffsets {
-			p.Text(layout.outline, x+offset.X, y+offset.Y, outline)
+			p.Text(layout.outline, x+offset.X, outlineY+offset.Y, outline)
 		}
 		if layout.words == nil {
 			color := radixGray(dark, 12)
@@ -405,9 +415,10 @@ func (layout taskbarLyricLayout) draw(p *ui.Painter, r ui.Rect, dark bool, offse
 				color = color.Alpha(desktopLyricsRestAlpha)
 			}
 			x = taskbarLyricDrawX(r.X, r.W, w, progressX, rightAligned)
-			y += layout.originalHeight + 1
+			y = layout.rowY(top, 1, layout.secondary)
+			outlineY = layout.rowY(top, 1, layout.secondaryOutline)
 			for _, offset := range taskbarLyricOutlineOffsets {
-				p.Text(layout.secondaryOutline, x+offset.X, y+offset.Y, outline)
+				p.Text(layout.secondaryOutline, x+offset.X, outlineY+offset.Y, outline)
 			}
 			if layout.secondaryWords == nil {
 				p.Text(layout.secondary, x, y, color)

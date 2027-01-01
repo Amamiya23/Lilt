@@ -975,8 +975,15 @@ func (c *Cache) endScan() {
 }
 
 func (c *Cache) removeScanned(item cachedItem, checkUsage bool) bool {
+	return c.removeScannedKeeping(item, checkUsage, nil)
+}
+
+func (c *Cache) removeScannedKeeping(item cachedItem, checkUsage bool, keep func() string) bool {
 	c.pruneMu.Lock()
 	defer c.pruneMu.Unlock()
+	if keep != nil && item.path == keep() {
+		return false
+	}
 	if _, replaced := c.published[item.path]; replaced {
 		return false
 	}
@@ -1073,13 +1080,20 @@ func (c *Cache) queuePrune(keep string, added int64, force bool) {
 	c.pruneActive = true
 	c.pendingBytes = 0
 	c.lastPrune = now
-	target := c.pruneKeep
 	done := make(chan struct{})
 	c.pruneDone = done
 	c.mu.Unlock()
 	go func() {
 		for {
-			c.prune(target)
+			c.pruneWithKeep(func() string {
+				// Other writes can arrive while the scan waits or runs. Only
+				// protect the latest write, not the one that started the worker.
+				// The deletion holds pruneMu; acquiring mu here keeps the same
+				// lock order as keepLocked. Release mu before filesystem work.
+				c.mu.Lock()
+				defer c.mu.Unlock()
+				return c.pruneKeep
+			})
 			c.mu.Lock()
 			if !c.pruneAgain {
 				c.pruneActive = false
@@ -1091,7 +1105,6 @@ func (c *Cache) queuePrune(keep string, added int64, force bool) {
 			c.pruneAgain = false
 			c.pendingBytes = 0
 			c.lastPrune = time.Now()
-			target = c.pruneKeep
 			c.mu.Unlock()
 		}
 	}()
@@ -1100,6 +1113,10 @@ func (c *Cache) queuePrune(keep string, added int64, force bool) {
 // prune drops the entries used longest ago until the rest fit the limit,
 // but keep, the entry just kept.
 func (c *Cache) prune(keep string) {
+	c.pruneWithKeep(func() string { return keep })
+}
+
+func (c *Cache) pruneWithKeep(keep func() string) {
 	if c == nil {
 		return
 	}
@@ -1126,7 +1143,7 @@ func (c *Cache) prune(keep string) {
 		if total <= limit {
 			return
 		}
-		if f.path != keep && c.removeScanned(f, true) {
+		if c.removeScannedKeeping(f, true, keep) {
 			total -= f.size
 		}
 	}
